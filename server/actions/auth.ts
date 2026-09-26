@@ -66,6 +66,7 @@ export async function loginStaff(
       email:          user.email!,
       role:           user.role as UserRole,
       name:           user.name,
+      restaurantId:   user.restaurantId || null,
       sessionVersion: user.sessionVersion,
       permissions,
     };

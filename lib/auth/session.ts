@@ -10,13 +10,14 @@ export interface SessionPayload {
   email:          string;
   role:           UserRole;
   name:           string;
+  restaurantId:   string | null;
   sessionVersion: number;
   // Permissions embedded at login-time — zero DB hit per request
   permissions: RBACMatrix & { maxDiscountPercentage: number };
 }
 
 export const PORTAL_ROUTES: Record<UserRole, string> = {
-  admin:    "/admin/dashboard",
+  admin:    "/super-admin",
   manager:  "/admin/dashboard",
   kitchen:  "/kitchen",
   waiter:   "/waiter",

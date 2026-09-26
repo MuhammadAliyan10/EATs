@@ -1,0 +1,2 @@
+ALTER TABLE "users" ADD COLUMN "restaurant_id" uuid;--> statement-breakpoint
+ALTER TABLE "users" ADD CONSTRAINT "users_restaurant_id_restaurants_id_fk" FOREIGN KEY ("restaurant_id") REFERENCES "public"."restaurants"("id") ON DELETE no action ON UPDATE no action;

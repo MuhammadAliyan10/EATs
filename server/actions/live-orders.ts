@@ -74,15 +74,18 @@ export type LiveOrderProjection = {
 export type LiveOrder = LiveOrderProjection;
 
 export async function getLiveOrders(_ts?: number) {
-  await requireManagerPermission("orders", "read");
+  const session = await requireManagerPermission("orders", "read");
   noStore();
   try {
     const liveOrdersData = await db.query.orders.findMany({
-      where: or(
-        notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
-        and(
-          eq(orders.status, "delivered"),
-          gt(orders.updatedAt, new Date(Date.now() - 4 * 60 * 60 * 1000))
+      where: and(
+        session.restaurantId ? eq(orders.restaurantId, session.restaurantId) : undefined,
+        or(
+          notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
+          and(
+            eq(orders.status, "delivered"),
+            gt(orders.updatedAt, new Date(Date.now() - 4 * 60 * 60 * 1000))
+          )
         )
       ),
       with: {

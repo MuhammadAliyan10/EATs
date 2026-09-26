@@ -274,6 +274,20 @@
       "when": 1790441679353,
       "tag": "0038_small_warbound",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1790442708150,
+      "tag": "0039_warm_dracula",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1790444490477,
+      "tag": "0040_wealthy_ezekiel_stane",
+      "breakpoints": true
     }
   ]
 }

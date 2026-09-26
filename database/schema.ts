@@ -32,6 +32,11 @@ export const restaurants = pgTable("restaurants", {
   extraFeePerKm:          integer("extra_fee_per_km").default(20).notNull(),
   maxDeliveryRadiusKm:    numeric("max_delivery_radius_km", { precision: 4, scale: 1 }).default("7.0").notNull(),
   isActive:               boolean("is_active").default(true).notNull(),
+  contactName:            varchar("contact_name", { length: 120 }),
+  contactPhone:           varchar("contact_phone", { length: 20 }),
+  commissionRate:         numeric("commission_rate", { precision: 4, scale: 2 }).default("0.00").notNull(),
+  fixedFeePerOrder:       integer("fixed_fee_per_order").default(0).notNull(),
+  currentBalance:         integer("current_balance").default(0).notNull(),
   createdAt:              timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -159,6 +164,7 @@ export const users = pgTable(
     email:          varchar("email", { length: 255 }).unique(),
     passwordHash:   text("password_hash"),
     role:           userRoleEnum("role").default("customer").notNull(),
+    restaurantId:   uuid("restaurant_id").references(() => restaurants.id),
     age:            integer("age"),
     isActive:       boolean("is_active").default(true),
     // Instant-revocation: increment this on deactivate/permission change
@@ -627,15 +633,32 @@ export const outboundMessages = pgTable(
   })
 );
 
+export const tenantBillingLedger = pgTable("tenant_billing_ledger", {
+  id:           uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
+  orderId:      varchar("order_id", { length: 12 }), // Nullable
+  amount:       integer("amount").notNull(), 
+  balanceAfter: integer("balance_after").notNull(),
+  description:  text("description").notNull(),
+  createdAt:    timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  tenantIdx: index("tenant_billing_ledger_tenant_idx").on(table.restaurantId),
+}));
+
 // -----------------------------------------------------------------------------
 // Relations
 // -----------------------------------------------------------------------------
 // ─── Restaurants Relations ─────────────────────────────────────────────────────
 export const restaurantsRelations = relations(restaurants, ({ many }) => ({
-  categories:      many(categories),
-  menuItems:       many(menuItems),
-  orders:          many(orders),
-  registerShifts:  many(registerShifts),
+  categories:          many(categories),
+  menuItems:           many(menuItems),
+  orders:              many(orders),
+  registerShifts:      many(registerShifts),
+  tenantBillingLedger: many(tenantBillingLedger),
+}));
+
+export const tenantBillingLedgerRelations = relations(tenantBillingLedger, ({ one }) => ({
+  restaurant: one(restaurants, { fields: [tenantBillingLedger.restaurantId], references: [restaurants.id] }),
 }));
 
 export const usersRelations = relations(users, ({ many, one }) => ({
