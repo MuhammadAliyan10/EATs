@@ -7,6 +7,7 @@ import { eq, ilike, and, desc, sql, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { MenuItemValues } from "@/lib/validations/menu";
 import { requireManagerPermission } from "@/lib/auth/session";
+import { STORE_CONSTANTS } from "@/lib/constants";
 
 const slugify = (text: string) =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
@@ -134,6 +135,7 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
     let targetItemId = itemId;
 
     const itemPayload = {
+      restaurantId:    STORE_CONSTANTS.RESTAURANT_ID,
       name:            data.name,
       description:     data.description ?? null,
       categoryId:      data.categoryId,

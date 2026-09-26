@@ -267,6 +267,7 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
     await db.transaction(async (tx) => {
       await tx.insert(orders).values({
         id: orderId,
+        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
         trackingToken,
         customerName: parsed.data.customerName,
         customerPhone: parsed.data.customerPhone,

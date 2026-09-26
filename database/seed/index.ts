@@ -2,6 +2,10 @@ import "dotenv/config";
 import { db } from "../db";
 import { categories, menuItems, itemVariants } from "../schema";
 
+const restaurantId = process.env.RESTAURANT_ID;
+if (!restaurantId) throw new Error("RESTAURANT_ID env var must be set before running the seed.");
+const RESTAURANT_ID = restaurantId as string;
+
 async function main() {
   console.log("Seeding Database for Classy Crave...");
 
@@ -16,12 +20,12 @@ async function main() {
   const insertedCategories = await db
     .insert(categories)
     .values([
-      { name: "Burgers", slug: "burgers", sortOrder: 1 },
-      { name: "Pizza", slug: "pizza", sortOrder: 2 },
-      { name: "Sandwiches", slug: "sandwiches", sortOrder: 3 },
-      { name: "Rolls & Wraps", slug: "rolls-wraps", sortOrder: 4 },
-      { name: "Desserts", slug: "desserts", sortOrder: 5 },
-      { name: "Tropical Edition", slug: "tropical-edition", sortOrder: 6 },
+      { restaurantId: RESTAURANT_ID, name: "Burgers", slug: "burgers", sortOrder: 1 },
+      { restaurantId: RESTAURANT_ID, name: "Pizza", slug: "pizza", sortOrder: 2 },
+      { restaurantId: RESTAURANT_ID, name: "Sandwiches", slug: "sandwiches", sortOrder: 3 },
+      { restaurantId: RESTAURANT_ID, name: "Rolls & Wraps", slug: "rolls-wraps", sortOrder: 4 },
+      { restaurantId: RESTAURANT_ID, name: "Desserts", slug: "desserts", sortOrder: 5 },
+      { restaurantId: RESTAURANT_ID, name: "Tropical Edition", slug: "tropical-edition", sortOrder: 6 },
     ])
     .returning();
 
@@ -44,31 +48,31 @@ async function main() {
     .insert(menuItems)
     .values([
       // Burgers
-      { categoryId: burgersId, name: "Zinger Burger", slug: "zinger-burger", basePrice: 350 },
-      { categoryId: burgersId, name: "Fire Works Burger", slug: "fire-works-burger", basePrice: 650 },
-      { categoryId: burgersId, name: "Texas Hot Burger", slug: "texas-hot-burger", basePrice: 750 },
+      { restaurantId: RESTAURANT_ID, categoryId: burgersId, name: "Zinger Burger", slug: "zinger-burger", basePrice: 350 },
+      { restaurantId: RESTAURANT_ID, categoryId: burgersId, name: "Fire Works Burger", slug: "fire-works-burger", basePrice: 650 },
+      { restaurantId: RESTAURANT_ID, categoryId: burgersId, name: "Texas Hot Burger", slug: "texas-hot-burger", basePrice: 750 },
 
       // Sandwiches
-      { categoryId: sandwichesId, name: "Classic Chicken Sandwich", slug: "classic-chicken-sandwich", basePrice: 750 },
-      { categoryId: sandwichesId, name: "Chicken Club Sandwich", slug: "chicken-club-sandwich", basePrice: 650 },
+      { restaurantId: RESTAURANT_ID, categoryId: sandwichesId, name: "Classic Chicken Sandwich", slug: "classic-chicken-sandwich", basePrice: 750 },
+      { restaurantId: RESTAURANT_ID, categoryId: sandwichesId, name: "Chicken Club Sandwich", slug: "chicken-club-sandwich", basePrice: 650 },
 
       // Rolls & Wraps
-      { categoryId: rollsId, name: "Creamy Mughlai Roll", slug: "creamy-mughlai-roll", basePrice: 550 },
-      { categoryId: rollsId, name: "Fried Crispy Wrap", slug: "fried-crispy-wrap", basePrice: 599 },
+      { restaurantId: RESTAURANT_ID, categoryId: rollsId, name: "Creamy Mughlai Roll", slug: "creamy-mughlai-roll", basePrice: 550 },
+      { restaurantId: RESTAURANT_ID, categoryId: rollsId, name: "Fried Crispy Wrap", slug: "fried-crispy-wrap", basePrice: 599 },
 
       // Pizza
-      { categoryId: pizzaId, name: "Chicken Tikka Pizza", slug: "chicken-tikka-pizza", basePrice: 500 },
-      { categoryId: pizzaId, name: "Fire House Pizza", slug: "fire-house-pizza", basePrice: 500 },
-      { categoryId: pizzaId, name: "Crown Crust Pizza", slug: "crown-crust-pizza", basePrice: 1199 },
+      { restaurantId: RESTAURANT_ID, categoryId: pizzaId, name: "Chicken Tikka Pizza", slug: "chicken-tikka-pizza", basePrice: 500 },
+      { restaurantId: RESTAURANT_ID, categoryId: pizzaId, name: "Fire House Pizza", slug: "fire-house-pizza", basePrice: 500 },
+      { restaurantId: RESTAURANT_ID, categoryId: pizzaId, name: "Crown Crust Pizza", slug: "crown-crust-pizza", basePrice: 1199 },
 
       // Desserts
-      { categoryId: dessertsId, name: "Three Milk Cake", slug: "three-milk-cake", basePrice: 1600 },
-      { categoryId: dessertsId, name: "Walnut Tart", slug: "walnut-tart", basePrice: 350 },
-      { categoryId: dessertsId, name: "Molten Lava With Ice Cream", slug: "molten-lava-with-ice-cream", basePrice: 450 },
+      { restaurantId: RESTAURANT_ID, categoryId: dessertsId, name: "Three Milk Cake", slug: "three-milk-cake", basePrice: 1600 },
+      { restaurantId: RESTAURANT_ID, categoryId: dessertsId, name: "Walnut Tart", slug: "walnut-tart", basePrice: 350 },
+      { restaurantId: RESTAURANT_ID, categoryId: dessertsId, name: "Molten Lava With Ice Cream", slug: "molten-lava-with-ice-cream", basePrice: 450 },
 
       // Tropical Edition
-      { categoryId: tropicalId, name: "Mint Margarita", slug: "mint-margarita", basePrice: 220 },
-      { categoryId: tropicalId, name: "Pina Colada", slug: "pina-colada", basePrice: 350 },
+      { restaurantId: RESTAURANT_ID, categoryId: tropicalId, name: "Mint Margarita", slug: "mint-margarita", basePrice: 220 },
+      { restaurantId: RESTAURANT_ID, categoryId: tropicalId, name: "Pina Colada", slug: "pina-colada", basePrice: 350 },
     ])
     .returning();
 

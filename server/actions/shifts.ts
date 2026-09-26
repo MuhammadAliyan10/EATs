@@ -5,6 +5,7 @@ import { registerShifts, orders } from "@/database/schema";
 import { eq, and, sql, desc, inArray } from "drizzle-orm";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
 import { revalidatePath } from "next/cache";
+import { STORE_CONSTANTS } from "@/lib/constants";
 
 export async function getCurrentShift() {
   const session = await requireManagerPermission("orders", "update");
@@ -61,9 +62,10 @@ export async function openShift(startingFloat: number) {
     }
 
     const [newShift] = await db.insert(registerShifts).values({
-      openedById: session.id,
+      restaurantId:  STORE_CONSTANTS.RESTAURANT_ID,
+      openedById:    session.id,
       startingFloat: startingFloat,
-      expectedCash: startingFloat, // Will update dynamically or at close
+      expectedCash:  startingFloat, // Will update dynamically or at close
       status: "open"
     }).returning();
 

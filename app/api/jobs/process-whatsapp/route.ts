@@ -4,6 +4,7 @@ import { db } from "@/database/db";
 import { whatsappSessions } from "@/database/schema";
 import { sql } from "drizzle-orm";
 import { processWhatsAppMessage } from "@/lib/whatsapp/processor";
+import { STORE_CONSTANTS } from "@/lib/constants";
 
 // Vercel function timeout — WhatsApp processing can take 10-30s (DB + Meta API calls)
 export const maxDuration = 60;
@@ -69,6 +70,7 @@ async function handler(req: NextRequest) {
       .insert(whatsappSessions)
       .values({
         restaurantId,
+        tenantRestaurantId: STORE_CONSTANTS.RESTAURANT_ID,
         phone,
         state: "language_selection",
         cart: [],

@@ -621,6 +621,7 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
     await db.transaction(async (tx) => {
       await tx.insert(orders).values({
         id: orderId,
+        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
         trackingToken: crypto.randomUUID(),
         customerId,
         customerName: finalCustomerName,

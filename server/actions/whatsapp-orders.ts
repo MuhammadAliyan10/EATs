@@ -107,6 +107,7 @@ export async function createOrderFromWhatsApp(phone: string, restaurantId: strin
 
     await tx.insert(orders).values({
       id: orderId,
+      restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
       trackingToken: crypto.randomUUID(),
       customerName,
       customerPhone: phone,

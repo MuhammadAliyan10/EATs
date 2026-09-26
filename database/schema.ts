@@ -13,9 +13,27 @@ import {
   real,
   unique,
   check,
+  numeric,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { relations } from "drizzle-orm";
+
+// -----------------------------------------------------------------------------
+// Restaurants (Tenant Root)
+// -----------------------------------------------------------------------------
+export const restaurants = pgTable("restaurants", {
+  id:                     uuid("id").defaultRandom().primaryKey(),
+  name:                   text("name").notNull(),
+  slug:                   text("slug").notNull().unique(),
+  latitude:               numeric("latitude",               { precision: 10, scale: 7 }).notNull(),
+  longitude:              numeric("longitude",              { precision: 10, scale: 7 }).notNull(),
+  baseDeliveryFee:        integer("base_delivery_fee").default(50).notNull(),
+  baseDeliveryDistanceKm: numeric("base_delivery_distance_km", { precision: 4, scale: 1 }).default("2.0").notNull(),
+  extraFeePerKm:          integer("extra_fee_per_km").default(20).notNull(),
+  maxDeliveryRadiusKm:    numeric("max_delivery_radius_km", { precision: 4, scale: 1 }).default("7.0").notNull(),
+  isActive:               boolean("is_active").default(true).notNull(),
+  createdAt:              timestamp("created_at").defaultNow().notNull(),
+});
 
 // -----------------------------------------------------------------------------
 // Enums
@@ -197,22 +215,32 @@ export const riderProfiles = pgTable("rider_profiles", {
   currentOrderId: varchar("current_order_id", { length: 12 }),
 });
 
-export const categories = pgTable("categories", {
-  id:            uuid("id").defaultRandom().primaryKey(),
-  name:          varchar("name", { length: 100 }).notNull(),
-  slug:          varchar("slug", { length: 100 }).notNull().unique(),
-  description:   text("description"),
-  sortOrder:     integer("sort_order").default(0),
-  isActive:      boolean("is_active").default(true),
-  isArchived:    boolean("is_archived").default(false).notNull(),
-  isGlobalAddon: boolean("is_global_addon").default(false),
-  createdAt:     timestamp("created_at").defaultNow(),
-});
+export const categories = pgTable(
+  "categories",
+  {
+    id:            uuid("id").defaultRandom().primaryKey(),
+    // Tenant key — enforced NOT NULL after Classy Crave seed backfill
+    restaurantId:  uuid("restaurant_id").references(() => restaurants.id).notNull(),
+    name:          varchar("name", { length: 100 }).notNull(),
+    slug:          varchar("slug", { length: 100 }).notNull().unique(),
+    description:   text("description"),
+    sortOrder:     integer("sort_order").default(0),
+    isActive:      boolean("is_active").default(true),
+    isArchived:    boolean("is_archived").default(false).notNull(),
+    isGlobalAddon: boolean("is_global_addon").default(false),
+    createdAt:     timestamp("created_at").defaultNow(),
+  },
+  (table) => ({
+    tenantIdx: index("categories_tenant_idx").on(table.restaurantId),
+  })
+);
 
 export const menuItems = pgTable(
   "menu_items",
   {
     id:              uuid("id").defaultRandom().primaryKey(),
+    // Tenant key — enforced NOT NULL after Classy Crave seed backfill
+    restaurantId:    uuid("restaurant_id").references(() => restaurants.id).notNull(),
     categoryId:      uuid("category_id")
       .references(() => categories.id, { onDelete: "cascade" })
       .notNull(),
@@ -235,6 +263,7 @@ export const menuItems = pgTable(
     updatedAt:       timestamp("updated_at").defaultNow(),
   },
   (table) => ({
+    tenantIdx:    index("menu_items_tenant_idx").on(table.restaurantId),
     categoryIdx:  index("menu_items_category_id_idx").on(table.categoryId),
     availableIdx: index("menu_items_is_available_idx").on(table.isAvailable),
   })
@@ -400,45 +429,53 @@ export const restaurantTables = pgTable("restaurant_tables", {
 export const orders = pgTable(
   "orders",
   {
-    id:                varchar("id", { length: 12 }).primaryKey(),
-    trackingToken:     varchar("tracking_token", { length: 50 }).notNull().unique(),
-    customerId:        uuid("customer_id").references(() => users.id, { onDelete: "set null" }),
-    riderId:           uuid("rider_id").references(() => users.id, { onDelete: "set null" }),
+    id:                  varchar("id", { length: 12 }).primaryKey(),
+    // Tenant key — enforced NOT NULL after Classy Crave seed backfill
+    restaurantId:        uuid("restaurant_id").references(() => restaurants.id).notNull(),
+    trackingToken:       varchar("tracking_token", { length: 50 }).notNull().unique(),
+    customerId:          uuid("customer_id").references(() => users.id, { onDelete: "set null" }),
+    riderId:             uuid("rider_id").references(() => users.id, { onDelete: "set null" }),
     // FK to the waiter/staff user who took the order (replaces plain waiterName string)
-    waiterId:          uuid("waiter_id").references(() => users.id, { onDelete: "set null" }),
-    createdById:       uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
-    customerName:      varchar("customer_name", { length: 120 }).notNull(),
-    customerPhone:     varchar("customer_phone", { length: 20 }),
-    orderType:         orderTypeEnum("order_type").default("delivery").notNull(),
-    tableId:           uuid("table_id").references(() => restaurantTables.id, { onDelete: "set null" }),
-    tableNumber:       varchar("table_number", { length: 20 }),
+    waiterId:            uuid("waiter_id").references(() => users.id, { onDelete: "set null" }),
+    createdById:         uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    customerName:        varchar("customer_name", { length: 120 }).notNull(),
+    customerPhone:       varchar("customer_phone", { length: 20 }),
+    orderType:           orderTypeEnum("order_type").default("delivery").notNull(),
+    tableId:             uuid("table_id").references(() => restaurantTables.id, { onDelete: "set null" }),
+    tableNumber:         varchar("table_number", { length: 20 }),
     // Legacy plain string kept for backward compat / display when waiterId is null
-    waiterName:        varchar("waiter_name", { length: 120 }),
-    deliveryAddress:   text("delivery_address"),
-    deliveryNotes:     text("delivery_notes"),
-    latitude:          real("latitude"),
-    longitude:         real("longitude"),
-    status:            orderStatusEnum("status").default("pending").notNull(),
-    source:            orderSourceEnum("source").default("website").notNull(),
-    delayReason:       text("delay_reason"),
-    rejectionReason:   text("rejection_reason"),
-    paymentMethod:     paymentMethodEnum("payment_method").default("COD").notNull(),
-    paymentStatus:     paymentStatusEnum("payment_status").default("unpaid").notNull(),
-    subtotal:          integer("subtotal").notNull(),
-    deliveryFee:       integer("delivery_fee").default(0).notNull(),
-    discountAmount:    integer("discount_amount").default(0).notNull(),
-    couponCode:        varchar("coupon_code", { length: 50 }),
-    estimatedReadyAt:  timestamp("estimated_ready_at"),
-    totalAmount:       integer("total_amount").notNull(),
-    orderVersion:      integer("order_version").default(1).notNull(),
-    idempotencyKey:    varchar("idempotency_key", { length: 100 }).unique(),
-    checkoutSessionId: varchar("checkout_session_id", { length: 100 }).unique(),
-    createdAt:         timestamp("created_at").defaultNow(),
-    updatedAt:         timestamp("updated_at").defaultNow(),
-    voidReason:        varchar("void_reason", { length: 255 }),
-    isWaste:           boolean("is_waste").default(false).notNull(),
+    waiterName:          varchar("waiter_name", { length: 120 }),
+    deliveryAddress:     text("delivery_address"),
+    deliveryNotes:       text("delivery_notes"),
+    // Customer pinpoint (legacy real columns, kept for compat)
+    latitude:            real("latitude"),
+    longitude:           real("longitude"),
+    // Dynamic delivery snapshot — high-precision numerics for distance calculations
+    deliveryLatitude:    numeric("delivery_latitude",    { precision: 10, scale: 7 }),
+    deliveryLongitude:   numeric("delivery_longitude",   { precision: 10, scale: 7 }),
+    deliveryDistanceKm:  numeric("delivery_distance_km", { precision: 5,  scale: 2 }),
+    status:              orderStatusEnum("status").default("pending").notNull(),
+    source:              orderSourceEnum("source").default("website").notNull(),
+    delayReason:         text("delay_reason"),
+    rejectionReason:     text("rejection_reason"),
+    paymentMethod:       paymentMethodEnum("payment_method").default("COD").notNull(),
+    paymentStatus:       paymentStatusEnum("payment_status").default("unpaid").notNull(),
+    subtotal:            integer("subtotal").notNull(),
+    deliveryFee:         integer("delivery_fee").default(0).notNull(),
+    discountAmount:      integer("discount_amount").default(0).notNull(),
+    couponCode:          varchar("coupon_code", { length: 50 }),
+    estimatedReadyAt:    timestamp("estimated_ready_at"),
+    totalAmount:         integer("total_amount").notNull(),
+    orderVersion:        integer("order_version").default(1).notNull(),
+    idempotencyKey:      varchar("idempotency_key", { length: 100 }).unique(),
+    checkoutSessionId:   varchar("checkout_session_id", { length: 100 }).unique(),
+    createdAt:           timestamp("created_at").defaultNow(),
+    updatedAt:           timestamp("updated_at").defaultNow(),
+    voidReason:          varchar("void_reason", { length: 255 }),
+    isWaste:             boolean("is_waste").default(false).notNull(),
   },
   (table) => ({
+    tenantIdx:        index("orders_tenant_idx").on(table.restaurantId),
     statusIdx:        index("orders_status_idx").on(table.status),
     orderTypeIdx:     index("orders_order_type_idx").on(table.orderType),
     customerPhoneIdx: index("orders_customer_phone_idx").on(table.customerPhone),
@@ -496,9 +533,11 @@ export const orderItems = pgTable(
   })
 );
 export const storeSettings = pgTable("store_settings", {
-  key:       varchar("key", { length: 100 }).primaryKey(),
-  value:     text("value").notNull(),
-  updatedAt: timestamp("updated_at").defaultNow(),
+  key:          varchar("key", { length: 100 }).primaryKey(),
+  // Tenant key — enforced NOT NULL after Classy Crave seed backfill
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
+  value:        text("value").notNull(),
+  updatedAt:    timestamp("updated_at").defaultNow(),
 });
 
 export const reviews = pgTable("reviews", {
@@ -544,18 +583,21 @@ export const whatsappMessages = pgTable("whatsapp_messages", {
 export const whatsappSessions = pgTable(
   "whatsapp_sessions",
   {
-    id:           uuid("id").defaultRandom().primaryKey(),
-    restaurantId: varchar("restaurant_id", { length: 50 }).default("default").notNull(),
-    phone:        varchar("phone", { length: 20 }).notNull(),
-    state:        whatsappSessionStateEnum("state").default("greeting").notNull(),
-    cart:         jsonb("cart").$type<{ menuItemId: string; variantId?: string; quantity: number }[]>(),
-    tempData:     jsonb("temp_data"),
-    language:     varchar("language", { length: 10 }).default("en").notNull(),
-    version:      integer("version").default(1).notNull(),
-    lockedAt:     timestamp("locked_at"),
-    expiresAt:    timestamp("expires_at"),
-    createdAt:    timestamp("created_at").defaultNow().notNull(),
-    updatedAt:    timestamp("updated_at").defaultNow().notNull(),
+    id:              uuid("id").defaultRandom().primaryKey(),
+    // Legacy varchar restaurantId kept as discriminator; new FK is tenantRestaurantId
+    restaurantId:    varchar("restaurant_id", { length: 50 }).default("default").notNull(),
+    // Tenant FK — enforced NOT NULL after Classy Crave seed backfill
+    tenantRestaurantId: uuid("tenant_restaurant_id").references(() => restaurants.id).notNull(),
+    phone:           varchar("phone", { length: 20 }).notNull(),
+    state:           whatsappSessionStateEnum("state").default("greeting").notNull(),
+    cart:            jsonb("cart").$type<{ menuItemId: string; variantId?: string; quantity: number }[]>(),
+    tempData:        jsonb("temp_data"),
+    language:        varchar("language", { length: 10 }).default("en").notNull(),
+    version:         integer("version").default(1).notNull(),
+    lockedAt:        timestamp("locked_at"),
+    expiresAt:       timestamp("expires_at"),
+    createdAt:       timestamp("created_at").defaultNow().notNull(),
+    updatedAt:       timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => ({
     uniqueSession: unique("whatsapp_sessions_rest_phone_unq").on(table.restaurantId, table.phone),
@@ -588,6 +630,14 @@ export const outboundMessages = pgTable(
 // -----------------------------------------------------------------------------
 // Relations
 // -----------------------------------------------------------------------------
+// ─── Restaurants Relations ─────────────────────────────────────────────────────
+export const restaurantsRelations = relations(restaurants, ({ many }) => ({
+  categories:      many(categories),
+  menuItems:       many(menuItems),
+  orders:          many(orders),
+  registerShifts:  many(registerShifts),
+}));
+
 export const usersRelations = relations(users, ({ many, one }) => ({
   customerOrders:      many(orders, { relationName: "customerOrders" }),
   assignedDeliveries:  many(orders, { relationName: "riderDeliveries" }),
@@ -630,12 +680,14 @@ export const riderProfilesRelations = relations(riderProfiles, ({ one }) => ({
   user: one(users, { fields: [riderProfiles.userId], references: [users.id] }),
 }));
 
-export const categoriesRelations = relations(categories, ({ many }) => ({
-  menuItems: many(menuItems),
+export const categoriesRelations = relations(categories, ({ many, one }) => ({
+  restaurant: one(restaurants, { fields: [categories.restaurantId], references: [restaurants.id] }),
+  menuItems:  many(menuItems),
 }));
 
 export const menuItemsRelations = relations(menuItems, ({ one, many }) => ({
-  category:   one(categories, { fields: [menuItems.categoryId], references: [categories.id] }),
+  restaurant: one(restaurants, { fields: [menuItems.restaurantId], references: [restaurants.id] }),
+  category:   one(categories,  { fields: [menuItems.categoryId],   references: [categories.id] }),
   variants:   many(itemVariants),
   addOns:     many(itemAddOns),
   orderItems: many(orderItems),
@@ -651,11 +703,12 @@ export const itemAddOnsRelations = relations(itemAddOns, ({ one }) => ({
 }));
 
 export const ordersRelations = relations(orders, ({ one, many }) => ({
-  customer: one(users, { fields: [orders.customerId], references: [users.id], relationName: "customerOrders" }),
-  rider:    one(users, { fields: [orders.riderId],    references: [users.id], relationName: "riderDeliveries" }),
-  waiter:   one(users, { fields: [orders.waiterId],   references: [users.id], relationName: "waiterOrders" }),
-  table:    one(restaurantTables, { fields: [orders.tableId], references: [restaurantTables.id] }),
-  items:    many(orderItems),
+  restaurant: one(restaurants, { fields: [orders.restaurantId], references: [restaurants.id] }),
+  customer:   one(users, { fields: [orders.customerId], references: [users.id], relationName: "customerOrders" }),
+  rider:      one(users, { fields: [orders.riderId],    references: [users.id], relationName: "riderDeliveries" }),
+  waiter:     one(users, { fields: [orders.waiterId],   references: [users.id], relationName: "waiterOrders" }),
+  table:      one(restaurantTables, { fields: [orders.tableId], references: [restaurantTables.id] }),
+  items:      many(orderItems),
 }));
 
 export const restaurantTablesRelations = relations(restaurantTables, ({ many }) => ({
@@ -685,25 +738,28 @@ export const shiftStatusEnum = pgEnum("shift_status", ["open", "closed"]);
 export const registerShifts = pgTable(
   "register_shifts",
   {
-    id: uuid("id").defaultRandom().primaryKey(),
-    openedById: uuid("opened_by_id").references(() => users.id, { onDelete: "restrict" }).notNull(),
-    closedById: uuid("closed_by_id").references(() => users.id, { onDelete: "set null" }),
-    openedAt: timestamp("opened_at").defaultNow().notNull(),
-    closedAt: timestamp("closed_at"),
+    id:            uuid("id").defaultRandom().primaryKey(),
+    // Tenant key — enforced NOT NULL after Classy Crave seed backfill
+    restaurantId:  uuid("restaurant_id").references(() => restaurants.id).notNull(),
+    openedById:    uuid("opened_by_id").references(() => users.id, { onDelete: "restrict" }).notNull(),
+    closedById:    uuid("closed_by_id").references(() => users.id, { onDelete: "set null" }),
+    openedAt:      timestamp("opened_at").defaultNow().notNull(),
+    closedAt:      timestamp("closed_at"),
     startingFloat: integer("starting_float").default(0).notNull(),
-    expectedCash: integer("expected_cash").default(0).notNull(),
-    actualCash: integer("actual_cash"),
-    variance: integer("variance"),
-    status: shiftStatusEnum("status").default("open").notNull(),
-    notes: text("notes"),
+    expectedCash:  integer("expected_cash").default(0).notNull(),
+    actualCash:    integer("actual_cash"),
+    variance:      integer("variance"),
+    status:        shiftStatusEnum("status").default("open").notNull(),
+    notes:         text("notes"),
   },
   (table) => ({
-    statusIdx: index("register_shifts_status_idx").on(table.status),
+    statusIdx:   index("register_shifts_status_idx").on(table.status),
     openedAtIdx: index("register_shifts_opened_at_idx").on(table.openedAt),
   })
 );
 
 export const registerShiftsRelations = relations(registerShifts, ({ one }) => ({
-  openedBy: one(users, { fields: [registerShifts.openedById], references: [users.id], relationName: "openedBy" }),
-  closedBy: one(users, { fields: [registerShifts.closedById], references: [users.id], relationName: "closedBy" }),
+  restaurant: one(restaurants, { fields: [registerShifts.restaurantId], references: [restaurants.id] }),
+  openedBy:   one(users, { fields: [registerShifts.openedById], references: [users.id], relationName: "openedBy" }),
+  closedBy:   one(users, { fields: [registerShifts.closedById], references: [users.id], relationName: "closedBy" }),
 }));

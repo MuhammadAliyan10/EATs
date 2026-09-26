@@ -8,6 +8,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { requireManagerPermission, getSession } from "@/lib/auth/session";
 import { startOfDay, endOfDay, startOfWeek, endOfWeek, subWeeks, format } from "date-fns";
 import { registerShifts } from "@/database/schema";
+import { STORE_CONSTANTS } from "@/lib/constants";
 
 export interface FinancialStats {
   grossSales: number;
@@ -557,6 +558,7 @@ export async function openRegister(startingFloat: number) {
     const [newShift] = await db
       .insert(registerShifts)
       .values({
+        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
         openedById: session.id,
         startingFloat,
         status: "open",

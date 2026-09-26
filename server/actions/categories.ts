@@ -6,6 +6,7 @@ import { eq, asc, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { CategoryFormValues } from "@/lib/validations/category";
 import { requireManagerPermission } from "@/lib/auth/session";
+import { STORE_CONSTANTS } from "@/lib/constants";
 
 export async function getCategoriesWithItemCount() {
   await requireManagerPermission("menu", "update");
@@ -59,6 +60,7 @@ export async function upsertCategory(data: CategoryFormValues, categoryId?: stri
     } else {
       await db.insert(categories)
         .values({
+          restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
           name: data.name,
           slug: data.slug,
           description: data.description || null,

@@ -5,6 +5,7 @@ import { storeSettings } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath, updateTag, unstable_cache } from "next/cache";
 import { requireAdmin } from "@/lib/auth/session";
+import { STORE_CONSTANTS } from "@/lib/constants";
 
 const _getStoreStatus = unstable_cache(
   async () => {
@@ -39,6 +40,7 @@ export async function toggleStoreStatus(isOpen: boolean) {
         .where(eq(storeSettings.key, "is_store_open"));
     } else {
       await db.insert(storeSettings).values({
+        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
         key: "is_store_open",
         value: isOpen.toString(),
       });
@@ -83,6 +85,7 @@ export async function bulkUpdateSettings(updates: Record<string, string>) {
           .where(eq(storeSettings.key, key));
       } else {
         return db.insert(storeSettings).values({
+          restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
           key,
           value,
         });

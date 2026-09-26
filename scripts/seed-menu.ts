@@ -13,6 +13,10 @@ import {
 } from "../database/schema";
 import crypto from "crypto";
 
+const restaurantId = process.env.RESTAURANT_ID;
+if (!restaurantId) throw new Error("RESTAURANT_ID env var must be set before running the seed.");
+const RESTAURANT_ID = restaurantId as string;
+
 async function seedMenu() {
   console.log("🌱 Wiping current database...");
   await db.delete(orderItems);
@@ -50,7 +54,7 @@ async function seedMenu() {
     { id: uuids.cat_drinks, name: "Drinks", description: "Refreshing beverages", sortOrder: 7, isActive: true },
   ];
   const genSlug = (str: string) => str.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
-  await db.insert(categories).values(catData.map(c => ({...c, slug: genSlug(c.name)})));
+  await db.insert(categories).values(catData.map(c => ({...c, restaurantId: RESTAURANT_ID, slug: genSlug(c.name)})));
 
   const itemsData = [
     { id: uuids.item_pizza_fajita, categoryId: uuids.cat_pizza, name: "Chicken Fajita Pizza", description: "Marinated fajita chicken, onions, green peppers, and premium mozzarella.", basePrice: 600 },
@@ -81,7 +85,7 @@ async function seedMenu() {
     { id: uuids.item_drink_1ltr, categoryId: uuids.cat_drinks, name: "1 Liter Drink", description: "Family sized 1 Liter soft drink.", basePrice: 200 },
     { id: uuids.item_drink_15ltr, categoryId: uuids.cat_drinks, name: "1.5 Liter Drink", description: "Jumbo sized 1.5 Liter soft drink.", basePrice: 250 },
   ];
-  await db.insert(menuItems).values(itemsData.map(i => ({...i, isAvailable: true, slug: genSlug(i.name)})));
+  await db.insert(menuItems).values(itemsData.map(i => ({...i, restaurantId: RESTAURANT_ID, isAvailable: true, slug: genSlug(i.name)})));
 
   const variantData: any[] = [];
   const pizzaIds = [uuids.item_pizza_fajita, uuids.item_pizza_tikka, uuids.item_pizza_supreme, uuids.item_pizza_cheese];

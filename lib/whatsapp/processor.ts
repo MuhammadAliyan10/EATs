@@ -359,7 +359,7 @@ export async function processWhatsAppMessage(
     // If it doesn't exist here (local dev / race), create it without a lock.
     const [newSession] = await db
       .insert(whatsappSessions)
-      .values({ restaurantId, phone, state: "language_selection", cart: [], tempData: {}, language: "en" })
+      .values({ restaurantId, tenantRestaurantId: STORE_CONSTANTS.RESTAURANT_ID, phone, state: "language_selection", cart: [], tempData: {}, language: "en" })
       .onConflictDoNothing()
       .returning();
     if (!newSession) {

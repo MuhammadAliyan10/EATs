@@ -260,6 +260,20 @@
       "when": 1788860590005,
       "tag": "0036_light_joseph",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1790440934238,
+      "tag": "0037_futuristic_timeslip",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1790441679353,
+      "tag": "0038_small_warbound",
+      "breakpoints": true
     }
   ]
 }
