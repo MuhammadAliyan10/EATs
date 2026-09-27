@@ -45,53 +45,48 @@ type NavItem = {
 
 const superAdminNav: NavItem[] = [
   { 
-    title: "Platform Overview", 
+    title: "Overview", 
     url: "/super-admin", 
     icon: LayoutDashboard,
     items: [
-      { title: "Executive Summary", url: "/super-admin" },
-      { title: "Growth Analytics", url: "/super-admin/matrix" }
+      { title: "Dashboard", url: "/super-admin" },
+      { title: "Analytics", url: "/super-admin/matrix" }
     ]
   },
   { 
-    title: "Tenant Management", 
+    title: "Restaurants", 
     url: "/super-admin/restaurants", 
     icon: Store,
     items: [
-      { title: "Directory & Config", url: "/super-admin/restaurants" },
-      { title: "Delivery Geofences", url: "/super-admin/restaurants/coverage" }
+      { title: "Directory", url: "/super-admin/restaurants" },
+      { title: "Coverage", url: "/super-admin/restaurants/coverage" }
     ]
   },
   { 
-    title: "Financial Ledger", 
+    title: "Finance", 
     url: "/super-admin/finance", 
     icon: Wallet,
     items: [
-      { title: "Platform Revenue", url: "/super-admin/finance" },
+      { title: "Revenue", url: "/super-admin/finance" },
       { title: "Settlements", url: "/super-admin/finance/settlements" },
-      { title: "Transaction History", url: "/super-admin/finance/history" }
+      { title: "History", url: "/super-admin/finance/history" }
     ]
   },
   { 
-    title: "Content Management", 
+    title: "CMS", 
     url: "/super-admin/cms", 
-    icon: Layers,
-    items: [
-      { title: "Landing Pages", url: "/super-admin/cms" },
-      { title: "Admin Portal UI", url: "/super-admin/cms/admin" },
-      { title: "Consumer App UI", url: "/super-admin/cms/user" }
-    ]
+    icon: Layers
   },
   { 
-    title: "Identity & Access", 
+    title: "Users", 
     url: "/super-admin/users", 
     icon: Users,
     items: [
-      { title: "User Directory", url: "/super-admin/users" },
-      { title: "Role Assignments", url: "/super-admin/users/visual" }
+      { title: "Directory", url: "/super-admin/users" },
+      { title: "Roles", url: "/super-admin/users/visual" }
     ]
   },
-  { title: "Platform Configuration", url: "/super-admin/settings", icon: Settings },
+  { title: "Settings", url: "/super-admin/settings", icon: Settings },
 ];
 
 function CollapsibleNavItem({ item, pathname }: { item: NavItem, pathname: string }) {
@@ -176,11 +171,11 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
           <SidebarMenuItem>
             <Link href="/super-admin" className="flex items-center justify-center gap-0.5 transition-opacity hover:opacity-90">
               {state === "collapsed" ? (
-                <Globe className="w-8 h-8 rounded text-indigo-500" />
+                <Image src="/SuperAdminLogo.png" alt="EATs Logo" width={32} height={32} className="object-contain" />
               ) : (
                 <span className="font-heading font-black text-xl tracking-tight text-sidebar-foreground flex items-center gap-2">
-                  <Globe className="w-6 h-6 text-indigo-500" />
-                  God Mode<span className="text-primary">.</span>
+                  <Image src="/SuperAdminLogo.png" alt="EATs Logo" width={24} height={24} className="object-contain" />
+                  EATs<span className="text-primary">.</span>
                 </span>
               )}
             </Link>

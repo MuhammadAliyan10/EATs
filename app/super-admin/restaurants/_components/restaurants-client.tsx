@@ -3,16 +3,19 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRestaurants, toggleRestaurantStatus, bulkToggleRestaurants } from "@/server/actions/super-admin/restaurants";
+import { impersonateTenantAdmin } from "@/server/actions/super-admin/users";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { RestaurantDialog } from "./restaurant-dialog";
+import { TenantOnboardingWizard } from "@/components/features/super-admin/tenant-onboarding-wizard";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
-import { Search, MoreHorizontal, Edit, CheckCircle2, XCircle } from "lucide-react";
+import { Search, MoreHorizontal, Edit, CheckCircle2, XCircle, UserPlus2, LogIn } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
+import { useRouter } from "next/navigation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,10 +26,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export function RestaurantsClient() {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [onboardWizardOpen, setOnboardWizardOpen] = useState(false);
   const itemsPerPage = 10;
 
   const { data: restaurants = [], isLoading } = useQuery({
@@ -116,6 +121,10 @@ export function RestaurantsClient() {
               </Button>
             </>
           )}
+          <Button onClick={() => setOnboardWizardOpen(true)} className="gap-2">
+            <UserPlus2 className="w-4 h-4" />
+            Onboard New Tenant
+          </Button>
           <RestaurantDialog />
         </div>
       </div>
@@ -203,6 +212,19 @@ export function RestaurantsClient() {
                         <DropdownMenuContent align="end">
                           <DropdownMenuLabel>Actions</DropdownMenuLabel>
                           <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              impersonateTenantAdmin(restaurant.id)
+                                .then(({ redirectTo }) => {
+                                  toast.success("Impersonation active.");
+                                  router.push(redirectTo);
+                                })
+                                .catch(e => toast.error(e instanceof Error ? e.message : "Failed"));
+                            }}
+                          >
+                            <LogIn className="mr-2 h-4 w-4 text-indigo-500" /> Login as Tenant
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
                           <RestaurantDialog 
                             initialData={formValues} 
                             trigger={
@@ -254,6 +276,11 @@ export function RestaurantsClient() {
           </div>
         )}
       </div>
+
+      <TenantOnboardingWizard
+        open={onboardWizardOpen}
+        onClose={() => setOnboardWizardOpen(false)}
+      />
     </div>
   );
 }

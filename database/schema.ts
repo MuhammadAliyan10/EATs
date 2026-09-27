@@ -19,6 +19,12 @@ import { sql } from "drizzle-orm";
 import { relations } from "drizzle-orm";
 
 // -----------------------------------------------------------------------------
+// Platform-level Enums
+// -----------------------------------------------------------------------------
+export const subscriptionTierEnum = pgEnum("subscription_tier", ["starter", "pro", "enterprise"]);
+export const ledgerEntryTypeEnum  = pgEnum("ledger_entry_type",  ["commission", "fixed_fee", "settlement", "refund", "adjustment"]);
+
+// -----------------------------------------------------------------------------
 // Restaurants (Tenant Root)
 // -----------------------------------------------------------------------------
 export const restaurants = pgTable("restaurants", {
@@ -37,6 +43,14 @@ export const restaurants = pgTable("restaurants", {
   commissionRate:         numeric("commission_rate", { precision: 4, scale: 2 }).default("0.00").notNull(),
   fixedFeePerOrder:       integer("fixed_fee_per_order").default(0).notNull(),
   currentBalance:         integer("current_balance").default(0).notNull(),
+  subscriptionTier:       subscriptionTierEnum("subscription_tier").default("starter").notNull(),
+  features:               jsonb("features").$type<{
+    whatsapp:  boolean;
+    qr:        boolean;
+    delivery:  boolean;
+    dineIn:    boolean;
+    onlineStore: boolean;
+  }>().default({ whatsapp: true, qr: true, delivery: true, dineIn: true, onlineStore: true }).notNull(),
   createdAt:              timestamp("created_at").defaultNow().notNull(),
 });
 
@@ -546,6 +560,12 @@ export const storeSettings = pgTable("store_settings", {
   updatedAt:    timestamp("updated_at").defaultNow(),
 });
 
+export const platformSettings = pgTable("platform_settings", {
+  key:       varchar("key", { length: 100 }).primaryKey(),
+  value:     text("value").notNull(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 export const reviews = pgTable("reviews", {
   id:           uuid("id").defaultRandom().primaryKey(),
   menuItemId:   uuid("menu_item_id")
@@ -637,6 +657,7 @@ export const tenantBillingLedger = pgTable("tenant_billing_ledger", {
   id:           uuid("id").defaultRandom().primaryKey(),
   restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
   orderId:      varchar("order_id", { length: 12 }), // Nullable
+  entryType:    ledgerEntryTypeEnum("entry_type").default("commission").notNull(),
   amount:       integer("amount").notNull(), 
   balanceAfter: integer("balance_after").notNull(),
   description:  text("description").notNull(),
