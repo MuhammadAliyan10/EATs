@@ -88,7 +88,7 @@ export const useCartStore = create<CartState>()(
           const processedInput = {
             ...input,
             restaurantId: input.restaurantId || STORE_CONSTANTS.RESTAURANT_ID || "store-1",
-            restaurantName: input.restaurantName || STORE_CONSTANTS.STORE_NAME || "Classy Crave",
+            restaurantName: input.restaurantName || STORE_CONSTANTS.STORE_NAME || "Eats",
             restaurantSlug: input.restaurantSlug || "store",
             citySlug: input.citySlug || "city",
           };

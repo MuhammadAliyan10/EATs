@@ -1,5 +1,5 @@
 export const STORE_CONSTANTS = {
-  /** Classy Crave tenant UUID — set in RESTAURANT_ID env var after seeding */
+  /** Eatspk tenant UUID — set in RESTAURANT_ID env var after seeding */
   RESTAURANT_ID: process.env.RESTAURANT_ID ?? "",
   DELIVERY_FEE: 50, // Base fee (website orders with zone pricing)
   WHATSAPP_DELIVERY_FEE: 150, // Fixed delivery fee for all WhatsApp orders — single source of truth
@@ -13,7 +13,7 @@ export const STORE_CONSTANTS = {
     { id: "z6", name: "126 Nb", fee: 100 },
   ],
   CURRENCY: "Rs.",
-  STORE_NAME: "Classy Crave",
+  STORE_NAME: "Eats",
   WHATSAPP_NUMBER: "923186454647",
   PHONE_NUMBER: "0344 1588883",
   RAW_PHONE_NUMBER: "03441588883",

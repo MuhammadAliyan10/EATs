@@ -37,25 +37,25 @@ const styleScript = Style_Script({
 // SEO — Root Metadata
 // ─────────────────────────────────────────────
 export const metadata: Metadata = {
-  metadataBase: new URL("https://classycrave.pk"),
+  metadataBase: new URL("https://eatspk.vercel.app/"),
   title: {
-    default: "Classy Crave | Premium Fast Food | Order Online in Sillanwali",
-    template: "%s | Classy Crave",
+    default: "Eats | Premium Fast Food | Order Online",
+    template: "%s | Eats",
   },
   description:
-    "Order burgers, pizza, wings, rolls, desserts and more online from Classy Crave — Sillanwali's finest fast food restaurant. Fast delivery, fresh ingredients, premium taste.",
+    "Order burgers, pizza, wings, rolls, desserts and more online from Eats — Your finest fast food delivery platform. Fast delivery, fresh ingredients, premium taste.",
   keywords: [
-    "Classy Crave",
-    "order food online Sillanwali",
-    "burger delivery Sillanwali",
+    "Eats",
+    "order food online",
+    "burger delivery",
     "pizza delivery Pakistan",
-    "fast food Sillanwali",
+    "fast food online",
     "online food order Pakistan",
-    "best burger Sillanwali",
+    "best burger delivery",
   ],
-  authors: [{ name: "Classy Crave", url: "https://classycrave.pk" }],
-  creator: "Classy Crave",
-  publisher: "Classy Crave",
+  authors: [{ name: "Eats", url: "https://eatspk.com" }],
+  creator: "Eats",
+  publisher: "Eats",
   robots: {
     index: true,
     follow: true,
@@ -70,24 +70,24 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     locale: "en_PK",
-    url: "https://classycrave.pk",
-    siteName: "Classy Crave",
-    title: "Classy Crave | Premium Fast Food | Order Online",
+    url: "https://eatspk.com",
+    siteName: "Eats",
+    title: "Eats | Premium Fast Food | Order Online",
     description:
-      "Sillanwali's finest burgers, pizza, wings & more. Order online for delivery or pickup.",
+      "Your finest burgers, pizza, wings & more. Order online for delivery or pickup.",
     images: [
       {
         url: "/og-image.jpg",
         width: 1200,
         height: 630,
-        alt: "Classy Crave — Premium Fast Food",
+        alt: "Eats — Premium Fast Food",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Classy Crave | Premium Fast Food",
-    description: "Order burgers, pizza & more online from Classy Crave, Sillanwali.",
+    title: "Eats | Premium Fast Food",
+    description: "Order burgers, pizza & more online from Eats.",
     images: ["/og-image.jpg"],
   },
   icons: {
@@ -123,15 +123,15 @@ export default function RootLayout({ children }: LayoutProps) {
             __html: JSON.stringify({
               "@context": "https://schema.org",
               "@type": "Restaurant",
-              name: "Classy Crave",
+              name: "Eats",
               description:
-                "Premium fast food restaurant in Sillanwali offering burgers, pizza, wings, rolls, and desserts.",
-              url: "https://classycrave.pk",
+                "Premium fast food platform offering burgers, pizza, wings, rolls, and desserts.",
+              url: "https://eatspk.com",
               telephone: "+923441588883",
               address: {
                 "@type": "PostalAddress",
-                streetAddress: "Sillanwali",
-                addressLocality: "Sillanwali",
+                streetAddress: "Pakistan",
+                addressLocality: "Pakistan",
                 addressRegion: "Punjab",
                 postalCode: "40250",
                 addressCountry: "PK",
@@ -149,15 +149,15 @@ export default function RootLayout({ children }: LayoutProps) {
                   dayOfWeek: [
                     "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
                   ],
-                  opens: "12:00",
-                  closes: "01:00",
+                  opens: "00:00",
+                  closes: "23:59",
                 },
               ],
-              hasMenu: "https://classycrave.pk/menu",
+              hasMenu: "https://eatspk.com/menu",
               acceptsReservations: false,
               potentialAction: {
                 "@type": "OrderAction",
-                target: "https://classycrave.pk/menu",
+                target: "https://eatspk.com/menu",
               },
             }),
           }}

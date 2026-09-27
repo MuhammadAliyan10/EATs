@@ -60,7 +60,7 @@ const FacebookIcon = ({ className }: { className?: string }) => (
 // Marquee — pure CSS animation, no framer-motion dependency
 // ---------------------------------------------------------------------------
 
-const MARQUEE_TEXT = "PREMIUM FAST FOOD • SILLANWALI • FAST DELIVERY • HOT & FRESH • CLASSY CRAVE • ";
+const MARQUEE_TEXT = "PREMIUM FAST FOOD • ORDER ONLINE • FAST DELIVERY • HOT & FRESH • EATS • ";
 
 // ---------------------------------------------------------------------------
 // Component
@@ -96,11 +96,11 @@ export function Footer() {
 
         {/* Brand headline + tagline */}
         <div className="mb-7">
-          <h2 className="font-heading font-black text-2xl text-white mb-1.5 tracking-tight">
-            Classy Crave<span className="text-primary">.</span>
+          <h2 className="font-heading font-black text-2xl text-white mb-1.5 tracking-tight flex items-center">
+            Eats<span className="text-primary">.</span>
           </h2>
           <p className="text-zinc-400 text-sm leading-relaxed max-w-xs">
-            Sillanwali ka sab se tasty aur fast delivery wala restaurant. Fresh banao, hot milao.
+            Pakistan ka sab se tasty aur fast delivery wala restaurant platform. Fresh banao, hot milao.
           </p>
         </div>
 
@@ -242,7 +242,7 @@ export function Footer() {
 
             {/* Copyright */}
             <p className="text-[11px] text-zinc-600 text-center sm:text-right">
-              © {new Date().getFullYear()} Classy Crave. All rights reserved.
+              © {new Date().getFullYear()} Eats. All rights reserved.
             </p>
           </div>
         </div>
