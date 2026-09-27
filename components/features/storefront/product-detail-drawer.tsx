@@ -150,6 +150,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                 src={item.imageUrl}
                 alt={item.name}
                 fill
+                sizes="(max-width: 768px) 100vw, 50vw"
                 className="object-cover"
               />
             ) : (
@@ -269,7 +270,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                       <div className="flex items-center gap-3">
                         <div className="w-10 h-10 relative bg-muted rounded overflow-hidden shrink-0">
                           {item.imageUrl ? (
-                            <Image src={item.imageUrl} alt={item.name} fill className="object-cover" />
+                            <Image src={item.imageUrl} alt={item.name} fill sizes="40px" className="object-cover" />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center">
                               <Utensils className="w-4 h-4 text-muted-foreground/30" />

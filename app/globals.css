@@ -239,6 +239,10 @@
   .font-heading {
     font-family: var(--font-heading), Georgia, "Times New Roman", serif;
   }
+
+  .font-signature {
+    font-family: var(--font-signature), cursive;
+  }
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -246,11 +250,15 @@
    ───────────────────────────────────────────────────────────── */
 @layer utilities {
   .scrollbar-hide {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
+    -ms-overflow-style: none !important;
+    scrollbar-width: none !important;
   }
   .scrollbar-hide::-webkit-scrollbar {
-    display: none;
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
+    -webkit-appearance: none !important;
   }
   /* Cognac amber utilities */
   .text-amber-crave {
@@ -423,6 +431,7 @@
 *::-webkit-scrollbar-thumb:hover {
   background-color: var(--muted-foreground);
 }
+
 /* ─────────────────────────────────────────────────────────────
    HIDE NUMBER INPUT SPINNERS
    ───────────────────────────────────────────────────────────── */

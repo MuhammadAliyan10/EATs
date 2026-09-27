@@ -1,18 +1,5 @@
-/**
- * Canonical cart store — single source of truth for the entire storefront.
- *
- * CartItem represents one line in the cart. The `id` (cartItemId) is a
- * deterministic key derived from menuItemId + variant + add-ons +
- * special instructions so that identical selections are merged instead of
- * duplicated.
- */
-
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
 
 export interface CartAddOn {
   name: string;
@@ -31,26 +18,31 @@ export interface DealSelection {
 }
 
 export interface CartItem {
-  /** Stable key used for all mutations — derived from item identity. */
   cartItemId: string;
-  /** DB UUID of the menu item (null for non-catalogued deal slots). */
   menuItemId: string | null;
+  restaurantId: string;
+  restaurantName: string;
+  restaurantSlug: string;
+  citySlug: string;
   name: string;
   variantName?: string;
   addOns?: CartAddOn[];
   quantity: number;
-  /** Price per unit including variant + add-on deltas. */
   unitPrice: number;
-  /** unitPrice × quantity — kept in sync by the store. */
   subtotal: number;
   imageUrl?: string | null;
   specialInstructions?: string;
-  /** JSONB snapshot of deal selections (if this is a deal item). */
   dealSelections?: DealSelection[];
 }
 
-/** Shape accepted by `addItem` — cartItemId is derived automatically. */
-export type CartItemInput = Omit<CartItem, "cartItemId" | "subtotal">;
+import { STORE_CONSTANTS } from "@/lib/constants";
+
+export type CartItemInput = Omit<CartItem, "cartItemId" | "subtotal" | "restaurantId" | "restaurantName" | "restaurantSlug" | "citySlug"> & {
+  restaurantId?: string;
+  restaurantName?: string;
+  restaurantSlug?: string;
+  citySlug?: string;
+};
 
 interface CartTotals {
   itemCount: number;
@@ -63,19 +55,14 @@ interface CartState {
   removeItem: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
   clearCart: () => void;
-  /** Returns aggregated itemCount and totalPrice. */
   getTotals: () => CartTotals;
-  /** Convenience alias — returns totalPrice directly. */
   getCartTotal: () => number;
-  /** Convenience alias — returns itemCount directly. */
   getTotalItems: () => number;
+  getGroupedCart: () => Record<string, CartItem[]>;
+  isCartOpen: boolean;
+  setCartOpen: (isOpen: boolean) => void;
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Builds a deterministic, stable cartItemId from the item's identity fields. */
 function buildCartItemId(item: CartItemInput): string {
   const addOnsKey = item.addOns?.length
     ? item.addOns.map((a) => a.name).sort().join("|")
@@ -86,30 +73,34 @@ function buildCartItemId(item: CartItemInput): string {
   const dealSelKey = item.dealSelections?.length
     ? `|deal:${JSON.stringify(item.dealSelections)}`
     : "";
-  return `${item.menuItemId ?? "null"}-${item.variantName ?? "base"}-${addOnsKey}${instrKey}${dealSelKey}`;
+  return `${item.restaurantId}-${item.menuItemId ?? "null"}-${item.variantName ?? "base"}-${addOnsKey}${instrKey}${dealSelKey}`;
 }
-
-// ---------------------------------------------------------------------------
-// Store
-// ---------------------------------------------------------------------------
 
 export const useCartStore = create<CartState>()(
   persist(
     (set, get) => ({
       items: [],
+      isCartOpen: false,
+      setCartOpen: (isOpen) => set({ isCartOpen: isOpen }),
 
       addItem: (input) =>
         set((state) => {
-          const cartItemId = buildCartItemId(input);
+          const processedInput = {
+            ...input,
+            restaurantId: input.restaurantId || STORE_CONSTANTS.RESTAURANT_ID || "store-1",
+            restaurantName: input.restaurantName || STORE_CONSTANTS.STORE_NAME || "Classy Crave",
+            restaurantSlug: input.restaurantSlug || "store",
+            citySlug: input.citySlug || "city",
+          };
+          const cartItemId = buildCartItemId(processedInput);
           const existingIndex = state.items.findIndex(
             (i) => i.cartItemId === cartItemId
           );
 
           if (existingIndex > -1) {
-            // Merge into existing line — accumulate quantity
             const updated = [...state.items];
             const existing = updated[existingIndex];
-            const newQty = existing.quantity + input.quantity;
+            const newQty = existing.quantity + processedInput.quantity;
             updated[existingIndex] = {
               ...existing,
               quantity: newQty,
@@ -119,9 +110,9 @@ export const useCartStore = create<CartState>()(
           }
 
           const newItem: CartItem = {
-            ...input,
+            ...processedInput,
             cartItemId,
-            subtotal: input.unitPrice * input.quantity,
+            subtotal: processedInput.unitPrice * processedInput.quantity,
           };
           return { items: [...state.items, newItem] };
         }),
@@ -160,6 +151,17 @@ export const useCartStore = create<CartState>()(
 
       getTotalItems: () =>
         get().items.reduce((total, i) => total + i.quantity, 0),
+
+      getGroupedCart: () => {
+        const items = get().items;
+        return items.reduce((acc, item) => {
+          if (!acc[item.restaurantId]) {
+            acc[item.restaurantId] = [];
+          }
+          acc[item.restaurantId].push(item);
+          return acc;
+        }, {} as Record<string, CartItem[]>);
+      },
     }),
     {
       name: "cart-storage",

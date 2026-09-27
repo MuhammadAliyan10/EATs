@@ -1,0 +1,1 @@
+ALTER TABLE "restaurants" ADD COLUMN "city_slug" text DEFAULT 'sillanwalieats' NOT NULL;

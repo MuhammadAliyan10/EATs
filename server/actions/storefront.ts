@@ -2,18 +2,18 @@
 
 import { db } from "@/database/db";
 import { menuItems, categories, orders, orderItems } from "@/database/schema";
-import { eq, asc } from "drizzle-orm";
+import { eq, asc, and } from "drizzle-orm";
 
 import { unstable_cache } from "next/cache";
 
-const getCachedMenu = unstable_cache(
+const getCachedMenu = (restaurantId: string) => unstable_cache(
   async () => {
     try {
       // 1. Fetch active categories
       const activeCategories = await db
         .select()
         .from(categories)
-        .where(eq(categories.isActive, true))
+        .where(and(eq(categories.isActive, true), eq(categories.restaurantId, restaurantId)))
         .orderBy(asc(categories.sortOrder));
 
       if (activeCategories.length === 0) {
@@ -24,7 +24,7 @@ const getCachedMenu = unstable_cache(
       const availableItems = await db
         .select()
         .from(menuItems)
-        .where(eq(menuItems.isAvailable, true))
+        .where(and(eq(menuItems.isAvailable, true), eq(menuItems.restaurantId, restaurantId)))
         .orderBy(asc(menuItems.name));
 
       if (availableItems.length === 0) {
@@ -84,12 +84,24 @@ const getCachedMenu = unstable_cache(
       return { success: false, error: "Failed to load menu" };
     }
   },
-  ["public-menu"],
-  { tags: ["public-menu"], revalidate: 60 }
-);
+  [`public-menu-${restaurantId}`],
+  { tags: [`public-menu-${restaurantId}`], revalidate: 60 }
+)();
 
-export async function getPublicMenu() {
-  return await getCachedMenu();
+export async function getPublicMenu(restaurantId: string) {
+  return await getCachedMenu(restaurantId);
+}
+
+export async function getRestaurantBySlug(slug: string) {
+  try {
+    const restaurant = await db.query.restaurants.findFirst({
+      where: eq(require("@/database/schema").restaurants.slug, slug)
+    });
+    return restaurant;
+  } catch (error) {
+    console.error("Error fetching restaurant by slug:", error);
+    return null;
+  }
 }
 
 
@@ -160,5 +172,49 @@ export async function cancelOrder(orderId: string) {
   } catch (error) {
     console.error("Error cancelling order:", error);
     return { success: false, error: "Failed to cancel order" };
+  }
+}
+
+export async function findCityByLocation(lat: number, lng: number) {
+  try {
+    // Dynamic import to avoid circular dependency or import issues if needed, or just import
+    const { calculateDistanceKm } = await import("@/lib/utils/delivery-math");
+    
+    const allRestaurants = await db.query.restaurants.findMany({
+      where: eq(require("@/database/schema").restaurants.isActive, true),
+      columns: {
+        citySlug: true,
+        latitude: true,
+        longitude: true,
+        maxDeliveryRadiusKm: true,
+      }
+    });
+
+    let closestMatch = null;
+    let minDistance = Infinity;
+
+    for (const rest of allRestaurants) {
+      const distance = calculateDistanceKm(
+        lat,
+        lng,
+        Number(rest.latitude),
+        Number(rest.longitude)
+      );
+      if (distance <= Number(rest.maxDeliveryRadiusKm)) {
+        if (distance < minDistance) {
+          minDistance = distance;
+          closestMatch = rest.citySlug;
+        }
+      }
+    }
+
+    if (closestMatch) {
+      return { success: true, citySlug: closestMatch };
+    }
+    
+    return { success: false, error: "Out of delivery zone for all cities." };
+  } catch (error) {
+    console.error("Error finding city by location:", error);
+    return { success: false, error: "Failed to find location" };
   }
 }

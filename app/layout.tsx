@@ -1,6 +1,6 @@
 // app/layout.tsx
 import type { Metadata } from "next";
-import { Inter, Figtree } from "next/font/google";
+import { Inter, Figtree, Style_Script } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -23,6 +23,13 @@ const inter = Inter({
 const figtree = Figtree({
   subsets: ["latin"],
   variable: "--font-sans",
+  display: "swap",
+});
+
+const styleScript = Style_Script({
+  weight: "400",
+  subsets: ["latin"],
+  variable: "--font-signature",
   display: "swap",
 });
 
@@ -103,7 +110,7 @@ export default function RootLayout({ children }: LayoutProps) {
     <html
       lang="en"
       suppressHydrationWarning
-      className={cn("h-full antialiased overflow-x-hidden", inter.variable, figtree.variable)}
+      className={cn("h-full antialiased overflow-x-hidden", inter.variable, figtree.variable, styleScript.variable)}
     >
       <head>
         {/* Preconnect to Google Fonts CDN */}

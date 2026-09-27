@@ -87,7 +87,7 @@ function parseDealSlots(specialInstructions: string | undefined): string[] {
 
 export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
   const router = useRouter();
-  const { items, getTotals, updateQuantity, removeItem, clearCart } = useCartStore();
+  const { items, getTotals, updateQuantity, removeItem, clearCart, getGroupedCart } = useCartStore();
   const { totalPrice } = getTotals();
 
   const [successOrderId, setSuccessOrderId] = useState<string | null>(null);
@@ -99,7 +99,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
 
   const form = useForm<CheckoutValues>({
     resolver: zodResolver(checkoutSchema),
-    mode: "onChange",
+    mode: "onBlur",
     defaultValues: {
       orderType: "delivery",
       customerName: "",
@@ -310,117 +310,126 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
             <div className="flex-1 overflow-y-auto">
 
               {/* ── Cart Items ─────────────────────────────────────────── */}
-              <div className="p-4 border-b border-border bg-muted/20">
-                <div className="space-y-4">
-                  {items.map((item: CartItem) => {
-                    const isDealItem = item.name.startsWith("[DEAL]");
-                    const dealSlots = isDealItem ? parseDealSlots(item.specialInstructions) : [];
+              <div className="border-b border-border bg-muted/20">
+                {Object.entries(getGroupedCart()).map(([restaurantId, restaurantItems]) => (
+                  <div key={restaurantId} className="mb-4 last:mb-0">
+                    <div className="px-4 py-2 bg-muted/50 border-y border-border/50">
+                      <h4 className="font-bold text-sm text-foreground">
+                        From: {restaurantItems[0].restaurantName}
+                      </h4>
+                    </div>
+                    <div className="p-4 space-y-4">
+                      {restaurantItems.map((item: CartItem) => {
+                        const isDealItem = item.name.startsWith("[DEAL]");
+                        const dealSlots = isDealItem ? parseDealSlots(item.specialInstructions) : [];
 
-                    return (
-                      <div key={item.cartItemId} className="flex gap-3">
-                        {/* Thumbnail */}
-                        <div className="relative w-14 h-14 shrink-0 bg-muted overflow-hidden rounded-sm">
-                          {item.imageUrl ? (
-                            <Image
-                              src={item.imageUrl}
-                              alt={item.name}
-                              fill
-                              sizes="56px"
-                              className="object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <ShoppingBag className="w-5 h-5 text-muted-foreground/40" />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex-1 min-w-0">
-                          <div className="flex justify-between items-start gap-2">
-                            <div className="flex-1 min-w-0">
-                              <span className="font-semibold text-sm leading-snug line-clamp-2">
-                                {formatItemName(item.name)}
-                              </span>
-                              {/* Variant or deal slots */}
-                              {!isDealItem && item.variantName && (
-                                <p className="text-xs text-muted-foreground mt-0.5">
-                                  {item.variantName}
-                                </p>
-                              )}
-                              {isDealItem && dealSlots.length > 0 && (
-                                <div className="mt-1 space-y-0.5">
-                                  {dealSlots.map((slot, i) => (
-                                    <p
-                                      key={i}
-                                      className="text-[11px] text-muted-foreground leading-tight"
-                                    >
-                                      • {slot}
-                                    </p>
-                                  ))}
+                        return (
+                          <div key={item.cartItemId} className="flex gap-3">
+                            {/* Thumbnail */}
+                            <div className="relative w-14 h-14 shrink-0 bg-muted overflow-hidden rounded-sm">
+                              {item.imageUrl ? (
+                                <Image
+                                  src={item.imageUrl}
+                                  alt={item.name}
+                                  fill
+                                  sizes="56px"
+                                  className="object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center">
+                                  <ShoppingBag className="w-5 h-5 text-muted-foreground/40" />
                                 </div>
                               )}
-                              {!isDealItem &&
-                                item.addOns &&
-                                item.addOns.length > 0 && (
-                                  <p className="text-xs text-muted-foreground mt-0.5">
-                                    + {item.addOns.map((a) => a.name).join(", ")}
-                                  </p>
-                                )}
                             </div>
-                            <span className="font-bold text-sm shrink-0">
-                              Rs. {item.subtotal}
-                            </span>
-                          </div>
 
-                          {/* Qty controls */}
-                          <div className="flex items-center gap-3 mt-2">
-                            <div className="flex items-center border border-border h-7 bg-background">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="h-full w-7 rounded-none"
-                                onClick={() =>
-                                  updateQuantity(
-                                    item.cartItemId,
-                                    Math.max(1, item.quantity - 1)
-                                  )
-                                }
-                                disabled={item.quantity <= 1}
-                                aria-label="Decrease quantity"
-                              >
-                                <Minus className="h-3 w-3" />
-                              </Button>
-                              <span className="w-6 text-center font-bold text-xs">
-                                {item.quantity}
-                              </span>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="h-full w-7 rounded-none"
-                                onClick={() =>
-                                  updateQuantity(item.cartItemId, item.quantity + 1)
-                                }
-                                aria-label="Increase quantity"
-                              >
-                                <Plus className="h-3 w-3" />
-                              </Button>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex justify-between items-start gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <span className="font-semibold text-sm leading-snug line-clamp-2">
+                                    {formatItemName(item.name)}
+                                  </span>
+                                  {/* Variant or deal slots */}
+                                  {!isDealItem && item.variantName && (
+                                    <p className="text-xs text-muted-foreground mt-0.5">
+                                      {item.variantName}
+                                    </p>
+                                  )}
+                                  {isDealItem && dealSlots.length > 0 && (
+                                    <div className="mt-1 space-y-0.5">
+                                      {dealSlots.map((slot, i) => (
+                                        <p
+                                          key={i}
+                                          className="text-[11px] text-muted-foreground leading-tight"
+                                        >
+                                          • {slot}
+                                        </p>
+                                      ))}
+                                    </div>
+                                  )}
+                                  {!isDealItem &&
+                                    item.addOns &&
+                                    item.addOns.length > 0 && (
+                                      <p className="text-xs text-muted-foreground mt-0.5">
+                                        + {item.addOns.map((a) => a.name).join(", ")}
+                                      </p>
+                                    )}
+                                </div>
+                                <span className="font-bold text-sm shrink-0">
+                                  Rs. {item.subtotal}
+                                </span>
+                              </div>
+
+                              {/* Qty controls */}
+                              <div className="flex items-center gap-3 mt-2">
+                                <div className="flex items-center border border-border h-7 bg-background">
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-full w-7 rounded-none"
+                                    onClick={() =>
+                                      updateQuantity(
+                                        item.cartItemId,
+                                        Math.max(1, item.quantity - 1)
+                                      )
+                                    }
+                                    disabled={item.quantity <= 1}
+                                    aria-label="Decrease quantity"
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </Button>
+                                  <span className="w-6 text-center font-bold text-xs">
+                                    {item.quantity}
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-full w-7 rounded-none"
+                                    onClick={() =>
+                                      updateQuantity(item.cartItemId, item.quantity + 1)
+                                    }
+                                    aria-label="Increase quantity"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </Button>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => removeItem(item.cartItemId)}
+                                  className="text-destructive hover:bg-destructive/10 p-1 transition-colors"
+                                  aria-label={`Remove ${item.name}`}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => removeItem(item.cartItemId)}
-                              className="text-destructive hover:bg-destructive/10 p-1 transition-colors"
-                              aria-label={`Remove ${item.name}`}
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
                           </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
               </div>
 
               {/* ── Checkout Form ──────────────────────────────────────── */}
@@ -668,7 +677,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
 
               <Button
                 type="submit"
-                disabled={form.formState.isSubmitting || !form.formState.isValid}
+                disabled={form.formState.isSubmitting}
                 className="w-full h-14 rounded-none font-bold text-base tracking-wide active:scale-[0.98] transition-transform disabled:opacity-50"
               >
                 {form.formState.isSubmitting ? (

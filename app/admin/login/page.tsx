@@ -73,6 +73,7 @@ export default function AdminLoginPage() {
               src="/logo.png" 
               alt="Classy Crave Logo" 
               fill
+              sizes="96px"
               className="object-contain group-hover:scale-105 transition-transform duration-500 ease-out"
               priority
             />

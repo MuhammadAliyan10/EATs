@@ -1,35 +1,25 @@
-import type { Metadata, Viewport } from "next";
-import { ReactNode } from "react";
-import { Navbar } from "@/components/features/storefront/navbar";
-import { Footer } from "@/components/features/storefront/footer";
-import { StoreClosedBanner } from "@/components/features/storefront/store-closed-banner";
-import { getStoreStatus } from "@/server/actions/settings";
-import { MobileBottomNav } from "@/components/features/storefront/mobile-bottom-nav";
+import { Navbar } from "@/components/storefront/layout/Navbar";
+import { FloatingBucket } from "@/components/storefront/bucket/FloatingBucket";
 
-export const viewport: Viewport = {
-  width: "device-width",
-  initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
-  themeColor: "#ffffff",
-};
-
-export default async function StorefrontLayout({
+export default function StorefrontLayout({
   children,
 }: {
-  children: ReactNode;
+  children: React.ReactNode;
 }) {
-  const isStoreOpen = await getStoreStatus();
-
   return (
-    <div className="fixed inset-0 flex flex-col bg-background overflow-hidden overscroll-none">
-      <StoreClosedBanner isOpen={isStoreOpen} />
+    <div 
+      className="min-h-screen flex flex-col font-sans"
+      style={{
+        "--primary": "#FF5733",
+        "--primary-foreground": "#FFFFFF",
+        "--ring": "#FF5733",
+      } as React.CSSProperties}
+    >
       <Navbar />
-      <main id="main-scroll-container" className="flex-1 flex flex-col w-full max-w-10xl mx-auto overflow-y-auto overscroll-y-contain pb-[calc(env(safe-area-inset-bottom)+80px)]">
+      <main className="flex-1">
         {children}
-        <Footer />
       </main>
-      <MobileBottomNav isOpen={isStoreOpen} />
+      <FloatingBucket />
     </div>
   );
 }

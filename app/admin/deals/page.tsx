@@ -2,11 +2,12 @@
 import { getAllDeals } from "@/server/actions/deals";
 import { getPublicMenu } from "@/server/actions/storefront";
 import { DealsAdmin } from "@/components/features/admin/deals/deals-admin";
+import { STORE_CONSTANTS } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminDealsPage() {
-  const [dealsRes, menuRes] = await Promise.all([getAllDeals(), getPublicMenu()]);
+  const [dealsRes, menuRes] = await Promise.all([getAllDeals(), getPublicMenu(STORE_CONSTANTS.RESTAURANT_ID)]);
 
   const categories = menuRes.data || [];
   

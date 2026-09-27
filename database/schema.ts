@@ -37,6 +37,7 @@ export const restaurants = pgTable("restaurants", {
   baseDeliveryDistanceKm: numeric("base_delivery_distance_km", { precision: 4, scale: 1 }).default("2.0").notNull(),
   extraFeePerKm:          integer("extra_fee_per_km").default(20).notNull(),
   maxDeliveryRadiusKm:    numeric("max_delivery_radius_km", { precision: 4, scale: 1 }).default("7.0").notNull(),
+  citySlug:               text("city_slug").default("sillanwalieats").notNull(),
   isActive:               boolean("is_active").default(true).notNull(),
   contactName:            varchar("contact_name", { length: 120 }),
   contactPhone:           varchar("contact_phone", { length: 20 }),
