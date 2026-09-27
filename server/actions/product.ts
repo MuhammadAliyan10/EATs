@@ -25,55 +25,59 @@ export async function getProductDetails(id: string) {
 
     // Fetch recommended items (same category, excluding current item, limit 6)
     const recommendedItems = await db.query.menuItems.findMany({
-      where: (menuItems, { and, eq, ne }) => and(
-        eq(menuItems.categoryId, item.categoryId),
-        ne(menuItems.id, id),
-        eq(menuItems.isAvailable, true)
+      where: (t, { and, eq, ne }) => and(
+        eq(t.categoryId, item.categoryId),
+        ne(t.id, id),
+        eq(t.isAvailable, true)
       ),
       limit: 6,
     });
 
-    // Fetch global add-ons
+    // Fetch global addon categories
     const addonCategories = await db.query.categories.findMany({
-      where: eq(categories.isGlobalAddon, true)
+      where: eq(categories.isGlobalAddon, true),
     });
-    
-    const globalAddons: { categoryId: string; categoryName: string; items: any[] }[] = [];
-    
-    for (const cat of addonCategories) {
-      const items = await db.query.menuItems.findMany({
-        where: (menuItems, { and, eq, ne }) => and(
-          eq(menuItems.categoryId, cat.id),
-          eq(menuItems.isAvailable, true),
-          ne(menuItems.id, id)
+
+    let globalAddons: { categoryId: string; categoryName: string; items: unknown[] }[] = [];
+
+    if (addonCategories.length > 0) {
+      const catIds = addonCategories.map(c => c.id);
+
+      // Single inArray query instead of N sequential queries (was: 1 DB call per category)
+      const allAddonItems = await db.query.menuItems.findMany({
+        where: (t, { and, eq, ne, inArray }) => and(
+          inArray(t.categoryId, catIds),
+          eq(t.isAvailable, true),
+          ne(t.id, id)
         ),
-        with: {
-          variants: true
-        }
+        with: { variants: true },
       });
-      if (items.length > 0) {
-        globalAddons.push({
+
+      // Group in JS — O(n), zero extra DB round-trips
+      globalAddons = addonCategories
+        .map(cat => ({
           categoryId: cat.id,
           categoryName: cat.name,
-          items
-        });
-      }
+          items: allAddonItems.filter(i => i.categoryId === cat.id),
+        }))
+        .filter(g => g.items.length > 0);
     }
 
-    const reviewList = item.reviews || [];
-    const averageRating = reviewList.length > 0 
-      ? reviewList.reduce((acc, r) => acc + r.rating, 0) / reviewList.length 
-      : 0;
+    const reviewList = item.reviews ?? [];
+    const averageRating =
+      reviewList.length > 0
+        ? reviewList.reduce((acc, r) => acc + r.rating, 0) / reviewList.length
+        : 0;
 
-    return { 
-      success: true, 
+    return {
+      success: true,
       data: {
         ...item,
         averageRating: Number(averageRating.toFixed(1)),
         reviewCount: reviewList.length,
         recommendedItems,
         globalAddons,
-      } 
+      },
     };
   } catch (error) {
     console.error("Error fetching product details:", error);
@@ -81,13 +85,18 @@ export async function getProductDetails(id: string) {
   }
 }
 
-export async function submitReview(data: { menuItemId: string; customerName: string; rating: number; comment: string }) {
+export async function submitReview(data: {
+  menuItemId: string;
+  customerName: string;
+  rating: number;
+  comment: string;
+}) {
   try {
     await db.insert(reviews).values({
-      menuItemId: data.menuItemId,
+      menuItemId:   data.menuItemId,
       customerName: data.customerName,
-      rating: data.rating,
-      comment: data.comment,
+      rating:       data.rating,
+      comment:      data.comment,
     });
 
     revalidatePath(`/product/${data.menuItemId}`);

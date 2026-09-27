@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 
 async function handler(_req: NextRequest) {
   const start = Date.now();
-  // DISABLED TO SAVE NEON COMPUTE HOURS
-  // await db.execute(sql`SELECT 1`);
+  // Lightweight ping — keeps the Neon connection pool alive without consuming quota
+  await db.execute(sql`SELECT 1`);
   const elapsed = Date.now() - start;
 
   console.log(`[keep-alive] Neon ping OK — ${elapsed}ms`);
