@@ -147,13 +147,13 @@ export function StaffDialog({
   const [showPerms, setShowPerms]         = useState(true);
   const isEdit = !!staff;
 
-  const form = useForm<any>({
-    resolver: zodResolver(staffFormSchema),
+  const form = useForm<StaffFormValues>({
+    resolver: zodResolver(staffFormSchema) as import("react-hook-form").Resolver<StaffFormValues>,
     defaultValues: {
       name:                 "",
       phone:                "",
       email:                "",
-      age:                  "" as any,
+      age: undefined,
       password:             "",
       role:                 "waiter",
       permissions:          DEFAULT_RBAC_MATRIX,
@@ -185,7 +185,7 @@ export function StaffDialog({
         name:                  staff.name,
         phone:                 staff.phone,
         email:                 staff.email ?? "",
-        age:                   staff.age ?? ("" as any),
+        age: staff.age ?? undefined,
         password:              "",
         role:                  staff.role,
         permissions:           parsedPerms,
@@ -193,7 +193,7 @@ export function StaffDialog({
       });
     } else {
       form.reset({
-        name: "", phone: "", email: "", age: "" as any,
+        name: "", phone: "", email: "", age: undefined,
         password: "", role: "waiter",
         permissions: DEFAULT_RBAC_MATRIX,
         maxDiscountPercentage: 0,

@@ -58,7 +58,7 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
   const isEditMode = !!initialData;
 
   const form = useForm<MenuItemValues>({
-    resolver: zodResolver(menuItemSchema) as any,
+    resolver: zodResolver(menuItemSchema) as import("react-hook-form").Resolver<MenuItemValues>,
     defaultValues: DEFAULT_VALUES,
   });
 

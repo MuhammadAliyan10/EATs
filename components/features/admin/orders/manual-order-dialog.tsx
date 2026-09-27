@@ -157,7 +157,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   );
 
   const form = useForm<ManualOrderFormValues>({
-    resolver: zodResolver(manualOrderSchema) as any,
+    resolver: zodResolver(manualOrderSchema) as import("react-hook-form").Resolver<ManualOrderFormValues>,
     defaultValues: {
       orderType: "dine_in",
       customerPhone: "",

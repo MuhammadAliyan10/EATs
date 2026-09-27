@@ -2,18 +2,19 @@
 
 import { db } from "@/database/db";
 import { categories } from "@/database/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 
-export const getCrossSellDrinks = async (itemCategoryId?: string) => {
+export const getCrossSellDrinks = async (restaurantId: string, itemCategoryId?: string) => {
+  if (!restaurantId) return { success: false, error: "Restaurant ID is required" };
   // We use unstable_cache dynamically based on categoryId
-  return getCachedCrossSellDrinks(itemCategoryId || "default");
+  return getCachedCrossSellDrinks(restaurantId, itemCategoryId || "default");
 };
 
 const getCachedCrossSellDrinks = unstable_cache(
-  async (categoryId: string) => {
+  async (restaurantId: string, categoryId: string) => {
     try {
-      const allCats = await db.select().from(categories).where(eq(categories.isActive, true));
+      const allCats = await db.select().from(categories).where(and(eq(categories.isActive, true), eq(categories.restaurantId, restaurantId)));
       
       // If a category ID was passed, check if it's one of the excluded types (drinks, cakes, ice cream)
       if (categoryId !== "default") {

@@ -28,7 +28,7 @@ export function BroadcastDialog({ children }: { children: React.ReactNode }) {
   const router = useRouter();
 
   const form = useForm<BroadcastFormValues>({
-    resolver: zodResolver(broadcastSchema),
+    resolver: zodResolver(broadcastSchema) as import("react-hook-form").Resolver<BroadcastFormValues>,
     defaultValues: {
       messageText: "",
     },

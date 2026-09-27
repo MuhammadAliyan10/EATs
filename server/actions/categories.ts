@@ -2,14 +2,15 @@
 
 import { db } from "@/database/db";
 import { categories, menuItems } from "@/database/schema";
-import { eq, asc, sql } from "drizzle-orm";
+import { eq, asc, sql, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { CategoryFormValues } from "@/lib/validations/category";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
 
 export async function getCategoriesWithItemCount() {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const result = await db
       .select({
@@ -24,6 +25,7 @@ export async function getCategoriesWithItemCount() {
       })
       .from(categories)
       .leftJoin(menuItems, eq(categories.id, menuItems.categoryId))
+      .where(eq(categories.restaurantId, session.restaurantId))
       .groupBy(categories.id)
       .orderBy(asc(categories.sortOrder), asc(categories.name));
 
@@ -35,13 +37,14 @@ export async function getCategoriesWithItemCount() {
 }
 
 export async function upsertCategory(data: CategoryFormValues, categoryId?: string) {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Check if slug exists
     const existingSlug = await db
       .select({ id: categories.id })
       .from(categories)
-      .where(eq(categories.slug, data.slug));
+      .where(and(eq(categories.slug, data.slug), eq(categories.restaurantId, session.restaurantId)));
       
     if (existingSlug.length > 0 && existingSlug[0].id !== categoryId) {
       return { success: false, error: "A category with this slug already exists. Please choose a different slug." };
@@ -56,17 +59,16 @@ export async function upsertCategory(data: CategoryFormValues, categoryId?: stri
           sortOrder: data.sortOrder,
           isActive: data.isActive,
         })
-        .where(eq(categories.id, categoryId));
+        .where(and(eq(categories.id, categoryId), eq(categories.restaurantId, session.restaurantId)));
     } else {
-      await db.insert(categories)
-        .values({
-          restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
-          name: data.name,
-          slug: data.slug,
-          description: data.description || null,
-          sortOrder: data.sortOrder,
-          isActive: data.isActive,
-        });
+      await db.insert(categories).values({
+        restaurantId: session.restaurantId,
+        name: data.name,
+        slug: data.slug,
+        description: data.description || null,
+        sortOrder: data.sortOrder,
+        isActive: data.isActive,
+      });
     }
 
     revalidatePath("/admin/categories");
@@ -79,11 +81,12 @@ export async function upsertCategory(data: CategoryFormValues, categoryId?: stri
 }
 
 export async function toggleCategoryStatus(categoryId: string, isActive: boolean) {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     await db.update(categories)
       .set({ isActive })
-      .where(eq(categories.id, categoryId));
+      .where(and(eq(categories.id, categoryId), eq(categories.restaurantId, session.restaurantId)));
       
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");
@@ -95,20 +98,21 @@ export async function toggleCategoryStatus(categoryId: string, isActive: boolean
 }
 
 export async function deleteCategory(categoryId: string) {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Check for linked items
     const linkedItems = await db
       .select({ id: menuItems.id })
       .from(menuItems)
-      .where(eq(menuItems.categoryId, categoryId))
+      .where(and(eq(menuItems.categoryId, categoryId), eq(menuItems.restaurantId, session.restaurantId)))
       .limit(1);
 
     if (linkedItems.length > 0) {
       return { success: false, warning: "Cannot delete category with active menu items. Reassign or delete items first." };
     }
 
-    await db.delete(categories).where(eq(categories.id, categoryId));
+    await db.delete(categories).where(and(eq(categories.id, categoryId), eq(categories.restaurantId, session.restaurantId)));
     
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");

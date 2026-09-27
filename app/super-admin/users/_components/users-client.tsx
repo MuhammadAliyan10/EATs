@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, memo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getGlobalUsers,
@@ -298,7 +298,7 @@ export function UsersClient() {
 
 // ─── User Row ─────────────────────────────────────────────────────────────────
 
-function UserRow({
+const UserRow = memo(function UserRow({
   user, restaurants, onToggleActive, onChangeRole, onRevoke, onDelete, onImpersonate,
 }: {
   user: GlobalUser;
@@ -409,7 +409,7 @@ function UserRow({
       </td>
     </tr>
   );
-}
+});
 
 // ─── Create Admin Dialog ──────────────────────────────────────────────────────
 

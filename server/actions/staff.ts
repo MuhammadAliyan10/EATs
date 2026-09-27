@@ -3,7 +3,7 @@
 import { db } from "@/database/db";
 import { users, staffPermissions } from "@/database/schema";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
-import { eq, inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql, and } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { DEFAULT_RBAC_MATRIX, RBACMatrixSchema } from "@/lib/auth/rbac";
@@ -23,6 +23,7 @@ export type StaffMember = {
 export async function getStaff() {
   // Both admin and managers with staff:read can list staff
   const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
   if (session.role === "manager") {
     const { hasPermission } = await import("@/lib/auth/rbac");
     if (!hasPermission(session, "staff", "read")) {
@@ -31,7 +32,10 @@ export async function getStaff() {
   }
   try {
     const data = await db.query.users.findMany({
-      where: inArray(users.role, ["admin", "manager", "kitchen", "waiter", "rider"]),
+      where: and(
+        inArray(users.role, ["admin", "manager", "kitchen", "waiter", "rider"]),
+        eq(users.restaurantId, session.restaurantId)
+      ),
       with: { staffPermissions: true },
     });
 
@@ -57,10 +61,13 @@ export async function getStaff() {
 
 export async function toggleStaffStatus(userId: string, isActive: boolean) {
   const session = await requireManagerPermission("staff", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Prevent deactivating an admin account — only another admin can do this,
     // and only super-admin (admin) role at that.
-    const target = await db.query.users.findFirst({ where: eq(users.id, userId) });
+    const target = await db.query.users.findFirst({ 
+      where: and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)) 
+    });
     if (!target) return { success: false, error: "User not found." };
     if (target.role === "admin" && session.role !== "admin") {
       return { success: false, error: "Only an admin can deactivate another admin account." };
@@ -76,7 +83,7 @@ export async function toggleStaffStatus(userId: string, isActive: boolean) {
         // Increment sessionVersion → any existing JWT for this user is instantly invalidated
         sessionVersion: sql`${users.sessionVersion} + 1`,
       })
-      .where(eq(users.id, userId));
+      .where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)));
 
     revalidatePath("/admin/staff");
     return { success: true };
@@ -167,6 +174,7 @@ export async function createStaff(data: CreateStaffInput) {
 
 export async function updateStaffPermissions(userId: string, data: CreateStaffInput) {
   const session = await requireManagerPermission("staff", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   // Only admins can promote to or modify another admin
   if (data.role === "admin" && session.role !== "admin") {
     return { success: false, error: "Only an admin can assign the Admin role." };
@@ -185,7 +193,8 @@ export async function updateStaffPermissions(userId: string, data: CreateStaffIn
       };
       if (data.password) updatePayload.passwordHash = await bcrypt.hash(data.password, 10);
 
-      await tx.update(users).set(updatePayload).where(eq(users.id, userId));
+      const result = await tx.update(users).set(updatePayload).where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId))).returning();
+      if (result.length === 0) throw new Error("User not found or unauthorized");
 
       if (data.role === "manager" && session.role === "admin") {
         // Upsert permissions for manager role

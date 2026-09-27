@@ -40,7 +40,7 @@ export function CategoryDialogForm({ open, onOpenChange, initialData }: Category
   const [isPending, startTransition] = useTransition();
 
   const form = useForm<CategoryFormValues>({
-    resolver: zodResolver(categorySchema) as any,
+    resolver: zodResolver(categorySchema) as import("react-hook-form").Resolver<CategoryFormValues>,
     defaultValues: {
       name: "",
       slug: "",

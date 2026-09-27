@@ -45,7 +45,7 @@ export function InventoryDialogForm({ open, onOpenChange, initialData }: Invento
   const [isPending, startTransition] = useTransition();
 
   const form = useForm<InventoryItemFormValues>({
-    resolver: zodResolver(inventoryItemSchema) as any,
+    resolver: zodResolver(inventoryItemSchema) as import("react-hook-form").Resolver<InventoryItemFormValues>,
     defaultValues: {
       itemName: "",
       unit: "pcs",

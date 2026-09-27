@@ -67,7 +67,7 @@ export function TenantOnboardingWizard({
   const [locating, setLocating] = useState(false);
 
   const form = useForm<WizardValues>({
-    resolver: zodResolver(wizardSchema) as any,
+    resolver: zodResolver(wizardSchema) as import("react-hook-form").Resolver<WizardValues>,
     defaultValues: {
       name: "", slug: "", contactName: "", contactPhone: "", subscriptionTier: "starter",
       latitude: "", longitude: "", baseDeliveryFee: 50, maxDeliveryRadiusKm: "7.0", commissionRate: "5.00", fixedFeePerOrder: 0,

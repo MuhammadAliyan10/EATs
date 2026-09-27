@@ -54,7 +54,7 @@ export function RiderDialogForm({ open, onOpenChange }: RiderDialogFormProps) {
   const [isPending, setIsPending] = useState(false);
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(formSchema) as import("react-hook-form").Resolver<FormValues>,
     defaultValues: {
       name: "",
       phone: "",

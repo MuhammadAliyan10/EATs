@@ -2,7 +2,7 @@
 
 import { db } from "@/database/db";
 import { coupons } from "@/database/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/auth/session";
 
@@ -100,7 +100,11 @@ export async function incrementCouponUsage(code: string) {
 
 export async function listCoupons() {
   try {
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const data = await db.query.coupons.findMany({
+      where: eq(coupons.restaurantId, session.restaurantId),
       orderBy: (coupons, { desc }) => [desc(coupons.createdAt)],
     });
     return { success: true, data };
@@ -162,10 +166,13 @@ export async function updateCoupon(
   }>
 ) {
   try {
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const result = await db
       .update(coupons)
       .set({ ...data, code: data.code?.toUpperCase().trim() })
-      .where(eq(coupons.id, id))
+      .where(and(eq(coupons.id, id), eq(coupons.restaurantId, session.restaurantId)))
       .returning();
     revalidatePath("/admin/coupons");
     return { success: true, data: result[0] };
@@ -177,7 +184,10 @@ export async function updateCoupon(
 
 export async function deleteCoupon(id: string) {
   try {
-    await db.delete(coupons).where(eq(coupons.id, id));
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
+    await db.delete(coupons).where(and(eq(coupons.id, id), eq(coupons.restaurantId, session.restaurantId)));
     revalidatePath("/admin/coupons");
     return { success: true };
   } catch (error) {

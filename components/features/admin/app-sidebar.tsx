@@ -91,8 +91,8 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
           const filteredItems = items.filter(item => {
             if (!session) return false;
             if (session.role === "admin") return true;
-            if ((item as any).permission) {
-              const permKey = (item as any).permission as string;
+            if (item.permission) {
+              const permKey = item.permission as string;
               if (permKey === "adminOnly") return false;
 
               // Map legacy permission strings to the new RBAC domain reads
@@ -157,9 +157,9 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                               {pendingOrdersCount}
                             </SidebarMenuBadge>
                           )
-                        ) : (item as any).badge ? (
+                        ) : item.badge ? (
                           <SidebarMenuBadge className="bg-primary !text-white px-1.5 py-0 text-[9px] font-bold">
-                            {(item as any).badge}
+                            {item.badge}
                           </SidebarMenuBadge>
                         ) : null}
                       </SidebarMenuItem>

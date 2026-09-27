@@ -80,10 +80,11 @@ export async function openShift(startingFloat: number) {
 
 export async function closeShift(shiftId: string, actualCash: number, notes?: string) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
     const shift = await db.query.registerShifts.findFirst({
-      where: eq(registerShifts.id, shiftId)
+      where: and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId))
     });
 
     if (!shift || shift.status === "closed") {
@@ -116,7 +117,7 @@ export async function closeShift(shiftId: string, actualCash: number, notes?: st
         notes: notes || null,
         status: "closed"
       })
-      .where(eq(registerShifts.id, shiftId))
+      .where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId)))
       .returning();
 
     // Fetch Void & Waste stats during this shift for Z-Report

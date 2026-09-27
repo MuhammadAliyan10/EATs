@@ -75,7 +75,7 @@ export async function transferTable(orderId: string, newTableId: string): Promis
         tableId: newTableId, 
         tableNumber: table.name, // keep legacy column in sync
         updatedAt: new Date(),
-        orderVersion: sql`${orders.orderVersion} + 1` as any
+        orderVersion: sql<number>`${orders.orderVersion} + 1`
       })
       .where(eq(orders.id, orderId));
 

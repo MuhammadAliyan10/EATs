@@ -2,8 +2,9 @@
 
 import { db } from "@/database/db";
 import { inventoryItems, inventoryTransactions } from "@/database/schema";
-import { eq } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { z } from "zod";
+import { requireManagerPermission } from "@/lib/auth/session";
 
 // ─── NVIDIA NIM model ──────────────────────────────────────────────────────────
 // meta/llama-4-maverick-17b-128e-instruct: best NVIDIA-hosted vision model for
@@ -244,6 +245,7 @@ export async function commitInventoryInvoice(
   invoiceNumber: string,
   items: InvoiceCommitItem[]
 ) {
+  const session = await requireManagerPermission("inventory", "update");
   if (!items.length) {
     return { success: false, error: "No items to commit." };
   }
@@ -259,6 +261,7 @@ export async function commitInventoryInvoice(
           const [newItem] = await tx
             .insert(inventoryItems)
             .values({
+              restaurantId: session.restaurantId!,
               itemName: item.ocrName,
               stockQuantity: item.quantity,
               unit: item.unit || "pcs",
@@ -270,7 +273,7 @@ export async function commitInventoryInvoice(
           finalItemId = newItem.id;
         } else {
           const existing = await tx.query.inventoryItems.findFirst({
-            where: (t, { eq }) => eq(t.id, finalItemId as string),
+            where: (t, { eq, and }) => and(eq(t.id, finalItemId as string), eq(t.restaurantId, session.restaurantId!)),
           });
 
           if (!existing) throw new Error(`Inventory item ID ${finalItemId} not found.`);
@@ -290,10 +293,11 @@ export async function commitInventoryInvoice(
               supplierName: vendorName || existing.supplierName,
               lastRestockedAt: new Date(),
             })
-            .where(eq(inventoryItems.id, finalItemId as string));
+            .where(and(eq(inventoryItems.id, finalItemId as string), eq(inventoryItems.restaurantId, session.restaurantId!)));
         }
 
         await tx.insert(inventoryTransactions).values({
+          restaurantId: session.restaurantId!,
           inventoryItemId: finalItemId as string,
           type: "restock",
           quantityDelta: item.quantity,

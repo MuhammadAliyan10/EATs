@@ -98,7 +98,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
 
   const form = useForm<CheckoutValues>({
-    resolver: zodResolver(checkoutSchema),
+    resolver: zodResolver(checkoutSchema) as import("react-hook-form").Resolver<CheckoutValues>,
     mode: "onBlur",
     defaultValues: {
       orderType: "delivery",

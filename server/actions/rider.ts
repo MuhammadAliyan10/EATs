@@ -32,7 +32,7 @@ export async function getRiderActiveOrders() {
 export async function markOrderDelivered(orderId: string, paymentMethod: string) {
   const session = await requireRider();
   try {
-    const existingOrderArr = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
     if (existingOrderArr.length === 0) throw new Error("Order not found");
     const order = existingOrderArr[0];
 
@@ -50,7 +50,7 @@ export async function markOrderDelivered(orderId: string, paymentMethod: string)
       payload.paymentStatus = "collected_by_rider";
     }
 
-    await db.update(orders).set(payload).where(eq(orders.id, orderId));
+    await db.update(orders).set(payload).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!)));
 
     revalidatePath("/rider");
     return { success: true };

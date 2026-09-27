@@ -2,17 +2,18 @@
 
 import { db } from "@/database/db";
 import { inventoryItems } from "@/database/schema";
-import { eq, asc, sql } from "drizzle-orm";
+import { eq, asc, sql, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import type { InventoryItemFormValues, StockAdjustmentFormValues } from "@/lib/validations/inventory";
 import { requireManagerPermission } from "@/lib/auth/session";
 
 export async function getInventoryItems() {
-  await requireManagerPermission("inventory", "read");
+  const session = await requireManagerPermission("inventory", "read");
   try {
     const data = await db
       .select()
       .from(inventoryItems)
+      .where(eq(inventoryItems.restaurantId, session.restaurantId!))
       .orderBy(asc(inventoryItems.itemName));
       
     return { success: true, data };
@@ -23,7 +24,7 @@ export async function getInventoryItems() {
 }
 
 export async function upsertInventoryItem(data: InventoryItemFormValues, itemId?: string) {
-  await requireManagerPermission("inventory", "read");
+  const session = await requireManagerPermission("inventory", "read");
   try {
     if (itemId) {
       await db.update(inventoryItems)
@@ -35,10 +36,11 @@ export async function upsertInventoryItem(data: InventoryItemFormValues, itemId?
           costPerUnit: data.costPerUnit || 0,
           supplierName: data.supplierName || null,
         })
-        .where(eq(inventoryItems.id, itemId));
+        .where(and(eq(inventoryItems.id, itemId), eq(inventoryItems.restaurantId, session.restaurantId!)));
     } else {
       await db.insert(inventoryItems)
         .values({
+          restaurantId: session.restaurantId!,
           itemName: data.itemName,
           unit: data.unit,
           lowStockThreshold: data.lowStockThreshold,
@@ -59,7 +61,7 @@ export async function upsertInventoryItem(data: InventoryItemFormValues, itemId?
 }
 
 export async function adjustStockQuantity(data: StockAdjustmentFormValues) {
-  await requireManagerPermission("inventory", "read");
+  const session = await requireManagerPermission("inventory", "read");
   try {
     let updateSql;
     
@@ -74,7 +76,7 @@ export async function adjustStockQuantity(data: StockAdjustmentFormValues) {
     if (updateSql) {
       await db.update(inventoryItems)
         .set({ stockQuantity: updateSql })
-        .where(eq(inventoryItems.id, data.inventoryItemId));
+        .where(and(eq(inventoryItems.id, data.inventoryItemId), eq(inventoryItems.restaurantId, session.restaurantId!)));
         
       // Optionally log notes here if you add an audit_log table
       // if (data.notes) { ... }
@@ -90,9 +92,9 @@ export async function adjustStockQuantity(data: StockAdjustmentFormValues) {
 }
 
 export async function deleteInventoryItem(itemId: string) {
-  await requireManagerPermission("inventory", "read");
+  const session = await requireManagerPermission("inventory", "read");
   try {
-    await db.delete(inventoryItems).where(eq(inventoryItems.id, itemId));
+    await db.delete(inventoryItems).where(and(eq(inventoryItems.id, itemId), eq(inventoryItems.restaurantId, session.restaurantId!)));
     
     revalidatePath("/admin/inventory");
     revalidatePath("/admin/dashboard");

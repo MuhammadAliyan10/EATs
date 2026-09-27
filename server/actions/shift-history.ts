@@ -7,7 +7,7 @@ import { and, eq, gte, lte, desc } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 export async function getShiftDetails(shiftId: string) {
-  await requireManagerPermission("finance", "read");
+  const session = await requireManagerPermission("finance", "read");
 
   try {
     const openedByAlias = alias(users, "openedByAlias");
@@ -30,7 +30,7 @@ export async function getShiftDetails(shiftId: string) {
       .from(registerShifts)
       .leftJoin(openedByAlias, eq(openedByAlias.id, registerShifts.openedById))
       .leftJoin(closedByAlias, eq(closedByAlias.id, registerShifts.closedById))
-      .where(eq(registerShifts.id, shiftId));
+      .where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId!)));
 
     if (shiftRows.length === 0) {
       return { success: false, error: "Shift not found" };

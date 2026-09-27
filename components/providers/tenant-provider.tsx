@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, ReactNode } from "react";
+import { createContext, useContext, useMemo, ReactNode } from "react";
 
 import { useParams } from "next/navigation";
 
@@ -18,8 +18,13 @@ export function TenantProvider({
   const params = useParams();
   const restaurantId = params.restaurantId as string || "";
 
+  const contextValue = useMemo<TenantContextType>(
+    () => ({ restaurantId }),
+    [restaurantId]
+  );
+
   return (
-    <TenantContext.Provider value={{ restaurantId }}>
+    <TenantContext.Provider value={contextValue}>
       {children}
     </TenantContext.Provider>
   );

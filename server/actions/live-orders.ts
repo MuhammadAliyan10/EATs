@@ -79,7 +79,7 @@ export async function getLiveOrders(_ts?: number) {
   try {
     const liveOrdersData = await db.query.orders.findMany({
       where: and(
-        session.restaurantId ? eq(orders.restaurantId, session.restaurantId) : undefined,
+        session.restaurantId ? eq(orders.restaurantId, session.restaurantId!) : undefined,
         or(
           notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
           and(
@@ -172,8 +172,8 @@ export async function updateLiveOrderStatus(
     }
 
     const result = await db.update(orders)
-      .set({ ...updatePayload, orderVersion: sql`${orders.orderVersion} + 1` as any })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+      .set({ ...updatePayload, orderVersion: sql<number>`${orders.orderVersion} + 1` })
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
       .returning();
       
     if (result.length === 0) {
@@ -189,13 +189,14 @@ export async function updateLiveOrderStatus(
 }
 
 export async function archiveLiveOrder(orderId: string, currentVersion: number) {
-  await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Setting updatedAt to 5 hours ago ensures it drops off the Kanban board immediately
     const archiveDate = new Date(Date.now() - 5 * 60 * 60 * 1000); 
     const result = await db.update(orders)
-      .set({ updatedAt: archiveDate, orderVersion: sql`${orders.orderVersion} + 1` as any })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+      .set({ updatedAt: archiveDate, orderVersion: sql<number>`${orders.orderVersion} + 1` })
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
       .returning();
       
     if (result.length === 0) {
@@ -245,7 +246,8 @@ export async function appendItemsToOrder(
     specialInstructions?: string | null;
   }[]
 ) {
-  await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Get current order and items to determine round number and totals
     const currentOrder = await db.query.orders.findFirst({
@@ -289,9 +291,9 @@ export async function appendItemsToOrder(
           subtotal: newSubtotal, 
           totalAmount: newTotal,
           updatedAt: new Date(),
-          orderVersion: sql`${orders.orderVersion} + 1` as any
+          orderVersion: sql<number>`${orders.orderVersion} + 1`
         })
-        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
         .returning();
         
       if (result.length === 0) {
@@ -310,11 +312,12 @@ export async function appendItemsToOrder(
 }
 
 export async function markOrderPaid(orderId: string, currentVersion: number) {
-  await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const result = await db.update(orders)
-      .set({ paymentStatus: "paid", updatedAt: new Date(), orderVersion: sql`${orders.orderVersion} + 1` as any })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+      .set({ paymentStatus: "paid", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
       .returning();
 
     if (result.length === 0) {
@@ -331,7 +334,8 @@ export async function markOrderPaid(orderId: string, currentVersion: number) {
 }
 
 export async function getAvailableRiders() {
-  await requireAdmin();
+  const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const riders = await db
       .select({
@@ -340,7 +344,7 @@ export async function getAvailableRiders() {
         phone: users.phone,
       })
       .from(users)
-      .where(and(eq(users.role, "rider"), eq(users.isActive, true)))
+      .where(and(eq(users.role, "rider"), eq(users.isActive, true), eq(users.restaurantId, session.restaurantId!)))
       .orderBy(asc(users.name));
     return { success: true, data: riders };
   } catch (error) {
@@ -350,7 +354,8 @@ export async function getAvailableRiders() {
 }
 
 export async function assignRiderToOrder(orderId: string, currentVersion: number, riderId: string) {
-  await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Fetch rider phone for WhatsApp link generation
     const rider = await db.query.users.findFirst({
@@ -359,8 +364,8 @@ export async function assignRiderToOrder(orderId: string, currentVersion: number
 
     const result = await db
       .update(orders)
-      .set({ riderId, updatedAt: new Date(), orderVersion: sql`${orders.orderVersion} + 1` as any })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+      .set({ riderId, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
       .returning();
 
     if (result.length === 0) {
@@ -382,10 +387,11 @@ export async function assignRiderToOrder(orderId: string, currentVersion: number
 
 /** Returns menu items with variants for manual order entry */
 export async function getMenuForManualOrder() {
-  await requireAdmin();
+  const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const items = await db.query.menuItems.findMany({
-      where: eq(menuItems.isAvailable, true),
+      where: and(eq(menuItems.isAvailable, true), eq(menuItems.restaurantId, session.restaurantId!)),
       with: {
         category: true,
         variants: true,
@@ -404,12 +410,13 @@ export async function getMenuForManualOrder() {
 // -----------------------------------------------------------------------------
 
 export async function getStaffWaiters() {
-  await requireAdmin();
+  const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const staff = await db
       .select({ id: users.id, name: users.name })
       .from(users)
-      .where(and(eq(users.role, "waiter"), eq(users.isActive, true)))
+      .where(and(eq(users.role, "waiter"), eq(users.isActive, true), eq(users.restaurantId, session.restaurantId!)))
       .orderBy(asc(users.name));
     return { success: true, data: staff };
   } catch (error) {
@@ -698,7 +705,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       return { success: false, error: "Nothing to update — provide items to add or remove." };
     }
     
-    const existingOrderArr = await db.select().from(orders).where(eq(orders.id, validated.orderId)).limit(1);
+    const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, validated.orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
     if (existingOrderArr.length === 0) {
       return { success: false, error: "Order not found" };
     }
@@ -765,6 +772,16 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       : 0;
     const newRoundNumber = maxRound + 1;
     
+    // Pre-fetch all deal records up-front to avoid N+1 queries inside the loop
+    const dealIdsInOrder = validated.items
+      .filter(i => i.menuItemId.startsWith("deal-"))
+      .map(i => i.menuItemId.replace("deal-", ""));
+    const dbDealsMap = new Map(
+      dealIdsInOrder.length > 0
+        ? (await db.query.deals.findMany({ where: inArray(deals.id, dealIdsInOrder) })).map(d => [d.id, d])
+        : []
+    );
+
     for (const item of validated.items) {
       // Deal item — unit price comes straight from the cart
       const isDeal = item.menuItemId.startsWith("deal-");
@@ -775,7 +792,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
 
       if (isDeal) {
         const dealId = item.menuItemId.replace("deal-", "");
-        const dbDeal = await db.query.deals.findFirst({ where: eq(deals.id, dealId) });
+        const dbDeal = dbDealsMap.get(dealId);
         if (!dbDeal) throw new Error(`Deal not found: ${dealId}`);
         itemName = dbDeal.name;
         itemPrice = dbDeal.dealPrice;
@@ -832,7 +849,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       const lockedRows = await tx
         .select({ id: orders.id })
         .from(orders)
-        .where(and(eq(orders.id, validated.orderId), eq(orders.orderVersion, validated.currentVersion)))
+        .where(and(eq(orders.id, validated.orderId), eq(orders.orderVersion, validated.currentVersion), eq(orders.restaurantId, session.restaurantId!)))
         .for("update");
 
       if (lockedRows.length === 0) {
@@ -879,7 +896,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
 
       const updateData: any = {
         subtotal: sql`${orders.subtotal} + ${netDelta}`,
-        orderVersion: sql`${orders.orderVersion} + 1` as any,
+        orderVersion: sql<number>`${orders.orderVersion} + 1`,
         updatedAt: new Date(),
       };
 
@@ -909,7 +926,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       await tx
         .update(orders)
         .set(updateData)
-        .where(eq(orders.id, validated.orderId));
+        .where(and(eq(orders.id, validated.orderId), eq(orders.restaurantId, session.restaurantId!)));
 
       // If we moved it to approved, log it in orderStatusHistory
       if (shouldMoveToApproved) {
@@ -943,11 +960,11 @@ export async function cancelLiveOrder(orderId: string, currentVersion: number, v
       .set({ 
         status: "cancelled", 
         updatedAt: new Date(), 
-        orderVersion: sql`${orders.orderVersion} + 1` as any,
+        orderVersion: sql<number>`${orders.orderVersion} + 1`,
         voidReason: voidReason || null,
         isWaste: isWaste || false
       })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
       .returning();
 
     if (result.length === 0) {
@@ -966,10 +983,11 @@ export async function cancelLiveOrder(orderId: string, currentVersion: number, v
 
 export async function updateTableNumber(orderId: string, currentVersion: number, tableNumber: string) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const result = await db.update(orders)
-      .set({ tableNumber, updatedAt: new Date(), orderVersion: sql`${orders.orderVersion} + 1` as any })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+      .set({ tableNumber, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
       .returning();
       
     if (result.length === 0) {
@@ -988,8 +1006,9 @@ export async function updateTableNumber(orderId: string, currentVersion: number,
 
 export async function removeOrderItem(orderId: string, currentVersion: number, itemId: string) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const existingOrderArr = await db.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+    const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
     if (existingOrderArr.length === 0) throw new Error("Order not found");
     const order = existingOrderArr[0];
 
@@ -1017,9 +1036,9 @@ export async function removeOrderItem(orderId: string, currentVersion: number, i
           subtotal: newSubtotal,
           totalAmount: newTotalAmount,
           updatedAt: new Date(),
-          orderVersion: sql`${orders.orderVersion} + 1` as any
+          orderVersion: sql<number>`${orders.orderVersion} + 1`
         })
-        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
         .returning();
         
       if (result.length === 0) {
@@ -1038,6 +1057,7 @@ export async function removeOrderItem(orderId: string, currentVersion: number, i
 
 export async function rejectLiveOrder(orderId: string, currentVersion: number, reason: string) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const currentOrder = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
     if (!currentOrder) throw new Error("Order not found");
@@ -1049,10 +1069,10 @@ export async function rejectLiveOrder(orderId: string, currentVersion: number, r
       .set({ 
         status: "rejected", 
         updatedAt: new Date(), 
-        orderVersion: sql`${orders.orderVersion} + 1` as any,
+        orderVersion: sql<number>`${orders.orderVersion} + 1`,
         rejectionReason: reason || null
       })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion)))
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
       .returning();
 
     if (result.length === 0) {

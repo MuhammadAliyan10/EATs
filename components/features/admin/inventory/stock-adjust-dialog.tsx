@@ -37,7 +37,7 @@ export function StockAdjustDialog({ open, onOpenChange, item }: StockAdjustDialo
   const [isPending, startTransition] = useTransition();
 
   const form = useForm<StockAdjustmentFormValues>({
-    resolver: zodResolver(stockAdjustmentSchema) as any,
+    resolver: zodResolver(stockAdjustmentSchema) as import("react-hook-form").Resolver<StockAdjustmentFormValues>,
     defaultValues: {
       inventoryItemId: "",
       adjustmentType: "add",

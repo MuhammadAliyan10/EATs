@@ -181,8 +181,14 @@ export async function updateDeal(
   }>
 ) {
   try {
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const result = await db.transaction(async (tx) => {
       const { slots, ...dealData } = data;
+      
+      const existing = await tx.select().from(deals).where(and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId))).limit(1);
+      if (existing.length === 0) throw new Error("Deal not found or access denied");
       
       const [updatedDeal] = await tx
         .update(deals)
@@ -223,8 +229,11 @@ export async function updateDeal(
 
 export async function deleteDeal(id: string) {
   try {
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     // Soft Delete
-    await db.update(deals).set({ isArchived: true, isActive: false }).where(eq(deals.id, id));
+    await db.update(deals).set({ isArchived: true, isActive: false }).where(and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId)));
     revalidatePath("/admin/deals");
     return { success: true };
   } catch (error) {

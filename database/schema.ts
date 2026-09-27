@@ -329,6 +329,7 @@ export const itemAddOns = pgTable("item_add_ons", {
 
 export const inventoryItems = pgTable("inventory_items", {
   id:                uuid("id").defaultRandom().primaryKey(),
+  restaurantId:      uuid("restaurant_id").notNull(),
   itemName:          varchar("item_name", { length: 255 }).notNull(),
   sku:               varchar("sku", { length: 100 }).unique(),
   stockQuantity:     integer("stock_quantity").notNull().default(0),
@@ -348,6 +349,7 @@ export const inventoryTransactionTypeEnum = pgEnum("inventory_transaction_type",
 
 export const inventoryTransactions = pgTable("inventory_transactions", {
   id:              uuid("id").defaultRandom().primaryKey(),
+  restaurantId:    uuid("restaurant_id").notNull(),
   inventoryItemId: uuid("inventory_item_id")
     .references(() => inventoryItems.id, { onDelete: "cascade" })
     .notNull(),

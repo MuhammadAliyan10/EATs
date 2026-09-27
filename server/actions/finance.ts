@@ -573,9 +573,9 @@ export async function openRegister(startingFloat: number) {
 }
 
 export async function closeRegister(shiftId: string, actualCash: number, expectedCash: number, notes?: string) {
-  await requireManagerPermission("finance", "update");
-  const session = await getSession();
+  const session = await requireManagerPermission("finance", "update");
   if (!session?.id) return { success: false, error: "Unauthorized" };
+  if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
     const variance = actualCash - expectedCash;
@@ -590,7 +590,7 @@ export async function closeRegister(shiftId: string, actualCash: number, expecte
         variance,
         notes: notes || null,
       })
-      .where(eq(registerShifts.id, shiftId))
+      .where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId)))
       .returning();
 
     return { success: true, data: closedShift };
@@ -775,10 +775,11 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
 }
 
 export async function markOrderPaid(orderId: string): Promise<{ success: boolean; error?: string }> {
-  await requireManagerPermission("finance", "read");
+  const session = await requireManagerPermission("finance", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const activeShift = await db.query.registerShifts.findFirst({
-      where: eq(registerShifts.status, "open"),
+      where: and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId)),
     });
 
     if (!activeShift) {
@@ -790,7 +791,7 @@ export async function markOrderPaid(orderId: string): Promise<{ success: boolean
         paymentStatus: "paid",
         updatedAt: new Date()
       })
-      .where(eq(orders.id, orderId));
+      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)));
     return { success: true };
   } catch (error) {
     console.error("Mark paid error:", error);

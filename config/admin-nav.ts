@@ -20,7 +20,17 @@ import {
   Archive,
 } from "lucide-react";
 
-export const adminNavConfig = {
+import React from 'react';
+
+export type NavItem = {
+  title: string;
+  url: string;
+  icon: React.ElementType;
+  permission?: string;
+  badge?: string;
+};
+
+export const adminNavConfig: Record<string, NavItem[]> = {
   operations: [
     { title: "Dashboard", url: "/admin/dashboard", icon: LayoutDashboard },
     { title: "Live Orders", url: "/admin/orders", icon: ShoppingBag },

@@ -148,6 +148,11 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
     };
 
     if (targetItemId) {
+      const existing = await db.query.menuItems.findFirst({
+        where: and(eq(menuItems.id, targetItemId), eq(menuItems.restaurantId, session.restaurantId))
+      });
+      if (!existing) throw new Error("Item not found or access denied.");
+      
       await db.update(menuItems).set(itemPayload).where(eq(menuItems.id, targetItemId));
       await Promise.all([
         db.delete(itemVariants).where(eq(itemVariants.menuItemId, targetItemId)),
@@ -195,7 +200,7 @@ export async function toggleItemAvailability(itemId: string, isAvailable: boolea
   const session = await requireManagerPermission("menu", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    await db.update(menuItems).set({ isAvailable, updatedAt: new Date() }).where(eq(menuItems.id, itemId));
+    await db.update(menuItems).set({ isAvailable, updatedAt: new Date() }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");
     return { success: true };
   } catch (error) {
@@ -210,7 +215,7 @@ export async function bulkToggleCategoryAvailability(categoryId: string, isAvail
     await db
       .update(menuItems)
       .set({ isAvailable, updatedAt: new Date() })
-      .where(eq(menuItems.categoryId, categoryId));
+      .where(and(eq(menuItems.categoryId, categoryId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");
     return { success: true };
   } catch (error) {
@@ -223,12 +228,12 @@ export async function deleteMenuItem(itemId: string) {
   const session = await requireManagerPermission("menu", "delete");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    await db.delete(menuItems).where(eq(menuItems.id, itemId));
+    await db.delete(menuItems).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");
     return { success: true };
   } catch {
     try {
-      await db.update(menuItems).set({ isAvailable: false }).where(eq(menuItems.id, itemId));
+      await db.update(menuItems).set({ isAvailable: false }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
       revalidatePath("/admin/menu");
       return {
         success: true,
@@ -245,7 +250,7 @@ export async function updateMenuItemPrice(itemId: string, newPrice: number) {
   if (!session.restaurantId) throw new Error("No restaurant context");
   if (isNaN(newPrice) || newPrice < 0) return { success: false, error: "Invalid price value." };
   try {
-    await db.update(menuItems).set({ basePrice: newPrice, updatedAt: new Date() }).where(eq(menuItems.id, itemId));
+    await db.update(menuItems).set({ basePrice: newPrice, updatedAt: new Date() }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");
     return { success: true };
   } catch (error) {
