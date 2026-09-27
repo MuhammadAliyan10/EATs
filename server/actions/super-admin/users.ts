@@ -114,6 +114,10 @@ export async function getAllRestaurantsForSelect() {
 export async function createAdminUser(input: CreateAdminUserInput) {
   await checkGodMode();
 
+  if (!input.restaurantId) {
+    throw new Error("You must select a restaurant. There can only be one Super Admin.");
+  }
+
   const existing = await db.query.users.findFirst({
     where: or(eq(users.phone, input.phone), eq(users.email, input.email)),
   });
@@ -142,6 +146,12 @@ export async function createAdminUser(input: CreateAdminUserInput) {
 export async function toggleUserActive(userId: string, isActive: boolean) {
   await checkGodMode();
 
+  const target = await db.query.users.findFirst({ where: eq(users.id, userId) });
+  if (!target) throw new Error("User not found");
+  if (target.role === "admin" && target.restaurantId === null) {
+    throw new Error("Cannot suspend a super-admin user.");
+  }
+
   // Increment sessionVersion to instantly revoke all existing tokens
   await db.update(users)
     .set({ isActive, sessionVersion: isActive ? undefined : users.sessionVersion })
@@ -163,6 +173,12 @@ export async function toggleUserActive(userId: string, isActive: boolean) {
 
 export async function updateUserRole(userId: string, role: string) {
   await checkGodMode();
+
+  const target = await db.query.users.findFirst({ where: eq(users.id, userId) });
+  if (!target) throw new Error("User not found");
+  if (target.role === "admin" && target.restaurantId === null) {
+    throw new Error("Cannot change role of a super-admin user.");
+  }
 
   await db.update(users)
     .set({

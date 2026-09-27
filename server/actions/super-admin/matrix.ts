@@ -1,181 +1,164 @@
 "use server";
 
 import { db } from "@/database/db";
-import { restaurants, orders, tenantBillingLedger } from "@/database/schema";
+import { restaurants, orders, tenantBillingLedger, users } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
-import { sql } from "drizzle-orm";
-import { eq, sum, count, desc, gte, lt } from "drizzle-orm";
+import { eq, sum, count, desc, gte, lt, and } from "drizzle-orm";
 
-export async function getMatrixAnalytics() {
+export async function getMatrixAnalytics(periodDays: number = 90) {
   const session = await getSession();
-
   if (!session || session.role !== "admin" || session.restaurantId !== null) {
     throw new Error("Unauthorized: God Mode Required");
   }
 
-  const oneYearAgo = new Date();
-  oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+  const oneYearAgo   = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+  const periodStart  = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
+  const prevPeriodStart = new Date(Date.now() - periodDays * 2 * 24 * 60 * 60 * 1000);
 
-  // 1. Last 12 Months Data Generation (Restricted to 1 year to prevent memory bloat)
-  const allOrders = await db.query.orders.findMany({
-    columns: { 
-      totalAmount: true, 
-      createdAt: true, 
-      orderType: true,
-      deliveryDistanceKm: true,
-      deliveryFee: true,
-      status: true
-    },
-    where: gte(orders.createdAt, oneYearAgo)
-  });
+  const [allOrders, allTenants, allLedger, prevPeriodOrders, ordersByTenant] = await Promise.all([
+    db.query.orders.findMany({
+      columns: { totalAmount: true, createdAt: true, orderType: true, deliveryDistanceKm: true, deliveryFee: true, status: true, restaurantId: true },
+      where: gte(orders.createdAt, oneYearAgo),
+    }),
+    db.query.restaurants.findMany({
+      columns: { id: true, name: true, isActive: true, createdAt: true, maxDeliveryRadiusKm: true, subscriptionTier: true, commissionRate: true },
+    }),
+    db.query.tenantBillingLedger.findMany({
+      columns: { amount: true, createdAt: true },
+      where: gte(tenantBillingLedger.createdAt, oneYearAgo),
+    }),
+    // Previous period for MoM comparison
+    db.query.orders.findMany({
+      columns: { totalAmount: true, status: true },
+      where: and(gte(orders.createdAt, prevPeriodStart), lt(orders.createdAt, periodStart)),
+    }),
+    // Per-tenant GMV
+    db.select({ name: restaurants.name, gmv: sum(orders.totalAmount), orderCount: count() })
+      .from(orders)
+      .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
+      .groupBy(restaurants.name)
+      .orderBy(desc(sum(orders.totalAmount)))
+      .limit(8),
+  ]);
 
-  const allTenants = await db.query.restaurants.findMany({
-    columns: { createdAt: true, id: true, name: true, isActive: true, maxDeliveryRadiusKm: true },
-  });
+  const currentPeriodOrders = allOrders.filter(o => o.createdAt && o.createdAt >= periodStart);
 
-  const allLedger = await db.query.tenantBillingLedger.findMany({
-    columns: { amount: true, createdAt: true },
-    where: gte(tenantBillingLedger.createdAt, oneYearAgo)
-  });
+  // ── Period KPIs ────────────────────────────────────────────────────────────
+  const currentGmv   = currentPeriodOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
+  const prevGmv      = prevPeriodOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
+  const currentOrders = currentPeriodOrders.length;
+  const prevOrders   = prevPeriodOrders.length;
+  const currentAov   = currentOrders > 0 ? currentGmv / currentOrders : 0;
+  const prevAov      = prevOrders > 0 ? prevGmv / prevOrders : 0;
 
-  // Grouping helpers
+  const currentDelivered = currentPeriodOrders.filter(o => o.status === "delivered").length;
+  const prevDelivered    = prevPeriodOrders.filter(o => o.status === "delivered").length;
+  const currentRate      = currentOrders > 0 ? (currentDelivered / currentOrders) * 100 : 0;
+  const prevRate         = prevOrders > 0 ? (prevDelivered / prevOrders) * 100 : 0;
+
+  const gmvDelta      = prevGmv > 0      ? ((currentGmv - prevGmv) / prevGmv) * 100         : 0;
+  const ordersDelta   = prevOrders > 0   ? ((currentOrders - prevOrders) / prevOrders) * 100 : 0;
+  const aovDelta      = prevAov > 0      ? ((currentAov - prevAov) / prevAov) * 100           : 0;
+  const rateDelta     = prevRate > 0     ? ((currentRate - prevRate) / prevRate) * 100         : 0;
+
+  // ── 12-month timeline ──────────────────────────────────────────────────────
   const months = Array.from({ length: 12 }, (_, i) => {
     const d = new Date();
     d.setMonth(d.getMonth() - (11 - i));
-    return {
-      label: d.toLocaleDateString("en-US", { month: "short", year: "numeric" }),
-      year: d.getFullYear(),
-      month: d.getMonth(),
-    };
+    return { label: d.toLocaleDateString("en-US", { month: "short", year: "2-digit" }), year: d.getFullYear(), month: d.getMonth() };
   });
 
-  // 1. Monthly GMV & Revenue (Last 12 Months)
-  const monthlyRevenue = months.map((m) => {
-    const monthOrders = allOrders.filter(
-      (o) => o.createdAt?.getFullYear() === m.year && o.createdAt?.getMonth() === m.month
-    );
-    const monthLedger = allLedger.filter(
-      (l) => l.createdAt?.getFullYear() === m.year && l.createdAt?.getMonth() === m.month
-    );
-
-    const gmv = monthOrders.reduce((acc, o) => acc + (o.totalAmount || 0), 0);
-    // Platform revenue is negative ledger amount
-    const revenue = monthLedger
-      .filter((l) => l.amount < 0)
-      .reduce((acc, l) => acc + Math.abs(l.amount), 0);
-
-    return {
-      month: m.label,
-      gmv,
-      revenue,
-    };
+  const monthlyRevenue = months.map(m => {
+    const mo = allOrders.filter(o => o.createdAt?.getFullYear() === m.year && o.createdAt?.getMonth() === m.month);
+    const ml = allLedger.filter(l => l.createdAt?.getFullYear() === m.year && l.createdAt?.getMonth() === m.month);
+    const gmv     = mo.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
+    const revenue = ml.filter(l => l.amount < 0).reduce((s, l) => s + Math.abs(l.amount), 0);
+    const orderCount = mo.length;
+    const aov     = orderCount > 0 ? gmv / orderCount : 0;
+    return { month: m.label, gmv, revenue, orderCount, aov: Math.round(aov) };
   });
 
-  // 2. Tenant Onboarding (Last 12 Months)
-  const tenantGrowth = months.map((m) => {
-    const onboarded = allTenants.filter(
-      (t) => t.createdAt?.getFullYear() === m.year && t.createdAt?.getMonth() === m.month
-    ).length;
-
-    return {
-      month: m.label,
-      onboarded,
-    };
+  // ── Daily (last 30 days) ───────────────────────────────────────────────────
+  const dailyData = Array.from({ length: 30 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (29 - i));
+    const dateStr = d.toISOString().split("T")[0];
+    const dayOrders = allOrders.filter(o => (o.createdAt as Date)?.toISOString().startsWith(dateStr));
+    const gmv = dayOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
+    return { date: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }), gmv, orders: dayOrders.length };
   });
 
-  // 3. Order Type Distribution (DB Level Aggregation)
-  const orderTypesData = await db.select({
-    type: orders.orderType,
-    count: count()
-  })
-  .from(orders)
-  .groupBy(orders.orderType);
-
-  const orderTypeData = orderTypesData.map(t => ({
-    name: t.type ? t.type.charAt(0).toUpperCase() + t.type.slice(1).replace("_", " ") : "Unknown",
-    value: t.count
+  // ── Tenant growth ──────────────────────────────────────────────────────────
+  const tenantGrowth = months.map(m => ({
+    month: m.label,
+    onboarded: allTenants.filter(t => t.createdAt?.getFullYear() === m.year && t.createdAt?.getMonth() === m.month).length,
+    cumulative: allTenants.filter(t => {
+      const cd = t.createdAt; if (!cd) return false;
+      return cd.getFullYear() < m.year || (cd.getFullYear() === m.year && cd.getMonth() <= m.month);
+    }).length,
   }));
 
-  // 4. Top Tenants by GMV (DB Level Aggregation)
-  const topTenantsData = await db.select({
-    name: restaurants.name,
-    gmv: sum(orders.totalAmount)
-  })
-  .from(orders)
-  .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
-  .groupBy(restaurants.name)
-  .orderBy(desc(sum(orders.totalAmount)))
-  .limit(5);
-
-  const topTenants = topTenantsData.map(t => ({ 
-    name: t.name || 'Unknown', 
-    gmv: Number(t.gmv || 0) 
+  // ── Order type breakdown ───────────────────────────────────────────────────
+  const typeMap: Record<string, number> = {};
+  allOrders.forEach(o => { const k = o.orderType ?? "unknown"; typeMap[k] = (typeMap[k] ?? 0) + 1; });
+  const orderTypeData = Object.entries(typeMap).map(([name, value]) => ({
+    name: name.charAt(0).toUpperCase() + name.slice(1).replace("_", " "),
+    value,
   }));
 
-  // 5. Cumulative Revenue (Area Chart)
-  let runningGmv = 0;
-  let runningRevenue = 0;
+  // ── Status breakdown ───────────────────────────────────────────────────────
+  const statusMap: Record<string, number> = {};
+  currentPeriodOrders.forEach(o => { statusMap[o.status] = (statusMap[o.status] ?? 0) + 1; });
+  const statusBreakdown = Object.entries(statusMap).map(([status, count]) => ({ status, count }));
+
+  // ── Top tenants ────────────────────────────────────────────────────────────
+  const topTenants = ordersByTenant.map(t => ({ name: t.name ?? "Unknown", gmv: Number(t.gmv ?? 0), orderCount: Number(t.orderCount ?? 0) }));
+
+  // ── Cumulative ─────────────────────────────────────────────────────────────
+  let rGmv = 0, rRev = 0;
   const cumulativeRevenue = monthlyRevenue.map(m => {
-    runningGmv += m.gmv;
-    runningRevenue += m.revenue;
-    return {
-      month: m.month,
-      cumulativeGmv: runningGmv,
-      cumulativeRevenue: runningRevenue
-    };
+    rGmv += m.gmv; rRev += m.revenue;
+    return { month: m.month, cumulativeGmv: rGmv, cumulativeRevenue: rRev };
   });
 
-  // 6. Order Economics (Scatter Chart) - Distance vs Delivery Fee
+  // ── Delivery economics ─────────────────────────────────────────────────────
   const orderEconomics = allOrders
     .filter(o => o.orderType === "delivery" && o.deliveryDistanceKm !== null)
-    .slice(-100) // Sample last 100 for performance/cleanliness
-    .map(o => ({
-      distance: Number(o.deliveryDistanceKm) || 0,
-      fee: o.deliveryFee || 0,
-      value: o.totalAmount || 0
-    }));
+    .slice(-150)
+    .map(o => ({ distance: Number(o.deliveryDistanceKm ?? 0), fee: o.deliveryFee ?? 0, value: Number(o.totalAmount ?? 0) }));
 
-  // 7. Platform Health (Radar Chart)
-  // Calculate AOV
-  const avgOrderValue = allOrders.length > 0 
-    ? allOrders.reduce((sum, o) => sum + (o.totalAmount || 0), 0) / allOrders.length 
-    : 0;
-  const aovScore = Math.min(100, (avgOrderValue / 5000) * 100); // Normalize assuming Rs 5000 is excellent AOV
-
-  // Calculate Tenant Activity
+  // ── Health radar ───────────────────────────────────────────────────────────
   const activeTenants = allTenants.filter(t => t.isActive).length;
-  const activityScore = allTenants.length > 0 ? (activeTenants / allTenants.length) * 100 : 0;
-
-  // Calculate Delivery Coverage 
-  const avgRadius = allTenants.length > 0
-    ? allTenants.reduce((sum, t) => sum + Number(t.maxDeliveryRadiusKm || 0), 0) / allTenants.length
-    : 0;
-  const coverageScore = Math.min(100, (avgRadius / 15) * 100); // Assume 15km avg is 100%
-
-  // Calculate Completion Rate
-  const completedOrders = allOrders.filter(o => o.status === "delivered" || o.status === "approved").length;
-  const completionScore = allOrders.length > 0 ? (completedOrders / allOrders.length) * 100 : 0;
-
-  // Calculate Revenue Capture Rate
-  const totalGmv = runningGmv;
-  const totalRev = runningRevenue;
-  const captureScore = totalGmv > 0 ? Math.min(100, ((totalRev / totalGmv) * 100) * 10) : 0; // Assume 10% take rate is 100 score
+  const avgRadius     = allTenants.reduce((s, t) => s + Number(t.maxDeliveryRadiusKm ?? 0), 0) / (allTenants.length || 1);
+  const avgAov        = allOrders.length > 0 ? allOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0) / allOrders.length : 0;
+  const deliveredAll  = allOrders.filter(o => o.status === "delivered").length;
+  const completionRate = allOrders.length > 0 ? (deliveredAll / allOrders.length) * 100 : 0;
 
   const platformHealth = [
-    { metric: "AOV Velocity", value: Math.round(aovScore) },
-    { metric: "Tenant Activity", value: Math.round(activityScore) },
-    { metric: "Delivery Reach", value: Math.round(coverageScore) },
-    { metric: "Order Success", value: Math.round(completionScore) },
-    { metric: "Monetization", value: Math.round(captureScore) },
+    { metric: "AOV",            value: Math.min(100, Math.round((avgAov / 5000) * 100)) },
+    { metric: "Active Tenants", value: Math.min(100, Math.round((activeTenants / (allTenants.length || 1)) * 100)) },
+    { metric: "Coverage",       value: Math.min(100, Math.round((avgRadius / 15) * 100)) },
+    { metric: "Fulfillment",    value: Math.round(completionRate) },
+    { metric: "Monetization",   value: Math.min(100, Math.round(((rRev / (rGmv || 1)) * 100) * 10)) },
   ];
 
   return {
+    kpis: {
+      currentGmv, prevGmv, gmvDelta,
+      currentOrders, prevOrders, ordersDelta,
+      currentAov, prevAov, aovDelta,
+      currentRate, prevRate, rateDelta,
+    },
     monthlyRevenue,
+    dailyData,
     tenantGrowth,
     orderTypeData,
+    statusBreakdown,
     topTenants,
     cumulativeRevenue,
     orderEconomics,
-    platformHealth
+    platformHealth,
+    activeTenants,
+    totalTenants: allTenants.length,
   };
 }

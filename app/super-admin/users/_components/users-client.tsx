@@ -323,9 +323,15 @@ function UserRow({
         </div>
       </td>
       <td className="px-4 py-3">
-        <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border capitalize ${ROLE_COLORS[user.role]}`}>
-          {user.role}
-        </span>
+        {isSuperAdmin ? (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border bg-zinc-900 text-amber-400 border-zinc-700">
+            Super Admin
+          </span>
+        ) : (
+          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border capitalize ${ROLE_COLORS[user.role]}`}>
+            {user.role}
+          </span>
+        )}
       </td>
       <td className="px-4 py-3 text-zinc-600 text-xs">
         {user.restaurantName ?? <span className="text-zinc-300 italic">Platform</span>}

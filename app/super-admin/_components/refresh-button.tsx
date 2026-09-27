@@ -5,7 +5,7 @@ import { RefreshCcw } from "lucide-react";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-export function RefreshButton({ queryKey }: { queryKey: string[] }) {
+export function RefreshButton({ queryKey }: { queryKey: (string | number)[] }) {
   const queryClient = useQueryClient();
   const [isRefreshing, setIsRefreshing] = useState(false);
 
