@@ -4,6 +4,7 @@ import { db } from "@/database/db";
 import { deals, dealSlots } from "@/database/schema";
 import { eq, and, gte, or, isNull } from "drizzle-orm";
 import { revalidatePath, unstable_cache } from "next/cache";
+import { requireAdmin } from "@/lib/auth/session";
 
 const _getPublicDeals = unstable_cache(
   async () => {
@@ -58,8 +59,14 @@ export async function getPublicDeals() {
 
 export async function getAllDeals() {
   try {
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const allDeals = await db.query.deals.findMany({
-      where: eq(deals.isArchived, false),
+      where: and(
+        eq(deals.restaurantId, session.restaurantId),
+        eq(deals.isArchived, false)
+      ),
       with: {
         slots: {
           with: {
@@ -100,10 +107,14 @@ export async function createDeal(data: {
   isActive?: boolean;
 }) {
   try {
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const result = await db.transaction(async (tx) => {
       const [newDeal] = await tx
         .insert(deals)
         .values({
+          restaurantId: session.restaurantId,
           name: data.name,
           description: data.description,
           imageUrl: data.imageUrl,

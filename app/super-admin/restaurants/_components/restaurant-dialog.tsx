@@ -97,15 +97,14 @@ export function RestaurantDialog({ initialData, trigger, onSuccess }: Restaurant
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         {trigger || (
-          <Button className="bg-primary text-primary-foreground hover:bg-primary/90">
-            <Plus className="mr-2 h-4 w-4" />
-            Add Restaurant
+          <Button variant="outline">
+            Edit Restaurant
           </Button>
         )}
       </DialogTrigger>
       <DialogContent className="!max-w-[800px] !w-[90vw] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>{initialData ? "Edit Restaurant" : "Add New Restaurant"}</DialogTitle>
+          <DialogTitle>Edit Tenant Settings</DialogTitle>
           <DialogDescription>
             Configure the tenant settings, delivery geofences, and billing structure.
           </DialogDescription>

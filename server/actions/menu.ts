@@ -47,7 +47,8 @@ export interface PaginatedMenuItem {
 
 // ── Queries ───────────────────────────────────────────────────────────────────
 export async function getMenuStats(): Promise<{ success: true; data: MenuStats } | { success: false; error: string }> {
-  await requireManagerPermission("menu", "read");
+  const session = await requireManagerPermission("menu", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const [row] = await db
       .select({
@@ -56,7 +57,8 @@ export async function getMenuStats(): Promise<{ success: true; data: MenuStats }
         featuredItems:   sql<number>`COUNT(CASE WHEN ${menuItems.isFeatured} = true THEN 1 END)::int`,
         avgBasePrice:    sql<number>`COALESCE(AVG(${menuItems.basePrice}), 0)`,
       })
-      .from(menuItems);
+      .from(menuItems)
+      .where(eq(menuItems.restaurantId, session.restaurantId));
 
     return {
       success: true,
@@ -75,42 +77,38 @@ export async function getMenuStats(): Promise<{ success: true; data: MenuStats }
 }
 
 export async function getPaginatedMenu(page = 1, limit = 10, search = "", categoryId = "") {
-  await requireManagerPermission("menu", "read");
+  const session = await requireManagerPermission("menu", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const offset = (page - 1) * limit;
 
-    const conditions = [];
+    const conditions = [eq(menuItems.restaurantId, session.restaurantId)];
     if (search)                             conditions.push(ilike(menuItems.name, `%${search}%`));
     if (categoryId && categoryId !== "all") conditions.push(eq(menuItems.categoryId, categoryId));
-    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const whereClause = and(...conditions);
 
     const [{ count: totalCount }] = await db
       .select({ count: sql<number>`count(*)::int` })
       .from(menuItems)
       .where(whereClause);
 
-    const rows = await db
-      .select({ item: menuItems, categoryName: categories.name })
-      .from(menuItems)
-      .leftJoin(categories, eq(menuItems.categoryId, categories.id))
-      .where(whereClause)
-      .limit(limit)
-      .offset(offset)
-      .orderBy(desc(menuItems.createdAt));
+    const items = await db.query.menuItems.findMany({
+      where: whereClause,
+      with: {
+        category: { columns: { name: true } },
+        variants: true,
+        addOns: true,
+      },
+      orderBy: [desc(menuItems.createdAt)],
+      limit,
+      offset,
+    });
 
-    const itemIds = rows.map(r => r.item.id);
-    const [allVariants, allAddOns] = itemIds.length > 0
-      ? await Promise.all([
-          db.select().from(itemVariants).where(inArray(itemVariants.menuItemId, itemIds)),
-          db.select().from(itemAddOns).where(inArray(itemAddOns.menuItemId, itemIds)),
-        ])
-      : [[], []];
-
-    const formattedItems: PaginatedMenuItem[] = rows.map(({ item, categoryName }) => ({
+    const formattedItems: PaginatedMenuItem[] = items.map((item) => ({
       ...item,
-      categoryName,
-      variants: allVariants.filter(v => v.menuItemId === item.id),
-      addOns:   allAddOns.filter(a => a.menuItemId === item.id),
+      categoryName: item.category?.name ?? null,
+      variants: item.variants || [],
+      addOns:   item.addOns || [],
     }));
 
     return {
@@ -129,13 +127,14 @@ export async function getPaginatedMenu(page = 1, limit = 10, search = "", catego
 }
 
 export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const slug = slugify(data.name);
     let targetItemId = itemId;
 
     const itemPayload = {
-      restaurantId:    STORE_CONSTANTS.RESTAURANT_ID,
+      restaurantId:    session.restaurantId,
       name:            data.name,
       description:     data.description ?? null,
       categoryId:      data.categoryId,
@@ -193,7 +192,8 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
 }
 
 export async function toggleItemAvailability(itemId: string, isAvailable: boolean) {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     await db.update(menuItems).set({ isAvailable, updatedAt: new Date() }).where(eq(menuItems.id, itemId));
     revalidatePath("/admin/menu");
@@ -204,7 +204,8 @@ export async function toggleItemAvailability(itemId: string, isAvailable: boolea
 }
 
 export async function bulkToggleCategoryAvailability(categoryId: string, isAvailable: boolean) {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     await db
       .update(menuItems)
@@ -219,7 +220,8 @@ export async function bulkToggleCategoryAvailability(categoryId: string, isAvail
 }
 
 export async function deleteMenuItem(itemId: string) {
-  await requireManagerPermission("menu", "delete");
+  const session = await requireManagerPermission("menu", "delete");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     await db.delete(menuItems).where(eq(menuItems.id, itemId));
     revalidatePath("/admin/menu");
@@ -239,7 +241,8 @@ export async function deleteMenuItem(itemId: string) {
 }
 
 export async function updateMenuItemPrice(itemId: string, newPrice: number) {
-  await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   if (isNaN(newPrice) || newPrice < 0) return { success: false, error: "Invalid price value." };
   try {
     await db.update(menuItems).set({ basePrice: newPrice, updatedAt: new Date() }).where(eq(menuItems.id, itemId));
@@ -251,9 +254,10 @@ export async function updateMenuItemPrice(itemId: string, newPrice: number) {
 }
 
 export async function getCategories() {
-  await requireManagerPermission("menu", "read");
+  const session = await requireManagerPermission("menu", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const data = await db.select().from(categories).orderBy(categories.name);
+    const data = await db.select().from(categories).where(eq(categories.restaurantId, session.restaurantId)).orderBy(categories.name);
     return { success: true, data };
   } catch {
     return { success: false, error: "Failed to fetch categories" };
@@ -262,10 +266,11 @@ export async function getCategories() {
 
 // ── POS Specialized ───────────────────────────────────────────────────────────
 export async function getPOSMenuData() {
-  await requireManagerPermission("menu", "read");
+  const session = await requireManagerPermission("menu", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const allCategories = await db.select().from(categories).where(eq(categories.isActive, true)).orderBy(categories.sortOrder);
-    const allItems      = await db.select().from(menuItems).where(eq(menuItems.isAvailable, true));
+    const allCategories = await db.select().from(categories).where(and(eq(categories.restaurantId, session.restaurantId), eq(categories.isActive, true))).orderBy(categories.sortOrder);
+    const allItems      = await db.select().from(menuItems).where(and(eq(menuItems.restaurantId, session.restaurantId), eq(menuItems.isAvailable, true)));
 
     const itemIds = allItems.map(i => i.id);
     const [variants, addOns] = itemIds.length > 0

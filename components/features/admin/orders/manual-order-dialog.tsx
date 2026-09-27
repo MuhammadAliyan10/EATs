@@ -351,7 +351,8 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       const res = await getStaffWaiters();
       if (!res.success) throw new Error(res.error);
       return res.data;
-    }
+    },
+    staleTime: 1000 * 60 * 5,
   });
 
   const { data: tablesData, isLoading: isTablesLoading } = useQuery({
@@ -360,7 +361,8 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       const res = await getTablesWithStatus();
       if (!res.success) throw new Error(res.error);
       return res.data;
-    }
+    },
+    staleTime: 1000 * 60 * 5,
   });
 
   // Derived Values

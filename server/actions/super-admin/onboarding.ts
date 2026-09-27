@@ -9,7 +9,7 @@ import { hash } from "bcryptjs";
 
 async function checkGodMode() {
   const session = await getSession();
-  if (!session || session.role !== "admin" || session.restaurantId !== null) {
+  if (!session || session.role !== "super-admin") {
     throw new Error("Unauthorized: God Mode Required");
   }
   return session;
@@ -38,38 +38,42 @@ export type TenantOnboardingInput = {
 export async function onboardNewTenant(input: TenantOnboardingInput) {
   await checkGodMode();
 
-  // 1. Create the restaurant
-  const [restaurant] = await db.insert(restaurants).values({
-    name:                   input.name,
-    slug:                   input.slug,
-    latitude:               input.latitude,
-    longitude:              input.longitude,
-    baseDeliveryFee:        input.baseDeliveryFee,
-    maxDeliveryRadiusKm:    input.maxDeliveryRadiusKm,
-    commissionRate:         input.commissionRate,
-    fixedFeePerOrder:       input.fixedFeePerOrder,
-    subscriptionTier:       input.subscriptionTier,
-    isActive:               true,
-  }).returning();
+  return await db.transaction(async (tx) => {
+    // 1. Create the restaurant
+    const [restaurant] = await tx.insert(restaurants).values({
+      name:                   input.name,
+      slug:                   input.slug,
+      latitude:               input.latitude,
+      longitude:              input.longitude,
+      baseDeliveryFee:        input.baseDeliveryFee,
+      maxDeliveryRadiusKm:    input.maxDeliveryRadiusKm,
+      commissionRate:         input.commissionRate,
+      fixedFeePerOrder:       input.fixedFeePerOrder,
+      subscriptionTier:       input.subscriptionTier,
+      isActive:               true,
+      currentBalance:         0,
+    }).returning();
 
-  // 2. Create the first admin user, atomically linked to the restaurant
-  const passwordHash = await hash(input.adminPassword, 12);
+    // 2. Create the first admin user, atomically linked to the restaurant
+    const passwordHash = await hash(input.adminPassword, 12);
 
-  const [adminUser] = await db.insert(users).values({
-    name:           input.adminName,
-    email:          input.adminEmail,
-    phone:          input.adminPhone,
-    passwordHash,
-    role:           "admin",
-    restaurantId:   restaurant.id,
-    isActive:       true,
-    sessionVersion: 1,
-  }).returning();
+    const [adminUser] = await tx.insert(users).values({
+      name:           input.adminName,
+      email:          input.adminEmail,
+      phone:          input.adminPhone,
+      passwordHash,
+      role:           "admin",
+      restaurantId:   restaurant.id,
+      isActive:       true,
+      sessionVersion: 1,
+    }).returning();
 
-  revalidatePath("/super-admin/restaurants");
-  revalidatePath("/super-admin/users");
-
-  return { restaurant, adminUser };
+    return { restaurant, adminUser };
+  }).then((res) => {
+    revalidatePath("/super-admin/restaurants");
+    revalidatePath("/super-admin/users");
+    return res;
+  });
 }
 
 export type FeatureFlagsInput = {

@@ -157,7 +157,7 @@ export async function markOrderPaidFromHistory(orderId: string) {
     if (!result.length) return { success: false, error: "Order not found" };
 
     revalidatePath("/admin/orders/history");
-    revalidatePath(`/admin/orders/${orderId}`);
+    revalidatePath(`/admin/orders/details/${orderId}`);
     return { success: true };
   } catch (error) {
     console.error("Failed to mark order paid:", error);

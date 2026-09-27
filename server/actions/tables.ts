@@ -88,12 +88,19 @@ export async function transferTable(orderId: string, newTableId: string): Promis
 
 export async function seedTables(): Promise<{ success: boolean; error?: string }> {
   try {
-    await requireAdmin();
-    const existing = await db.select().from(restaurantTables);
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+    
+    // Only check for tables in this tenant's scope
+    const existing = await db.query.restaurantTables.findMany({
+      where: eq(restaurantTables.restaurantId, session.restaurantId),
+      limit: 1
+    });
     if (existing.length > 0) return { success: true, error: "Tables already seeded" };
 
     // T1–T8: General hall
     const generalTables = Array.from({ length: 8 }, (_, i) => ({
+      restaurantId: session.restaurantId,
       name: `Table ${i + 1}`,
       capacity: 4,
       isActive: true,
@@ -103,6 +110,7 @@ export async function seedTables(): Promise<{ success: boolean; error?: string }
 
     // T9–T12: OutDoor (displayed in General Hall)
     const outdoorTables = Array.from({ length: 4 }, (_, i) => ({
+      restaurantId: session.restaurantId,
       name: `Table ${i + 9}`,
       capacity: 4,
       isActive: true,
@@ -112,6 +120,7 @@ export async function seedTables(): Promise<{ success: boolean; error?: string }
 
     // T13–T19: Family Hall
     const familyTables = Array.from({ length: 7 }, (_, i) => ({
+      restaurantId: session.restaurantId,
       name: `Table ${i + 13}`,
       capacity: 6,
       isActive: true,

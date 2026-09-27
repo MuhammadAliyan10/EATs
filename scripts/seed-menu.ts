@@ -126,7 +126,7 @@ async function seedMenu() {
     { id: uuids.deal_family_supreme, name: "Family Supreme", dealPrice: 4799 },
     { id: uuids.deal_fishy, name: "FISHy Bite (Seasonal)", dealPrice: 1050 },
   ];
-  await db.insert(deals).values(dealsConfig.map(d => ({ ...d, originalPrice: d.dealPrice + 100, description: "Exclusive Special Deal", isActive: true })));
+  await db.insert(deals).values(dealsConfig.map(d => ({ ...d, originalPrice: d.dealPrice + 100, description: "Exclusive Special Deal", isActive: true, restaurantId: "a0f82c48-4182-44f0-9e29-bdd5b08c72b0" })));
 
   const slots: any[] = [];
   const addSlot = (dealId: string, slotName: string, qty: number, catId?: string, variant?: string, itemId?: string) => {

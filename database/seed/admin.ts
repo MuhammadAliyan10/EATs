@@ -22,6 +22,7 @@ async function main() {
 
   await db.insert(users).values({
     name: "System Owner",
+    restaurantId: "a0f82c48-4182-44f0-9e29-bdd5b08c72b0",
     phone: "03001234567",
     email: targetEmail,
     passwordHash: hashedPassword,

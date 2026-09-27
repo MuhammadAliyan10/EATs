@@ -5,6 +5,7 @@ import type { UserRole, SessionPayload } from "@/lib/auth/session";
 
 // Roles allowed in each portal segment
 const PORTAL_ACL: Record<string, UserRole[]> = {
+  "/super-admin": ["super-admin"],
   "/admin":   ["admin", "manager"],
   "/kitchen": ["kitchen", "admin"],
   "/waiter":  ["waiter", "admin"],
@@ -13,6 +14,7 @@ const PORTAL_ACL: Record<string, UserRole[]> = {
 
 // Where each role lands after login
 const ROLE_HOME: Record<UserRole, string> = {
+  "super-admin": "/super-admin",
   admin:    "/admin/dashboard",
   manager:  "/admin/dashboard",
   kitchen:  "/kitchen",
@@ -22,6 +24,7 @@ const ROLE_HOME: Record<UserRole, string> = {
 };
 
 const PUBLIC_PATHS = [
+  "/platform/login",
   "/admin/login",
   "/api/",
   "/_next/",
@@ -75,7 +78,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname } = request.nextUrl;
 
   if (isPublic(pathname)) {
-    if (pathname === "/admin/login") {
+    if (pathname === "/admin/login" || pathname === "/platform/login") {
       if (request.nextUrl.searchParams.has("clear_session")) {
         // Strip the query param and clear cookies
         const url = request.nextUrl.clone();
@@ -88,7 +91,13 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       
       const session = await decodeSession(request);
       if (session && session.role !== "customer") {
-        return redirectTo(request, ROLE_HOME[session.role as UserRole]);
+        let dest = ROLE_HOME[session.role as UserRole];
+        if (session.role === "super-admin") {
+          dest = "/super-admin";
+        } else if (session.role === "admin" || session.role === "manager") {
+          dest = `/admin/dashboard`;
+        }
+        return redirectTo(request, dest);
       }
     }
     return NextResponse.next();
@@ -100,6 +109,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const session = await decodeSession(request);
 
   if (!session) {
+    if (portal === "/super-admin") return clearAndRedirect(request, "/platform/login");
     return clearAndRedirect(request, "/admin/login");
   }
 
@@ -107,7 +117,24 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   const userRole = session.role as UserRole;
 
   if (!allowedRoles.includes(userRole)) {
-    return redirectTo(request, ROLE_HOME[userRole]);
+    let dest = ROLE_HOME[userRole];
+    if (userRole === "super-admin") {
+      dest = "/super-admin";
+    } else if (userRole === "admin" || userRole === "manager") {
+      dest = `/admin/dashboard`;
+    }
+    return redirectTo(request, dest);
+  }
+
+  // Redirect /admin to the proper tenant dashboard
+  if (pathname === "/admin") {
+    let dest = ROLE_HOME[userRole];
+    if (userRole === "super-admin") {
+      dest = "/super-admin";
+    } else if (userRole === "admin" || userRole === "manager") {
+      dest = `/admin/dashboard`;
+    }
+    return redirectTo(request, dest);
   }
 
   return NextResponse.next();
@@ -115,6 +142,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
 export const config = {
   matcher: [
+    "/super-admin/:path*",
     "/admin/:path*",
     "/kitchen/:path*",
     "/waiter/:path*",

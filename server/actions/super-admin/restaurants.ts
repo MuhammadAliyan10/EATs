@@ -10,7 +10,7 @@ import { restaurantSchema, type RestaurantFormValues } from "@/app/super-admin/r
 
 async function checkGodMode() {
   const session = await getSession();
-  if (!session || session.role !== "admin" || session.restaurantId !== null) {
+  if (!session || session.role !== "super-admin") {
     throw new Error("Unauthorized: God Mode Required");
   }
 }

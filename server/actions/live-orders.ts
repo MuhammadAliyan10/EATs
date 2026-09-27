@@ -475,6 +475,7 @@ const manualOrderSchema = z.object({
 
 export async function createManualOrder(payload: z.infer<typeof manualOrderSchema>) {
   const session = await requireManagerPermission("orders", "create");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Enforce open shift for POS orders (Dine-In, Pickup, Delivery created manually)
     const activeShift = await db.query.registerShifts.findFirst({
@@ -601,6 +602,7 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
       const [upsertedCustomer] = await db
         .insert(users)
         .values({
+          restaurantId: session.restaurantId,
           name: finalCustomerName,
           phone: validated.customerPhone,
           role: "customer",

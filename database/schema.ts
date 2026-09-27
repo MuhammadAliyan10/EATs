@@ -179,7 +179,7 @@ export const users = pgTable(
     email:          varchar("email", { length: 255 }).unique(),
     passwordHash:   text("password_hash"),
     role:           userRoleEnum("role").default("customer").notNull(),
-    restaurantId:   uuid("restaurant_id").references(() => restaurants.id),
+    restaurantId:   uuid("restaurant_id").references(() => restaurants.id).notNull(),
     age:            integer("age"),
     isActive:       boolean("is_active").default(true),
     // Instant-revocation: increment this on deactivate/permission change
@@ -191,8 +191,23 @@ export const users = pgTable(
     phoneIdx:   index("users_phone_idx").on(table.phone),
     roleIdx:    index("users_role_idx").on(table.role),
     activeIdx:  index("users_is_active_idx").on(table.isActive),
+    tenantIdx:  index("users_tenant_idx").on(table.restaurantId),
   })
 );
+
+// -----------------------------------------------------------------------------
+// Platform Admins (Decoupled Super-Admin)
+// -----------------------------------------------------------------------------
+export const platformAdmins = pgTable("platform_admins", {
+  id:             uuid("id").defaultRandom().primaryKey(),
+  name:           varchar("name", { length: 120 }).notNull(),
+  email:          varchar("email", { length: 255 }).notNull().unique(),
+  passwordHash:   text("password_hash").notNull(),
+  isActive:       boolean("is_active").default(true).notNull(),
+  sessionVersion: integer("session_version").default(1).notNull(),
+  createdAt:      timestamp("created_at").defaultNow().notNull(),
+  updatedAt:      timestamp("updated_at").defaultNow().notNull(),
+});
 
 // Granular permission flags per manager (admin has all, kitchen/waiter/rider have none)
 export const staffPermissions = pgTable("staff_permissions", {
@@ -350,6 +365,7 @@ export const deals = pgTable(
   "deals",
   {
     id:            uuid("id").defaultRandom().primaryKey(),
+    restaurantId:  uuid("restaurant_id").references(() => restaurants.id).notNull(),
     name:          varchar("name", { length: 150 }).notNull(),
     description:   text("description"),
     imageUrl:      varchar("image_url", { length: 500 }),
@@ -368,6 +384,7 @@ export const deals = pgTable(
     activeIdx:     index("deals_is_active_idx").on(table.isActive),
     validUntilIdx: index("deals_valid_until_idx").on(table.validUntil),
     archivedIdx:   index("deals_is_archived_idx").on(table.isArchived),
+    tenantIdx:     index("deals_tenant_idx").on(table.restaurantId),
   })
 );
 
@@ -407,6 +424,7 @@ export const coupons = pgTable(
   "coupons",
   {
     id:                uuid("id").defaultRandom().primaryKey(),
+    restaurantId:      uuid("restaurant_id").references(() => restaurants.id).notNull(),
     code:              varchar("code", { length: 50 }).notNull().unique(),
     description:       varchar("description", { length: 255 }),
     discountType:      discountTypeEnum("discount_type").notNull(),
@@ -423,6 +441,7 @@ export const coupons = pgTable(
   (table) => ({
     codeIdx:   index("coupons_code_idx").on(table.code),
     activeIdx: index("coupons_is_active_idx").on(table.isActive),
+    tenantIdx: index("coupons_tenant_idx").on(table.restaurantId),
   })
 );
 
@@ -433,16 +452,19 @@ export const hallTypeEnum  = pgEnum("hall_type",   ["general", "family"]);
 export const tableZoneEnum = pgEnum("table_zone",  ["general", "outdoor", "family"]);
 
 export const restaurantTables = pgTable("restaurant_tables", {
-  id:        uuid("id").defaultRandom().primaryKey(),
-  name:      varchar("name", { length: 50 }).notNull(),
-  capacity:  integer("capacity").default(4).notNull(),
-  isActive:  boolean("is_active").default(true).notNull(),
-  hallType:  hallTypeEnum("hall_type").default("general").notNull(),
+  id:           uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
+  name:         varchar("name", { length: 50 }).notNull(),
+  capacity:     integer("capacity").default(4).notNull(),
+  isActive:     boolean("is_active").default(true).notNull(),
+  hallType:     hallTypeEnum("hall_type").default("general").notNull(),
   /** Fine-grained zone: 'general' (T1-8) | 'outdoor' (T9-12) | 'family' (T13-19).
    *  outdoor shares hallType=general so it appears in the General Hall selector,
    *  but is visually labelled as OutDoor. */
-  tableZone: tableZoneEnum("table_zone").default("general").notNull(),
-});
+  tableZone:    tableZoneEnum("table_zone").default("general").notNull(),
+}, (table) => ({
+  tenantIdx:    index("restaurant_tables_tenant_idx").on(table.restaurantId),
+}));
 
 // -----------------------------------------------------------------------------
 // Orders
@@ -497,6 +519,7 @@ export const orders = pgTable(
   },
   (table) => ({
     tenantIdx:        index("orders_tenant_idx").on(table.restaurantId),
+    tenantStatusCreatedIdx: index("orders_tenant_status_created_idx").on(table.restaurantId, table.status, table.createdAt),
     statusIdx:        index("orders_status_idx").on(table.status),
     orderTypeIdx:     index("orders_order_type_idx").on(table.orderType),
     customerPhoneIdx: index("orders_customer_phone_idx").on(table.customerPhone),
@@ -559,7 +582,9 @@ export const storeSettings = pgTable("store_settings", {
   restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
   value:        text("value").notNull(),
   updatedAt:    timestamp("updated_at").defaultNow(),
-});
+}, (table) => ({
+  tenantIdx:    index("store_settings_tenant_idx").on(table.restaurantId),
+}));
 
 export const platformSettings = pgTable("platform_settings", {
   key:       varchar("key", { length: 100 }).primaryKey(),
@@ -690,6 +715,7 @@ export const usersRelations = relations(users, ({ many, one }) => ({
   riderProfile:        one(riderProfiles, { fields: [users.id], references: [riderProfiles.userId] }),
   staffPermissions:    one(staffPermissions, { fields: [users.id], references: [staffPermissions.userId] }),
   activityLogs:        many(activityLog),
+  restaurant:          one(restaurants, { fields: [users.restaurantId], references: [restaurants.id] }),
 }));
 
 

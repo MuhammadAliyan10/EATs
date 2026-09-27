@@ -8,7 +8,7 @@ import { subDays } from "date-fns";
 
 async function checkGodMode() {
   const session = await getSession();
-  if (!session || session.role !== "admin" || session.restaurantId !== null) {
+  if (!session || session.role !== "super-admin") {
     throw new Error("Unauthorized: God Mode Required");
   }
 }

@@ -255,18 +255,18 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                           }}
                         />
                       </TableCell>
-                      <TableCell className="whitespace-nowrap cursor-pointer" onClick={() => router.push(`/admin/orders/${order.id}`)}>
+                      <TableCell className="whitespace-nowrap cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
                         <div className="text-sm font-medium">{format(new Date(order.createdAt), "MMM d, yyyy")}</div>
                         <div className="text-xs text-muted-foreground">{format(new Date(order.createdAt), "h:mm a")}</div>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/${order.id}`)}>
+                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
                         <span className="font-mono text-sm font-bold text-foreground/80">#{order.id.slice(-6).toUpperCase()}</span>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/${order.id}`)}>
+                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
                         <div className="font-semibold text-sm">{order.customerName || "Walk-in"}</div>
                         <div className="text-xs text-muted-foreground">{order.customerPhone}</div>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/${order.id}`)}>
+                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
                         <div className="flex flex-col gap-1.5">
                           <div className="flex items-center gap-2">
                             <Badge variant="secondary" className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5">
@@ -286,12 +286,12 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/${order.id}`)}>
+                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
                         <Badge variant="outline" className={config.className}>
                           {config.label}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-right font-bold text-sm cursor-pointer" onClick={() => router.push(`/admin/orders/${order.id}`)}>
+                      <TableCell className="text-right font-bold text-sm cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
                         Rs. {order.totalAmount?.toLocaleString()}
                       </TableCell>
                     </TableRow>

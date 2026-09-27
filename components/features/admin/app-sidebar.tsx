@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import { LogOut, Settings, Sun, Moon, Monitor } from "lucide-react";
 import { useTheme } from "next-themes";
 import { adminNavConfig } from "@/config/admin-nav";
+import { useTenant } from "@/components/providers/tenant-provider";
 import { logoutAdmin, getCurrentSession } from "@/server/actions/auth";
 import { getLiveOrders } from "@/server/actions/live-orders";
 import { useQuery } from "@tanstack/react-query";
@@ -42,6 +43,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
   const pathname = usePathname();
   const { setTheme } = useTheme();
   const { state } = useSidebar();
+  const { restaurantId } = useTenant();
   
   // Reuse the same React Query cache that KanbanBoard already maintains.
   // No extra DB query — just reads the in-memory cache.
@@ -64,15 +66,16 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
               {state === "collapsed" ? (
                 <Image 
                   src="/logo.png" 
-                  alt="Classy Crave Logo" 
+                  alt={`${session?.role !== "super-admin" && session?.restaurantName ? session.restaurantName : "Tenant"} Logo`} 
                   width={32} 
                   height={32} 
                   className="w-8 h-8 rounded object-contain"
                   priority
                 />
               ) : (
-                <span className="font-heading font-black text-xl tracking-tight text-sidebar-foreground">
-                  Classy Crave<span className="text-primary">.</span>
+                <span className="font-heading font-black text-xl tracking-tight text-sidebar-foreground truncate max-w-[160px]">
+                  {session?.role !== "super-admin" && session?.restaurantName ? session.restaurantName : "Tenant Dashboard"}
+                  <span className="text-primary">.</span>
                 </span>
               )}
             </Link>
@@ -94,12 +97,12 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
 
               // Map legacy permission strings to the new RBAC domain reads
               const pMap: Record<string, boolean> = {
-                canViewFinance: session.permissions.finance.read,
-                canManageMenu: session.permissions.menu.read,
-                canManageCoupons: session.permissions.coupons.read,
-                canViewInventory: session.permissions.inventory.read,
-                canBroadcastWhatsapp: session.permissions.whatsapp.read,
-                canManageStaff: session.permissions.staff.read,
+                canViewFinance: session.permissions?.finance?.read ?? false,
+                canManageMenu: session.permissions?.menu?.read ?? false,
+                canManageCoupons: session.permissions?.coupons?.read ?? false,
+                canViewInventory: session.permissions?.inventory?.read ?? false,
+                canBroadcastWhatsapp: session.permissions?.whatsapp?.read ?? false,
+                canManageStaff: session.permissions?.staff?.read ?? false,
               };
               
               return !!pMap[permKey];
@@ -122,7 +125,8 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                     const hasChildren = items.some(
                       (other) => other.url !== item.url && other.url.startsWith(item.url + "/")
                     );
-                    const isActive = pathname === item.url || (hasChildren ? false : pathname.startsWith(item.url + "/"));
+                    const targetUrl = item.url;
+                    const isActive = pathname === targetUrl || (hasChildren ? false : pathname.startsWith(targetUrl + "/"));
                     return (
                       <SidebarMenuItem key={item.title}>
                         <SidebarMenuButton 
@@ -134,7 +138,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                               : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
                           }`}
                         >
-                          <Link href={item.url} className="flex items-center gap-2.5 w-full">
+                          <Link href={targetUrl} className="flex items-center gap-2.5 w-full">
                             <div className="relative flex items-center justify-center">
                               {/* @ts-ignore */}
                               <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />

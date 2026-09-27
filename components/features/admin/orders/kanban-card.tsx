@@ -130,6 +130,7 @@ export const KanbanCard = React.memo(function KanbanCard({
       return res.data;
     },
     enabled: isTransferModalOpen,
+    staleTime: 1000 * 60 * 5,
   });
 
   const { data: ridersData } = useQuery({
@@ -140,7 +141,7 @@ export const KanbanCard = React.memo(function KanbanCard({
       return res.data;
     },
     enabled: isSheetOpen && order.orderType === "delivery",
-    staleTime: 2 * 60 * 1000,
+    staleTime: 1000 * 60 * 5,
   });
 
   // ── Mutations ─────────────────────────────────────────────────────────────────

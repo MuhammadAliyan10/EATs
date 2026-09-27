@@ -67,7 +67,7 @@ function UnpaidTable({ initialOrders }: { initialOrders: UnpaidOrder[] }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 mb-0.5">
                   <Link
-                    href={`/admin/orders/${order.id}`}
+                    href={`/admin/orders/details/${order.id}`}
                     className="font-mono font-black text-sm hover:text-primary transition-colors"
                   >
                     #{order.id}
@@ -145,7 +145,7 @@ function LostTable({ orders }: { orders: LostOrder[] }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 mb-0.5">
                     <Link
-                      href={`/admin/orders/${order.id}`}
+                      href={`/admin/orders/details/${order.id}`}
                       className="font-mono font-black text-sm hover:text-primary transition-colors"
                     >
                       #{order.id}

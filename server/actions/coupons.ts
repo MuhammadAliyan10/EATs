@@ -4,6 +4,7 @@ import { db } from "@/database/db";
 import { coupons } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { requireAdmin } from "@/lib/auth/session";
 
 export interface CouponValidationResult {
   valid: boolean;
@@ -122,10 +123,14 @@ export async function createCoupon(data: {
   isActive?: boolean;
 }) {
   try {
+    const session = await requireAdmin();
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const result = await db
       .insert(coupons)
       .values({
         ...data,
+        restaurantId: session.restaurantId,
         code: data.code.toUpperCase().trim(),
         isActive: data.isActive ?? true,
       })

@@ -125,7 +125,6 @@ export function RestaurantsClient() {
             <UserPlus2 className="w-4 h-4" />
             Onboard New Tenant
           </Button>
-          <RestaurantDialog />
         </div>
       </div>
 

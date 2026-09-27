@@ -100,6 +100,7 @@ export type CreateStaffInput = {
 
 export async function createStaff(data: CreateStaffInput) {
   const session = await requireManagerPermission("staff", "create");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   // Only admins can create new admins or assign permissions
   if (data.role === "admin" && session.role !== "admin") {
     return { success: false, error: "Only an admin can create another admin account." };
@@ -119,6 +120,7 @@ export async function createStaff(data: CreateStaffInput) {
 
     await db.transaction(async (tx) => {
       const [newUser] = await tx.insert(users).values({
+        restaurantId: session.restaurantId,
         name: data.name,
         phone: data.phone,
         email: data.email || null,

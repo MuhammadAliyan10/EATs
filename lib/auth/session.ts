@@ -3,21 +3,36 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { hasPermission, type RBACMatrix, type RBACDomain, type RBACAction } from "./rbac";
 
-export type UserRole = "admin" | "manager" | "kitchen" | "waiter" | "rider" | "customer";
+export type PlatformRole = "super-admin";
+export type TenantRole = "admin" | "manager" | "kitchen" | "waiter" | "rider" | "customer";
+export type UserRole = PlatformRole | TenantRole;
 
-export interface SessionPayload {
+export interface BaseSession {
   id:             string;
   email:          string;
-  role:           UserRole;
   name:           string;
-  restaurantId:   string | null;
   sessionVersion: number;
-  // Permissions embedded at login-time — zero DB hit per request
+}
+
+export interface PlatformSession extends BaseSession {
+  role: PlatformRole;
+  restaurantId?: never;
+  restaurantName?: never;
+  permissions?: never;
+}
+
+export interface TenantSession extends BaseSession {
+  role: TenantRole;
+  restaurantId: string;
+  restaurantName: string;
   permissions: RBACMatrix & { maxDiscountPercentage: number };
 }
 
+export type SessionPayload = PlatformSession | TenantSession;
+
 export const PORTAL_ROUTES: Record<UserRole, string> = {
-  admin:    "/super-admin",
+  "super-admin": "/super-admin",
+  admin:    "/admin/dashboard",
   manager:  "/admin/dashboard",
   kitchen:  "/kitchen",
   waiter:   "/waiter",
@@ -100,9 +115,14 @@ export async function requireAdmin(): Promise<SessionPayload> {
   return requireRole(["admin", "manager"]);
 }
 
-/** Convenience — admin only */
-export async function requireSuperAdmin(): Promise<SessionPayload> {
-  return requireRole(["admin"]);
+/** Convenience — platform owner only */
+export async function requireSuperAdmin(): Promise<PlatformSession> {
+  const session = await getSession();
+  if (!session) throw new Error("UNAUTHORIZED: No session.");
+  if (session.role !== "super-admin") {
+    throw new Error(`UNAUTHORIZED: Role '${session.role}' is not permitted.`);
+  }
+  return session as PlatformSession;
 }
 
 /** Convenience — kitchen staff */

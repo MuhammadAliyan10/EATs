@@ -114,7 +114,8 @@ export async function createRider(data: {
   vehiclePlate: string;
   password?: string;
 }) {
-  await requireManagerPermission("staff", "update");
+  const session = await requireManagerPermission("staff", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Pre-check for both phone and email before hitting DB constraints
     const [byPhone, byEmail] = await Promise.all([
@@ -131,6 +132,7 @@ export async function createRider(data: {
     }
 
     const [newUser] = await db.insert(users).values({
+      restaurantId: session.restaurantId,
       name: data.name,
       phone: data.phone,
       email: data.email || null,

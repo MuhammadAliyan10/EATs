@@ -11,8 +11,8 @@ export default async function SuperAdminLayout({
   const session = await getSession();
 
   // Strict God Mode Verification
-  if (!session || session.role !== "admin" || session.restaurantId !== null) {
-    redirect("/admin/login");
+  if (!session || session.role !== "super-admin") {
+    redirect("/platform/login");
   }
 
   const cookieStore = await cookies();

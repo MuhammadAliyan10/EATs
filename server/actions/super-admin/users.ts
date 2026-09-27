@@ -12,7 +12,7 @@ import { cookies } from "next/headers";
 
 async function checkGodMode() {
   const session = await getSession();
-  if (!session || session.role !== "admin" || session.restaurantId !== null) {
+  if (!session || session.role !== "super-admin") {
     throw new Error("Unauthorized: God Mode Required");
   }
   return session;
@@ -252,6 +252,7 @@ export async function impersonateTenantAdmin(restaurantId: string) {
     role:           "admin",
     name:           adminUser.name,
     restaurantId:   adminUser.restaurantId,
+    restaurantName: "Impersonated Tenant", // Added to satisfy TenantSession requirements
     sessionVersion: adminUser.sessionVersion,
     permissions:    {
       orders:    { read: true, create: true, update: true, delete: true },

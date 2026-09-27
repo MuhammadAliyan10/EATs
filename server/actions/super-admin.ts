@@ -8,7 +8,7 @@ import { eq, sum, lt, desc, gte, count, ne } from "drizzle-orm";
 export async function getDashboardMetrics() {
   const session = await getSession();
 
-  if (!session || session.role !== "admin" || session.restaurantId !== null) {
+  if (!session || session.role !== "super-admin") {
     throw new Error("Unauthorized: God Mode Required");
   }
 

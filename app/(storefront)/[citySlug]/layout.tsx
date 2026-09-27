@@ -1,4 +1,5 @@
 import React from "react";
+import { notFound } from "next/navigation";
 import { CityNavbar } from "@/components/storefront/layout/CityNavbar";
 import { MobileBottomNav } from "@/components/storefront/layout/MobileBottomNav";
 
@@ -10,6 +11,9 @@ export default async function CityLayout({
   params: Promise<{ citySlug: string }>;
 }) {
   const { citySlug } = await params;
+  if (["admin", "super-admin", "api", "auth"].includes(citySlug)) {
+    notFound();
+  }
   return (
     <div className="flex flex-col min-h-screen">
       <CityNavbar citySlug={citySlug} />

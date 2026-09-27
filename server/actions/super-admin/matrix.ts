@@ -7,7 +7,7 @@ import { eq, sum, count, desc, gte, lt, and } from "drizzle-orm";
 
 export async function getMatrixAnalytics(periodDays: number = 90) {
   const session = await getSession();
-  if (!session || session.role !== "admin" || session.restaurantId !== null) {
+  if (!session || session.role !== "super-admin") {
     throw new Error("Unauthorized: God Mode Required");
   }
 

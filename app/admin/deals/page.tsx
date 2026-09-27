@@ -4,10 +4,18 @@ import { getPublicMenu } from "@/server/actions/storefront";
 import { DealsAdmin } from "@/components/features/admin/deals/deals-admin";
 import { STORE_CONSTANTS } from "@/lib/constants";
 
+import { requireAdmin } from "@/lib/auth/session";
+
 export const dynamic = "force-dynamic";
 
 export default async function AdminDealsPage() {
-  const [dealsRes, menuRes] = await Promise.all([getAllDeals(), getPublicMenu(STORE_CONSTANTS.RESTAURANT_ID)]);
+  const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  
+  const [dealsRes, menuRes] = await Promise.all([
+    getAllDeals(), 
+    getPublicMenu(session.restaurantId)
+  ]);
 
   const categories = menuRes.data || [];
   
