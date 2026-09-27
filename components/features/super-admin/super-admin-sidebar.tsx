@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { LogOut, Settings, Sun, Moon, Monitor, LayoutDashboard, Store, Wallet, Globe, Layers, Users, ChevronRight } from "lucide-react";
+import { LogOut, Settings, Sun, Moon, Monitor, LayoutDashboard, Store, Wallet, Globe, Layers, Users, ChevronRight, TrendingUp, Activity } from "lucide-react";
 import { useTheme } from "next-themes";
 import { logoutAdmin } from "@/server/actions/auth";
 import type { SessionPayload } from "@/lib/auth/session";
@@ -44,22 +44,15 @@ type NavItem = {
 };
 
 const superAdminNav: NavItem[] = [
-  { 
-    title: "Overview", 
-    url: "/super-admin", 
-    icon: LayoutDashboard,
-    items: [
-      { title: "Dashboard", url: "/super-admin" },
-      { title: "Analytics", url: "/super-admin/matrix" }
-    ]
-  },
+  { title: "Overview",     url: "/super-admin",           icon: LayoutDashboard },
+  { title: "Analytics",   url: "/super-admin/matrix",    icon: TrendingUp },
   { 
     title: "Restaurants", 
     url: "/super-admin/restaurants", 
     icon: Store,
     items: [
       { title: "Directory", url: "/super-admin/restaurants" },
-      { title: "Coverage", url: "/super-admin/restaurants/coverage" }
+      { title: "Coverage",  url: "/super-admin/restaurants/coverage" },
     ]
   },
   { 
@@ -67,25 +60,14 @@ const superAdminNav: NavItem[] = [
     url: "/super-admin/finance", 
     icon: Wallet,
     items: [
-      { title: "Revenue", url: "/super-admin/finance" },
+      { title: "Revenue",     url: "/super-admin/finance" },
       { title: "Settlements", url: "/super-admin/finance/settlements" },
-      { title: "History", url: "/super-admin/finance/history" }
+      { title: "History",     url: "/super-admin/finance/history" },
     ]
   },
-  { 
-    title: "CMS", 
-    url: "/super-admin/cms", 
-    icon: Layers
-  },
-  { 
-    title: "Users", 
-    url: "/super-admin/users", 
-    icon: Users,
-    items: [
-      { title: "Directory", url: "/super-admin/users" },
-      { title: "Roles", url: "/super-admin/users/visual" }
-    ]
-  },
+  { title: "Users",    url: "/super-admin/users",    icon: Users },
+  { title: "Activity", url: "/super-admin/activity", icon: Activity },
+  { title: "CMS",      url: "/super-admin/cms",      icon: Layers },
   { title: "Settings", url: "/super-admin/settings", icon: Settings },
 ];
 
