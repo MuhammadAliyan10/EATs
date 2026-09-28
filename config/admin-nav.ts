@@ -19,7 +19,9 @@ import {
   AlertCircle,
   Archive,
   Store,
-  UserCircle
+  UserCircle,
+  Printer,
+  Layers,
 } from "lucide-react";
 
 import React from 'react';
@@ -49,6 +51,9 @@ export const adminNavConfig: Record<string, NavItem[]> = {
     { title: "Categories", url: "/admin/categories", icon: FolderTree, permission: "canManageMenu" },
     { title: "Deals", url: "/admin/deals", icon: Tag, permission: "canManageMenu" },
     { title: "Inventory", url: "/admin/inventory", icon: Package, permission: "canViewInventory" },
+  ],
+  cms: [
+    { title: "Receipts", url: "/admin/cms/receipts", icon: Printer, permission: "adminOnly" },
   ],
   people: [
     { title: "Customers", url: "/admin/customers", icon: Contact },

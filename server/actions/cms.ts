@@ -1,0 +1,65 @@
+// server/actions/cms.ts
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { eq } from "drizzle-orm";
+import { db } from "@/database/db";
+import { restaurants } from "@/database/schema";
+import { getCurrentSession } from "@/server/actions/auth";
+
+export interface ReceiptSettings {
+  showLogo:            boolean;
+  showAddress:         boolean;
+  showCustomerDetails: boolean;
+  showQrCode:          boolean;
+  customFooterText:    string;
+  layoutOrder:         string[];
+}
+
+export async function getReceiptSettings(): Promise<{ data: ReceiptSettings | null; error?: string }> {
+  try {
+    const session = await getCurrentSession();
+    if (!session || !session.restaurantId) return { data: null, error: "Unauthorized" };
+
+    const result = await db
+      .select({ receiptSettings: restaurants.receiptSettings })
+      .from(restaurants)
+      .where(eq(restaurants.id, session.restaurantId))
+      .limit(1);
+
+    const raw = result[0]?.receiptSettings;
+    const defaults: ReceiptSettings = {
+      showLogo: true,
+      showAddress: true,
+      showCustomerDetails: true,
+      showQrCode: true,
+      customFooterText: "Thank you!",
+      layoutOrder: ["header", "orderInfo", "customerInfo", "items", "totals", "footer"],
+    };
+
+    return { data: raw ? { ...defaults, ...raw } : defaults };
+  } catch (err) {
+    console.error("[getReceiptSettings]", err);
+    return { data: null, error: "Failed to fetch receipt settings" };
+  }
+}
+
+export async function updateReceiptSettings(
+  data: ReceiptSettings,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const session = await getCurrentSession();
+    if (!session || !session.restaurantId) return { success: false, error: "Unauthorized" };
+
+    await db
+      .update(restaurants)
+      .set({ receiptSettings: data })
+      .where(eq(restaurants.id, session.restaurantId));
+
+    revalidatePath("/admin/cms/receipts");
+    return { success: true };
+  } catch (err) {
+    console.error("[updateReceiptSettings]", err);
+    return { success: false, error: "Failed to save receipt settings" };
+  }
+}

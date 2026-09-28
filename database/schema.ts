@@ -64,6 +64,21 @@ export const restaurants = pgTable("restaurants", {
     dineIn:    boolean;
     onlineStore: boolean;
   }>().default({ whatsapp: true, qr: true, delivery: true, dineIn: true, onlineStore: true }).notNull(),
+  receiptSettings:        jsonb("receipt_settings").$type<{
+    showLogo:              boolean;
+    showAddress:           boolean;
+    showCustomerDetails:   boolean;
+    showQrCode:            boolean;
+    customFooterText:      string;
+    layoutOrder:           string[];
+  }>().default({
+    showLogo: true,
+    showAddress: true,
+    showCustomerDetails: true,
+    showQrCode: true,
+    customFooterText: "Thank you!",
+    layoutOrder: ["header", "orderInfo", "customerInfo", "items", "totals", "footer"],
+  }),
   createdAt:              timestamp("created_at").defaultNow().notNull(),
 });
 

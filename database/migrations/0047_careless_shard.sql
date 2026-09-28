@@ -1,0 +1,1 @@
+ALTER TABLE "restaurants" ADD COLUMN "receipt_settings" jsonb DEFAULT '{"showLogo":true,"showAddress":true,"showCustomerDetails":true,"showQrCode":true,"customFooterText":"Thank you!","layoutOrder":["header","orderInfo","customerInfo","items","totals","footer"]}'::jsonb;

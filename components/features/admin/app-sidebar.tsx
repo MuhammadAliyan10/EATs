@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
-import { LogOut, Settings, Sun, Moon, Monitor } from "lucide-react";
+import { LogOut, Settings, Sun, Moon, Monitor, ChevronRight } from "lucide-react";
 import { useTheme } from "next-themes";
 import { adminNavConfig } from "@/config/admin-nav";
 import { useTenant } from "@/components/providers/tenant-provider";
@@ -28,6 +28,9 @@ import {
   SidebarGroupContent,
   SidebarRail,
   SidebarTrigger,
+  SidebarMenuSub,
+  SidebarMenuSubItem,
+  SidebarMenuSubButton,
   useSidebar,
 } from "@/components/ui/sidebar";
 import {
@@ -38,6 +41,33 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+
+import type { NavItem } from "@/config/admin-nav";
+
+function CmsNavItem({ item, pathname }: { item: NavItem; pathname: string }) {
+  const isActive = pathname === item.url || pathname.startsWith(item.url + "/");
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        asChild
+        isActive={isActive}
+        className={`font-medium transition-colors ${
+          isActive
+            ? "bg-primary/10 hover:bg-primary/15 text-primary data-[active=true]:bg-primary/10 data-[active=true]:text-primary"
+            : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
+        }`}
+      >
+        <Link href={item.url} className="flex items-center gap-2.5 w-full">
+          <div className="relative flex items-center justify-center">
+            {/* @ts-ignore */}
+            <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />
+          </div>
+          <span className="truncate">{item.title}</span>
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
 
 export function AppSidebar({ session }: { session: SessionPayload | null }) {
   const pathname = usePathname();
@@ -65,7 +95,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
             <Link href="/admin/dashboard" className="flex items-center justify-center gap-0.5 transition-opacity hover:opacity-90">
               {state === "collapsed" ? (
                 <Image 
-                  src="/logo.png" 
+                  src="/Eats/Logo.png" 
                   alt={`${session?.role !== "super-admin" && session?.restaurantName ? session.restaurantName : "Tenant"} Logo`} 
                   width={32} 
                   height={32} 
@@ -114,12 +144,15 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
 
           return (
             <SidebarGroup key={key} className="pt-3">
-              <SidebarGroupLabel className="text-[11px] font-medium text-muted-foreground/70 px-3 mb-0.5 capitalize">
+              <SidebarGroupLabel className="text-[11px] font-medium text-muted-foreground/70 px-3 mb-0.5 uppercase tracking-wider">
                 {key === "Main" ? "Platform" : key}
               </SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu className="gap-0.5">
                   {filteredItems.map((item) => {
+                    if (key === "cms") {
+                      return <CmsNavItem key={item.title} item={item} pathname={pathname} />;
+                    }
                     // Exact match for leaf routes to prevent parent/child bleeding
                     // e.g. /admin/orders should NOT activate when on /admin/orders/history
                     const hasChildren = items.some(
