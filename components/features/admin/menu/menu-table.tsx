@@ -6,7 +6,7 @@ import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import Image from "next/image";
 import {
   Search, Plus, Pencil, Trash2, UtensilsCrossed, Flame, Leaf, Sparkles,
-  TrendingUp, Clock, ChevronDown, Download,
+  TrendingUp, Clock, ChevronDown, Download, MoreHorizontal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   toggleItemAvailability, deleteMenuItem, updateMenuItemPrice,
@@ -152,6 +153,9 @@ export function MenuTable({ data, categories }: MenuTableProps) {
   const [itemToDelete,  setItemToDelete ] = useState<string | null>(null);
   const [isPending,     startTransition ] = useTransition();
 
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [isBulkAlertOpen, setIsBulkAlertOpen] = useState(false);
+
   useEffect(() => {
     const currentSearch   = searchParams.get("search")   || "";
     const currentCategory = searchParams.get("category") || "all";
@@ -199,6 +203,22 @@ export function MenuTable({ data, categories }: MenuTableProps) {
     });
   };
 
+  const confirmBulkDelete = () => {
+    if (selectedIds.length === 0) return;
+    startTransition(async () => {
+      let successCount = 0;
+      let errorCount = 0;
+      for (const id of selectedIds) {
+        const res = await deleteMenuItem(id);
+        if (res.success) successCount++;
+        else errorCount++;
+      }
+      if (successCount > 0) toast.success(`${successCount} item(s) deleted`);
+      if (errorCount > 0) toast.error(`Failed to delete ${errorCount} item(s)`);
+      setIsBulkAlertOpen(false); setSelectedIds([]);
+    });
+  };
+
   return (
     <div className="space-y-4">
       {/* Toolbar */}
@@ -221,6 +241,16 @@ export function MenuTable({ data, categories }: MenuTableProps) {
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
+          {selectedIds.length > 0 && (
+            <div className="flex items-center bg-primary/5 border border-primary/20 rounded-md px-2 py-1 gap-2 animate-in fade-in slide-in-from-right-2 mr-2">
+              <span className="text-xs font-semibold text-primary px-1">
+                {selectedIds.length} selected
+              </span>
+              <Button size="sm" variant="destructive" className="h-7 text-xs" disabled={isPending} onClick={() => setIsBulkAlertOpen(true)}>
+                <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete
+              </Button>
+            </div>
+          )}
           {/* Bulk Actions */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -268,6 +298,16 @@ export function MenuTable({ data, categories }: MenuTableProps) {
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent bg-muted/40 border-border">
+                <TableHead className="w-[40px] pl-4">
+                  <Checkbox
+                    checked={data.items.length > 0 && selectedIds.length === data.items.length}
+                    onCheckedChange={(checked) => {
+                      if (checked) setSelectedIds(data.items.map(i => i.id));
+                      else setSelectedIds([]);
+                    }}
+                    aria-label="Select all"
+                  />
+                </TableHead>
                 <TableHead className="w-[60px] text-xs font-semibold text-muted-foreground uppercase tracking-wide">Image</TableHead>
                 <TableHead className="text-xs font-semibold text-muted-foreground uppercase tracking-wide min-w-[180px]">Name & Tags</TableHead>
                 <TableHead className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Category</TableHead>
@@ -284,7 +324,7 @@ export function MenuTable({ data, categories }: MenuTableProps) {
             <TableBody>
               {data.items.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-16 text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center py-16 text-muted-foreground">
                     <div className="flex flex-col items-center gap-3">
                       <UtensilsCrossed className="w-10 h-10 text-muted-foreground/30" />
                       {searchTerm || categoryFilter !== "all" ? (
@@ -304,8 +344,20 @@ export function MenuTable({ data, categories }: MenuTableProps) {
                   </TableCell>
                 </TableRow>
               ) : (
-                data.items.map(item => (
-                  <TableRow key={item.id} className={cn("border-border transition-colors cursor-pointer", isPending && "opacity-50")}>
+                data.items.map(item => {
+                  const isSelected = selectedIds.includes(item.id);
+                  return (
+                  <TableRow key={item.id} className={cn("border-border transition-colors cursor-pointer", isPending && "opacity-50", isSelected && "bg-primary/5 hover:bg-primary/10")}>
+                    <TableCell className="pl-4">
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={(checked) => {
+                          if (checked) setSelectedIds(prev => [...prev, item.id]);
+                          else setSelectedIds(prev => prev.filter(id => id !== item.id));
+                        }}
+                        aria-label={`Select ${item.name}`}
+                      />
+                    </TableCell>
                     <TableCell>
                       <div className="w-10 h-10 bg-muted flex items-center justify-center overflow-hidden border border-border relative">
                         {item.imageUrl ? (
@@ -348,20 +400,33 @@ export function MenuTable({ data, categories }: MenuTableProps) {
                       />
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="flex justify-end gap-1.5">
-                        <Button variant="ghost" size="icon" className="h-8 w-8"
-                          onClick={() => { setSelectedItem(item); setIsDialogOpen(true); }}>
-                          <Pencil className="w-3.5 h-3.5" />
-                        </Button>
-                        <Button variant="ghost" size="icon"
-                          className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                          onClick={() => { setItemToDelete(item.id); setIsAlertOpen(true); }}>
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" className="h-8 w-8 p-0">
+                            <span className="sr-only">Open menu</span>
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                          <DropdownMenuItem onClick={() => { setSelectedItem(item); setIsDialogOpen(true); }}>
+                            <Pencil className="mr-2 h-4 w-4" />
+                            Edit Item
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem 
+                            className="text-destructive focus:text-destructive focus:bg-destructive/10"
+                            onClick={() => { setItemToDelete(item.id); setIsAlertOpen(true); }}
+                          >
+                            <Trash2 className="mr-2 h-4 w-4" />
+                            Delete Item
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </TableCell>
                   </TableRow>
-                ))
+                  );
+                })
               )}
             </TableBody>
           </Table>
@@ -405,6 +470,23 @@ export function MenuTable({ data, categories }: MenuTableProps) {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={isPending}>
               Delete Item
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={isBulkAlertOpen} onOpenChange={setIsBulkAlertOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {selectedIds.length} Items?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This action cannot be undone. Items linked to existing orders will be archived instead.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmBulkDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={isPending}>
+              Delete {selectedIds.length} Items
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

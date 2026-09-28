@@ -3,7 +3,7 @@
 import { useState, useEffect, useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { format } from "date-fns";
-import { Search, History, Download } from "lucide-react";
+import { Search, History, Download, MoreHorizontal, Eye, FileText } from "lucide-react";
 import { useDebounce } from "use-debounce";
 import { Checkbox } from "@/components/ui/checkbox";
 
@@ -16,6 +16,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Select,
   SelectContent,
@@ -211,12 +219,13 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                 <TableHead className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Type & Payment</TableHead>
                 <TableHead className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Status</TableHead>
                 <TableHead className="text-right text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amount</TableHead>
+                <TableHead className="text-right text-xs font-semibold text-muted-foreground uppercase tracking-wide">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {orders.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={7} className="text-center py-16 text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center py-16 text-muted-foreground">
                     <div className="flex flex-col items-center gap-3">
                       <History className="w-10 h-10 text-muted-foreground/30" />
                       {searchTerm || statusFilter !== "all" ? (
@@ -255,18 +264,18 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                           }}
                         />
                       </TableCell>
-                      <TableCell className="whitespace-nowrap cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
+                      <TableCell className="whitespace-nowrap">
                         <div className="text-sm font-medium">{format(new Date(order.createdAt), "MMM d, yyyy")}</div>
                         <div className="text-xs text-muted-foreground">{format(new Date(order.createdAt), "h:mm a")}</div>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
+                      <TableCell>
                         <span className="font-mono text-sm font-bold text-foreground/80">#{order.id.slice(-6).toUpperCase()}</span>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
+                      <TableCell>
                         <div className="font-semibold text-sm">{order.customerName || "Walk-in"}</div>
                         <div className="text-xs text-muted-foreground">{order.customerPhone}</div>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
+                      <TableCell>
                         <div className="flex flex-col gap-1.5">
                           <div className="flex items-center gap-2">
                             <Badge variant="secondary" className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5">
@@ -286,13 +295,35 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
+                      <TableCell>
                         <Badge variant="outline" className={config.className}>
                           {config.label}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-right font-bold text-sm cursor-pointer" onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
+                      <TableCell className="text-right font-bold text-sm">
                         Rs. {order.totalAmount?.toLocaleString()}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" className="h-8 w-8 p-0">
+                              <span className="sr-only">Open menu</span>
+                              <MoreHorizontal className="h-4 w-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuLabel>Actions</DropdownMenuLabel>
+                            <DropdownMenuItem onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
+                              <Eye className="mr-2 h-4 w-4" />
+                              View Details
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onClick={() => window.print()}>
+                              <FileText className="mr-2 h-4 w-4" />
+                              Download Receipt
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </TableCell>
                     </TableRow>
                   );
