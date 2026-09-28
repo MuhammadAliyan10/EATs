@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useTransition, useRef } from "react";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
+import Image from "next/image";
 import {
   Search, Plus, Pencil, Trash2, UtensilsCrossed, Flame, Leaf, Sparkles,
   TrendingUp, Clock, ChevronDown, Download,
@@ -306,9 +307,9 @@ export function MenuTable({ data, categories }: MenuTableProps) {
                 data.items.map(item => (
                   <TableRow key={item.id} className={cn("border-border transition-colors cursor-pointer", isPending && "opacity-50")}>
                     <TableCell>
-                      <div className="w-10 h-10 bg-muted flex items-center justify-center overflow-hidden border border-border">
+                      <div className="w-10 h-10 bg-muted flex items-center justify-center overflow-hidden border border-border relative">
                         {item.imageUrl ? (
-                          <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
+                          <Image src={item.imageUrl as string} alt={item.name} fill className="object-cover" sizes="40px" />
                         ) : (
                           <UtensilsCrossed className="w-4 h-4 text-muted-foreground/40" />
                         )}

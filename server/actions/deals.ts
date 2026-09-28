@@ -4,14 +4,16 @@ import { db } from "@/database/db";
 import { deals, dealSlots } from "@/database/schema";
 import { eq, and, gte, or, isNull } from "drizzle-orm";
 import { revalidatePath, unstable_cache } from "next/cache";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireAdmin, getSession } from "@/lib/auth/session";
+import { deleteImageFromR2 } from "@/lib/s3";
 
-const _getPublicDeals = unstable_cache(
+const getCachedDeals = (restaurantId: string) => unstable_cache(
   async () => {
     try {
       const now = new Date();
       const activeDeals = await db.query.deals.findMany({
         where: and(
+          eq(deals.restaurantId, restaurantId),
           eq(deals.isActive, true),
           eq(deals.isArchived, false),
           or(isNull(deals.validUntil), gte(deals.validUntil, now))
@@ -49,12 +51,18 @@ const _getPublicDeals = unstable_cache(
       return { success: false, error: "Failed to load deals" };
     }
   },
-  ["public-deals"],
+  [`public-deals-v2-${restaurantId}`],
   { revalidate: 60, tags: ["public-deals"] }
 );
 
-export async function getPublicDeals() {
-  return _getPublicDeals();
+export async function getPublicDeals(tenantId?: string) {
+  let targetId = tenantId;
+  if (!targetId) {
+    const session = await getSession();
+    targetId = session?.restaurantId;
+  }
+  if (!targetId) return { success: false, error: "No restaurant context" };
+  return getCachedDeals(targetId)();
 }
 
 export async function getAllDeals() {
@@ -190,6 +198,10 @@ export async function updateDeal(
       const existing = await tx.select().from(deals).where(and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId))).limit(1);
       if (existing.length === 0) throw new Error("Deal not found or access denied");
       
+      if (existing[0].imageUrl && data.imageUrl !== undefined && existing[0].imageUrl !== data.imageUrl) {
+        deleteImageFromR2(existing[0].imageUrl).catch(console.error);
+      }
+
       const [updatedDeal] = await tx
         .update(deals)
         .set({ ...dealData, updatedAt: new Date() })
@@ -233,7 +245,16 @@ export async function deleteDeal(id: string) {
     if (!session.restaurantId) throw new Error("No restaurant context");
 
     // Soft Delete
+    const existing = await db.query.deals.findFirst({
+      where: and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId))
+    });
+
     await db.update(deals).set({ isArchived: true, isActive: false }).where(and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId)));
+    
+    if (existing?.imageUrl) {
+      deleteImageFromR2(existing.imageUrl).catch(console.error);
+    }
+    
     revalidatePath("/admin/deals");
     return { success: true };
   } catch (error) {

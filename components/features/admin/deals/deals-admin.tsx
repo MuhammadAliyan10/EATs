@@ -3,7 +3,7 @@
 import { useState, useTransition, useEffect, useMemo } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { toast } from "sonner";
-import { Plus, Trash2, Tag, Pencil, Info, Save, X, Calendar as CalendarIcon, PackageOpen } from "lucide-react";
+import { Plus, Trash2, Tag, Pencil, Info, Save, X, Calendar as CalendarIcon, PackageOpen, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,10 +14,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Calendar } from "@/components/ui/calendar";
 import { createDeal, updateDeal, deleteDeal } from "@/server/actions/deals";
 import { PageHeader } from "@/components/shared/page-header";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
+import Image from "next/image";
+import { getPresignedUploadUrl } from "@/server/actions/upload";
+import { FileUpload } from "@/components/ui/file-upload";
+import imageCompression from "browser-image-compression";
 
 interface MenuItem { id: string; name: string; basePrice: number; categoryId: string; }
 interface Category { id: string; name: string; items: MenuItem[]; }
@@ -46,6 +52,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   const [isSaving, setIsSaving] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [activeTabs, setActiveTabs] = useState<Record<string, string>>({});
+  const [isUploading, setIsUploading] = useState(false);
 
   const form = useForm<any>({ 
     defaultValues: { 
@@ -62,7 +69,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   useEffect(() => {
     let maxTotal = 0;
     if (watchedSlots && Array.isArray(watchedSlots)) {
-      watchedSlots.forEach((slot: any) => {
+      watchedSlots.forEach((slot) => {
         if (!slot) return;
         const qty = parseInt(slot.quantity) || 1;
         let maxItemPrice = 0;
@@ -123,10 +130,32 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
     setDialogOpen(true);
   };
 
-  const handleSave = async (data: any) => {
+  const handleSave = async (data: {
+    id?: string;
+    name: string;
+    description?: string | null;
+    dealType: "combo" | "event";
+    eventLabel?: string | null;
+    imageUrl?: string | null;
+    isActive: boolean;
+    validFrom?: string | null;
+    validUntil?: string | null;
+    originalPrice?: string | number;
+    dealPrice?: string | number;
+    slots: {
+      slotName: string;
+      quantity: string | number;
+      menuItemId?: string | null;
+      categoryId?: string | null;
+      requiredVariantName?: string | null;
+      isTextOnly?: boolean;
+      fallbackDisplayName?: string | null;
+      fallbackUnitPrice?: number | string | null;
+    }[];
+  }) => {
     setIsSaving(true);
     // Clean up slots before saving
-    const cleanSlots = data.slots.map((s: any) => ({
+    const cleanSlots = data.slots.map((s) => ({
       slotName: s.slotName,
       quantity: Number(s.quantity),
       menuItemId: s.menuItemId === "none" ? null : s.menuItemId,
@@ -138,9 +167,16 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
     }));
     
     const payload = { 
-      ...data, 
-      originalPrice: Number(data.originalPrice), 
-      dealPrice: Number(data.dealPrice),
+      name: data.name,
+      description: data.description || undefined,
+      dealType: data.dealType,
+      eventLabel: data.eventLabel || undefined,
+      imageUrl: data.imageUrl || undefined,
+      isActive: data.isActive,
+      validFrom: data.validFrom ? new Date(data.validFrom) : undefined,
+      validUntil: data.validUntil ? new Date(data.validUntil) : undefined,
+      originalPrice: Number(data.originalPrice || 0), 
+      dealPrice: Number(data.dealPrice || 0),
       slots: cleanSlots
     };
     
@@ -195,7 +231,6 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
       <PageHeader 
         heading="Deals & Combos" 
         description="Create dynamic event deals and fixed combo packages for the storefront and POS."
-        className="mb-6 pb-4 border-b"
       >
         <Button onClick={openCreate} className="gap-2 shadow-sm font-bold"><Plus className="w-4 h-4" /> Create Deal</Button>
       </PageHeader>
@@ -221,7 +256,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                 {/* Header / Image Area */}
                 <div className="relative h-32 bg-muted flex items-center justify-center p-4 border-b">
                   {deal.imageUrl ? (
-                    <img src={deal.imageUrl} alt={deal.name} className="absolute inset-0 w-full h-full object-cover opacity-80" />
+                    <Image src={deal.imageUrl as string} alt={deal.name} fill className="object-cover opacity-80" sizes="(max-width: 768px) 100vw, 33vw" />
                   ) : (
                     <PackageOpen className="w-12 h-12 opacity-10" />
                   )}
@@ -305,12 +340,14 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
       {/* Deal Builder Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-[700px] p-0 overflow-hidden shadow-2xl border-0">
-          <div className="bg-primary/5 p-6 pb-4 border-b border-primary/10">
-            <DialogTitle className="text-2xl font-black">{editingDeal ? "Edit Deal Structure" : "Create New Deal"}</DialogTitle>
-            <DialogDescription className="mt-1 font-medium">
-              Configure the deal details and slot requirements.
-            </DialogDescription>
-          </div>
+        <DialogHeader className="px-6 pt-6 pb-4 border-b">
+          <DialogTitle className="text-lg font-bold">
+            {editingDeal ? "Edit Deal Structure" : "Create New Deal"}
+          </DialogTitle>
+          <DialogDescription className="text-xs">
+            Configure the deal details and slot requirements.
+          </DialogDescription>
+        </DialogHeader>
           
           <form onSubmit={form.handleSubmit(handleSave)}>
             <Tabs defaultValue="info" className="w-full">
@@ -328,42 +365,167 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
               <div className="px-6 pb-6 max-h-[60vh] overflow-y-auto overflow-x-hidden">
                 {/* Tab 1: Deal Information */}
                 <TabsContent value="info" className="space-y-5 mt-0 focus-visible:outline-none focus-visible:ring-0">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                    <div className="col-span-1 md:col-span-2 space-y-2">
-                      <Label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Deal Name</Label>
-                      <Input {...form.register("name", { required: true })} placeholder="e.g. Family Supreme Combo" className="font-semibold" />
+                  <div className="grid grid-cols-10 gap-5">
+                    <div className="col-span-10 md:col-span-7 space-y-2">
+                      <Label className="text-sm font-medium">Deal Name</Label>
+                      <Input {...form.register("name", { required: true })} placeholder="e.g. Family Supreme Combo" className="w-full" />
                     </div>
                     
-                    <div className="space-y-2">
-                      <Label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Type</Label>
+                    <div className="col-span-10 md:col-span-3 space-y-2">
+                      <Label className="text-sm font-medium">Type</Label>
                       <Select value={watchedType} onValueChange={v => form.setValue("dealType", v)}>
-                        <SelectTrigger className="font-semibold"><SelectValue /></SelectTrigger>
+                        <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="combo" className="font-medium">Combo Package</SelectItem>
-                          <SelectItem value="event" className="font-medium">Event Special</SelectItem>
+                          <SelectItem value="combo">Combo Package</SelectItem>
+                          <SelectItem value="event">Event Special</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
+                  </div>
 
-                    {watchedType === "event" && (
-                      <div className="space-y-2">
-                        <Label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Event Label</Label>
-                        <Input {...form.register("eventLabel")} placeholder="e.g. Ramadan Iftar" className="font-semibold" />
+                  {watchedType === "event" && (
+                    <div className="space-y-2">
+                      <Label className="text-sm font-medium">Event Label</Label>
+                      <Input {...form.register("eventLabel")} placeholder="e.g. Ramadan Iftar" className="w-full" />
+                    </div>
+                  )}
+
+                  <div className="space-y-2 mt-5">
+                    <Label className="text-sm font-medium">Description (Optional)</Label>
+                    <Textarea {...form.register("description")} placeholder="Describe what's included..." className="resize-none h-full min-h-[120px]" />
+                  </div>
+
+                  <div className="space-y-2 relative mt-5">
+                    <Label className="text-sm font-medium">Image</Label>
+                    {isUploading && (
+                      <div className="absolute inset-0 z-50 bg-background/50 flex flex-col items-center justify-center rounded-lg backdrop-blur-sm mt-6">
+                        <Loader2 className="w-8 h-8 animate-spin text-primary mb-2" />
+                        <p className="text-sm font-medium">Uploading...</p>
                       </div>
                     )}
-                    
-                    <div className="col-span-1 md:col-span-2 space-y-2">
-                      <Label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Description (Optional)</Label>
-                      <Textarea {...form.register("description")} placeholder="Describe what's included..." className="resize-none min-h-[80px]" />
-                    </div>
+                    {!form.watch("imageUrl") ? (
+                      <FileUpload 
+                        onChange={async (files) => {
+                          const file = files[0];
+                          if (!file) return;
+                          
+                          if (file.size > 1024 * 1024) {
+                            toast.error("Image size must be less than 1MB");
+                            return;
+                          }
 
-                    <div className="col-span-1 md:col-span-2 space-y-2">
-                      <Label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Image URL</Label>
-                      <Input {...form.register("imageUrl")} placeholder="https://..." />
-                    </div>
+                          try {
+                            setIsUploading(true);
+                            toast.loading("Compressing image...", { id: "upload-toast" });
+
+                            const options = {
+                              maxSizeMB: 0.5,
+                              maxWidthOrHeight: 1080,
+                              useWebWorker: true,
+                            };
+                            const compressedFile = await imageCompression(file, options);
+                            
+                            toast.loading("Preparing upload...", { id: "upload-toast" });
+                            const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size);
+                            
+                            toast.loading("Uploading image...", { id: "upload-toast" });
+                            const uploadRes = await fetch(presignedUrl, {
+                              method: "PUT",
+                              body: compressedFile,
+                              headers: { "Content-Type": compressedFile.type },
+                            });
+
+                            if (!uploadRes.ok) throw new Error("Upload failed");
+
+                            form.setValue("imageUrl", publicUrl);
+                            toast.success("Image uploaded successfully!", { id: "upload-toast" });
+                          } catch (error) {
+                            console.error("Upload error:", error);
+                            const msg = error instanceof Error ? error.message : "Failed to upload image";
+                            toast.error(msg, { id: "upload-toast" });
+                          } finally {
+                            setIsUploading(false);
+                          }
+                        }} 
+                      />
+                    ) : (
+                      <div className="mt-2 border overflow-hidden w-full h-40 bg-muted relative rounded-md group">
+                        <Image
+                          src={form.watch("imageUrl") as string}
+                          alt="Preview"
+                          fill
+                          sizes="400px"
+                          className="object-cover"
+                        />
+                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                          <Button 
+                            type="button" 
+                            variant="destructive" 
+                            size="sm" 
+                            onClick={() => form.setValue("imageUrl", "")}
+                            className="gap-2 shadow-lg"
+                          >
+                            <Trash2 className="w-4 h-4" /> Remove Image
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                   
-                  <div className="p-4 bg-muted/30 border border-dashed flex items-center justify-between">
+
+
+                  <div className="grid grid-cols-2 gap-4 mt-5">
+                    <div className="space-y-2 flex flex-col">
+                      <Label className="text-sm font-medium">Valid From (Optional)</Label>
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button
+                            variant={"outline"}
+                            className={cn(
+                              "w-full justify-start text-left font-normal",
+                              !form.watch("validFrom") && "text-muted-foreground"
+                            )}
+                          >
+                            <CalendarIcon className="mr-2 h-4 w-4" />
+                            {form.watch("validFrom") ? format(new Date(form.watch("validFrom")), "PPP") : <span>Pick a date</span>}
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-auto p-0">
+                          <Calendar
+                            mode="single"
+                            selected={form.watch("validFrom") ? new Date(form.watch("validFrom")) : undefined}
+                            onSelect={(date) => form.setValue("validFrom", date?.toISOString())}
+                          />
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+                    <div className="space-y-2 flex flex-col">
+                      <Label className="text-sm font-medium">Valid Until (Optional)</Label>
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button
+                            variant={"outline"}
+                            className={cn(
+                              "w-full justify-start text-left font-normal",
+                              !form.watch("validUntil") && "text-muted-foreground"
+                            )}
+                          >
+                            <CalendarIcon className="mr-2 h-4 w-4" />
+                            {form.watch("validUntil") ? format(new Date(form.watch("validUntil")), "PPP") : <span>Pick a date</span>}
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-auto p-0">
+                          <Calendar
+                            mode="single"
+                            selected={form.watch("validUntil") ? new Date(form.watch("validUntil")) : undefined}
+                            onSelect={(date) => form.setValue("validUntil", date?.toISOString())}
+                          />
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+                  </div>
+
+                  <div className="p-4 bg-muted/30 border border-dashed flex items-center justify-between mt-5">
                     <div className="space-y-0.5">
                       <Label className="text-base font-bold text-foreground flex items-center gap-2">
                         Deal Status
@@ -518,7 +680,10 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                                       const cat = categories.find(c => c.id === catId);
                                       if (!cat) return null;
                                       const matchingItems = variantFilter
-                                        ? cat.items.filter(i => (i as any).variants?.some((v: any) => v.name.trim().toLowerCase() === variantFilter))
+                                        ? cat.items.filter(i => {
+                                            const variants = (i as unknown as Record<string, unknown>).variants as { name: string }[] | undefined;
+                                            return variants?.some(v => v.name.trim().toLowerCase() === variantFilter);
+                                          })
                                         : cat.items;
                                       const count = matchingItems.length;
                                       return (

@@ -23,6 +23,7 @@ import {
   categories as categoriesTable,
 } from "@/database/schema";
 import type { InferSelectModel } from "drizzle-orm";
+import Image from "next/image";
 import { z } from "zod";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -340,7 +341,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     queryFn: async () => {
       const res = await getPublicDeals();
       if (!res.success) throw new Error(res.error);
-      return res.data;
+      return (res as any).data as any[];
     },
     staleTime: 1000 * 60 * 5,
   });
@@ -1121,8 +1122,8 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                     items.map((item, idx) => (
                       <div key={item.hash || idx} className="flex gap-2 items-start justify-between bg-background p-2.5 border shadow-sm rounded-none group relative">
                         {item.imageUrl ? (
-                          <div className="w-12 h-12 shrink-0 bg-muted rounded-none overflow-hidden border">
-                            <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
+                          <div className="w-12 h-12 shrink-0 bg-muted rounded-none overflow-hidden border relative">
+                            <Image src={(item.imageUrl as string) || ""} alt={item.name || ""} fill className="object-cover" sizes="48px" />
                           </div>
                         ) : (
                           <div className="w-12 h-12 shrink-0 bg-muted flex items-center justify-center rounded-none border">
@@ -1445,7 +1446,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                       >
                         <div className="w-full h-[120px] bg-muted relative shrink-0">
                           {item.imageUrl ? (
-                            <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                            <Image src={item.imageUrl as string} alt={item.name} fill className="object-cover transition-transform group-hover:scale-105" sizes="(max-width: 768px) 50vw, 25vw" />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center">
                               <ShoppingBag className="w-10 h-10 text-muted-foreground/30" />
@@ -1498,7 +1499,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                 {/* Deal list or deal slot builder */}
                 {!isDealsLoading && dealsData && dealsData.length > 0 && !configDeal && (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-20">
-                    {dealsData.map(deal => (
+                    {dealsData.map((deal: any) => (
                       <button
                         key={deal.id}
                         type="button"
@@ -1507,7 +1508,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                       >
                         <div className="w-full h-[130px] bg-muted relative shrink-0">
                           {deal.imageUrl ? (
-                            <img src={deal.imageUrl} alt={deal.name} className="w-full h-full object-cover transition-transform group-hover:scale-105" />
+                            <Image src={deal.imageUrl as string} alt={deal.name} fill className="object-cover transition-transform group-hover:scale-105" sizes="(max-width: 768px) 50vw, 25vw" />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center">
                               <ShoppingBag className="w-10 h-10 text-muted-foreground/30" />
@@ -1625,7 +1626,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                                 }}
                               >
                                 {slot.menuItem.imageUrl && (
-                                  <img src={slot.menuItem.imageUrl} alt={slot.menuItem.name} className="w-12 h-12 object-cover shrink-0" />
+                                  <div className="w-12 h-12 relative shrink-0">
+                                    <Image src={slot.menuItem.imageUrl as string} alt={slot.menuItem.name} fill className="object-cover rounded" sizes="48px" />
+                                  </div>
                                 )}
                                 <div className="flex-1">
                                   <p className="font-semibold text-sm">{slot.menuItem.name}</p>
@@ -1701,7 +1704,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                                     {/* Image */}
                                     <div className="w-full h-28 bg-muted shrink-0 relative">
                                       {mi.imageUrl ? (
-                                        <img src={mi.imageUrl} alt={mi.name} className="w-full h-full object-cover" />
+                                        <div className="w-full h-full relative">
+                                          <Image src={mi.imageUrl as string} alt={mi.name} fill className="object-cover" sizes="48px" />
+                                        </div>
                                       ) : (
                                         <div className="w-full h-full flex items-center justify-center">
                                           <ShoppingBag className="w-8 h-8 text-muted-foreground/20" />

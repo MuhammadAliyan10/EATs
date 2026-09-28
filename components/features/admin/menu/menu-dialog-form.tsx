@@ -1,13 +1,16 @@
 // components/features/admin/menu/menu-dialog-form.tsx
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, Trash2, Loader2, Flame, Leaf, Sparkles, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { upsertMenuItem } from "@/server/actions/menu";
+import { getPresignedUploadUrl } from "@/server/actions/upload";
+import { FileUpload } from "@/components/ui/file-upload";
+import imageCompression from "browser-image-compression";
 
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
@@ -56,6 +59,7 @@ const TAG_DEFINITIONS = [
 
 export function MenuDialogForm({ open, onOpenChange, initialData, categories }: MenuDialogFormProps) {
   const isEditMode = !!initialData;
+  const [isUploading, setIsUploading] = useState(false);
 
   const form = useForm<MenuItemValues>({
     resolver: zodResolver(menuItemSchema) as import("react-hook-form").Resolver<MenuItemValues>,
@@ -224,24 +228,92 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                     </div>
 
                     <div className="space-y-4">
-                      <FormField control={form.control} name="imageUrl" render={({ field }) => (
+                      <FormField control={form.control} name="imageUrl" render={() => (
                         <FormItem>
-                          <FormLabel>Image URL (Optional)</FormLabel>
-                          <FormControl><Input placeholder="https://..." className="w-full" {...field} /></FormControl>
+                          <FormLabel>Image (Optional)</FormLabel>
+                          <FormControl>
+                            <div className="w-full relative">
+                              {isUploading && (
+                                <div className="absolute inset-0 z-50 bg-background/50 flex flex-col items-center justify-center rounded-lg backdrop-blur-sm">
+                                  <Loader2 className="w-8 h-8 animate-spin text-primary mb-2" />
+                                  <p className="text-sm font-medium">Uploading...</p>
+                                </div>
+                              )}
+                              {!form.watch("imageUrl") ? (
+                                <FileUpload 
+                                  onChange={async (files) => {
+                                    const file = files[0];
+                                    if (!file) return;
+                                    
+                                    if (file.size > 1024 * 1024) {
+                                      toast.error("Image size must be less than 1MB");
+                                      return;
+                                    }
+
+                                    try {
+                                      setIsUploading(true);
+                                      toast.loading("Compressing image...", { id: "upload-toast" });
+
+                                      // 1. Compress Image
+                                      const options = {
+                                        maxSizeMB: 0.5,
+                                        maxWidthOrHeight: 1080,
+                                        useWebWorker: true,
+                                      };
+                                      const compressedFile = await imageCompression(file, options);
+                                      
+                                      toast.loading("Preparing upload...", { id: "upload-toast" });
+                                      
+                                      // 2. Get Presigned URL
+                                      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size);
+                                      
+                                      // 3. Upload directly to R2
+                                      toast.loading("Uploading image...", { id: "upload-toast" });
+                                      const uploadRes = await fetch(presignedUrl, {
+                                        method: "PUT",
+                                        body: compressedFile,
+                                        headers: { "Content-Type": compressedFile.type },
+                                      });
+
+                                      if (!uploadRes.ok) throw new Error("Upload failed");
+
+                                      form.setValue("imageUrl", publicUrl);
+                                      toast.success("Image uploaded successfully!", { id: "upload-toast" });
+                                    } catch (error) {
+                                      console.error("Upload error:", error);
+                                      const msg = error instanceof Error ? error.message : "Failed to upload image";
+                                      toast.error(msg, { id: "upload-toast" });
+                                    } finally {
+                                      setIsUploading(false);
+                                    }
+                                  }} 
+                                />
+                              ) : (
+                                <div className="border border-border overflow-hidden w-full aspect-video bg-muted relative group">
+                                  <img
+                                    src={form.watch("imageUrl") ?? ""}
+                                    alt="Preview"
+                                    className="w-full h-full object-cover"
+                                    onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
+                                  />
+                                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                    <Button 
+                                      type="button" 
+                                      variant="destructive" 
+                                      size="sm" 
+                                      onClick={() => form.setValue("imageUrl", "")}
+                                      className="gap-2 shadow-lg"
+                                    >
+                                      <Trash2 className="w-4 h-4" /> Remove Image
+                                    </Button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </FormControl>
                           <FormMessage />
                         </FormItem>
                       )} />
-
-                      {form.watch("imageUrl") && (
-                        <div className="border border-border overflow-hidden w-full aspect-video bg-muted">
-                          <img
-                            src={form.watch("imageUrl") ?? ""}
-                            alt="Preview"
-                            className="w-full h-full object-cover"
-                            onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
-                          />
-                        </div>
-                      )}
 
                       <div className="flex gap-3">
                         <FormField control={form.control} name="isAvailable" render={({ field }) => (

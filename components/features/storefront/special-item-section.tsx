@@ -56,6 +56,7 @@ export function SpecialItemSection({ categories }: SpecialItemSectionProps) {
               src={specialItem.imageUrl}
               alt={specialItem.name}
               fill
+              priority
               sizes="100vw"
               className="absolute inset-0 object-cover object-center opacity-40 mix-blend-luminosity scale-105 transition-transform duration-[10000ms] hover:scale-100"
             />

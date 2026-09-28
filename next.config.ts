@@ -41,6 +41,12 @@ const nextConfig: NextConfig = {
       {
         protocol: "https",
         hostname: "scontent.whatsapp.net", // WhatsApp CDN (If you ever pull WA profile pics)
+      },
+
+      // 5. Cloudflare R2 for menu item images
+      {
+        protocol: "https",
+        hostname: "pub-c861cc9241d547ccb293efab11737dbe.r2.dev", // Cloudflare R2
       }
     ],
   },

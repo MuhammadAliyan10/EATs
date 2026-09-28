@@ -39,7 +39,7 @@ export default async function AdminDealsPage() {
   }));
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6">
       <DealsAdmin initialDeals={dealsRes.data || []} menuItems={menuItems} categories={categories} />
     </div>
   );

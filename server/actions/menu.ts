@@ -8,6 +8,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import type { MenuItemValues } from "@/lib/validations/menu";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
+import { deleteImageFromR2 } from "@/lib/s3";
 
 const slugify = (text: string) =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
@@ -153,6 +154,11 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
       });
       if (!existing) throw new Error("Item not found or access denied.");
       
+      if (existing.imageUrl && existing.imageUrl !== data.imageUrl) {
+        // Run deletion in background
+        deleteImageFromR2(existing.imageUrl).catch(console.error);
+      }
+      
       await db.update(menuItems).set(itemPayload).where(eq(menuItems.id, targetItemId));
       await Promise.all([
         db.delete(itemVariants).where(eq(itemVariants.menuItemId, targetItemId)),
@@ -232,7 +238,16 @@ export async function deleteMenuItem(itemId: string) {
   const session = await requireManagerPermission("menu", "delete");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
+    const existing = await db.query.menuItems.findFirst({
+      where: and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId))
+    });
+
     await db.delete(menuItems).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
+    
+    if (existing?.imageUrl) {
+      deleteImageFromR2(existing.imageUrl).catch(console.error);
+    }
+
     revalidatePath("/admin/menu");
     updateTag(`public-menu-${session.restaurantId!}`);
     return { success: true };
