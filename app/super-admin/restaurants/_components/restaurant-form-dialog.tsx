@@ -46,6 +46,8 @@ export function RestaurantFormDialog({ restaurant, trigger }: RestaurantFormDial
       id: restaurant?.id || undefined,
       name: restaurant?.name || "",
       slug: restaurant?.slug || "",
+      contactName: restaurant?.contactName || "",
+      contactPhone: restaurant?.contactPhone || "",
       latitude: restaurant?.latitude ? Number(restaurant.latitude) : 33.7294, // Default to a central lat/lng if needed
       longitude: restaurant?.longitude ? Number(restaurant.longitude) : 73.0931,
       baseDeliveryFee: restaurant?.baseDeliveryFee || 0,
@@ -122,6 +124,36 @@ export function RestaurantFormDialog({ restaurant, trigger }: RestaurantFormDial
                         <Input placeholder="classy-crave" {...field} disabled={isEdit} />
                       </FormControl>
                       <FormDescription>Unique identifier (lowercase, dashes only).</FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+              
+              {/* Contact Info */}
+              <div className="grid grid-cols-2 gap-4 mt-4">
+                <FormField
+                  control={form.control as any}
+                  name="contactName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Owner/Manager Name</FormLabel>
+                      <FormControl>
+                        <Input placeholder="John Doe" {...field} value={field.value || ""} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control as any}
+                  name="contactPhone"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Contact Phone</FormLabel>
+                      <FormControl>
+                        <Input placeholder="+92..." {...field} value={field.value || ""} />
+                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}

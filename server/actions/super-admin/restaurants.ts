@@ -40,6 +40,8 @@ export async function upsertRestaurant(data: RestaurantFormValues) {
       maxDeliveryRadiusKm: parsed.maxDeliveryRadiusKm.toString(),
       commissionRate: parsed.commissionRate.toString(),
       fixedFeePerOrder: parsed.fixedFeePerOrder,
+      contactName: parsed.contactName,
+      contactPhone: parsed.contactPhone,
       isActive: parsed.isActive,
     }).where(eq(restaurants.id, parsed.id));
   } else {
@@ -64,6 +66,8 @@ export async function upsertRestaurant(data: RestaurantFormValues) {
       maxDeliveryRadiusKm: parsed.maxDeliveryRadiusKm.toString(),
       commissionRate: parsed.commissionRate.toString(),
       fixedFeePerOrder: parsed.fixedFeePerOrder,
+      contactName: parsed.contactName,
+      contactPhone: parsed.contactPhone,
       isActive: parsed.isActive,
       currentBalance: 0,
     });

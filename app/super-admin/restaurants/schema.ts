@@ -12,6 +12,8 @@ export const restaurantSchema = z.object({
   maxDeliveryRadiusKm: z.coerce.number().min(0, "Must be >= 0"),
   commissionRate: z.coerce.number().min(0).max(100, "Max 100%"),
   fixedFeePerOrder: z.coerce.number().min(0, "Must be >= 0"),
+  contactName: z.string().optional().nullable(),
+  contactPhone: z.string().optional().nullable(),
   isActive: z.boolean().default(true),
 });
 

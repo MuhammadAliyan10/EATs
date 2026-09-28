@@ -50,6 +50,8 @@ export async function onboardNewTenant(input: TenantOnboardingInput) {
       commissionRate:         input.commissionRate,
       fixedFeePerOrder:       input.fixedFeePerOrder,
       subscriptionTier:       input.subscriptionTier,
+      contactName:            input.contactName,
+      contactPhone:           input.contactPhone,
       isActive:               true,
       currentBalance:         0,
     }).returning();

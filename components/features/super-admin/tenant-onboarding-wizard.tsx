@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { MapPin, Store, User, ChevronRight, ChevronLeft, CheckCircle2, Loader2 } from "lucide-react";
+import { MapPin, Store, User, ChevronRight, ChevronLeft, CheckCircle2, Loader2, Eye, EyeOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 // ─── Schema ────────────────────────────────────────────────────────────────────
@@ -22,7 +22,7 @@ const wizardSchema = z.object({
   name:             z.string().min(2, "Name must be at least 2 characters"),
   slug:             z.string().min(2, "Slug is required").regex(/^[a-z0-9-]+$/, "Slug: lowercase, numbers, hyphens only"),
   contactName:      z.string().min(2, "Contact name required"),
-  contactPhone:     z.string().min(7, "Contact phone required"),
+  contactPhone:     z.string().regex(/^03\d{9}$/, "Must start with 03 and be 11 digits"),
   subscriptionTier: z.enum(["starter", "pro", "enterprise"]),
   // Step 2: Location & Finance
   latitude:         z.string().min(1, "Latitude required"),
@@ -34,7 +34,7 @@ const wizardSchema = z.object({
   // Step 3: Admin User
   adminName:        z.string().min(2, "Admin name required"),
   adminEmail:       z.string().email("Valid email required"),
-  adminPhone:       z.string().min(7, "Phone required"),
+  adminPhone:       z.string().regex(/^03\d{9}$/, "Must start with 03 and be 11 digits"),
   adminPassword:    z.string().min(8, "Min 8 characters"),
 });
 
@@ -65,6 +65,7 @@ export function TenantOnboardingWizard({
   const [step, setStep] = useState(1);
   const [success, setSuccess] = useState<{ restaurantName: string; adminEmail: string } | null>(null);
   const [locating, setLocating] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const form = useForm<WizardValues>({
     resolver: zodResolver(wizardSchema) as import("react-hook-form").Resolver<WizardValues>,
@@ -127,7 +128,7 @@ export function TenantOnboardingWizard({
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="!max-w-[680px] max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-[900px] w-[95vw] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Store className="w-5 h-5 text-primary" />
@@ -152,15 +153,15 @@ export function TenantOnboardingWizard({
           </div>
         ) : (
           <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
               {/* Step Progress */}
-              <div className="flex items-center gap-0">
+              <div className="flex items-center justify-center max-w-2xl mx-auto gap-0">
                 {STEPS.map((s, i) => {
                   const Icon = s.icon;
                   const isActive = step === s.id;
                   const isDone = step > s.id;
                   return (
-                    <div key={s.id} className="flex items-center flex-1">
+                    <div key={s.id} className="flex items-center flex-1 last:flex-none">
                       <div className={cn(
                         "flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all",
                         isActive ? "bg-primary text-primary-foreground" : isDone ? "text-emerald-700" : "text-zinc-400"
@@ -332,7 +333,20 @@ export function TenantOnboardingWizard({
                   <FormField control={form.control as any} name="adminPassword" render={({ field }: any) => (
                     <FormItem>
                       <FormLabel>Temporary Password</FormLabel>
-                      <FormControl><Input type="password" placeholder="Min. 8 characters" {...field} /></FormControl>
+                      <FormControl>
+                        <div className="relative">
+                          <Input type={showPassword ? "text" : "password"} placeholder="Min. 8 characters" {...field} />
+                          <Button 
+                            type="button" 
+                            variant="ghost" 
+                            size="sm" 
+                            className="absolute right-0 top-0 h-full px-3 py-2 hover:bg-transparent text-muted-foreground" 
+                            onClick={() => setShowPassword(!showPassword)}
+                          >
+                            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </Button>
+                        </div>
+                      </FormControl>
                       <FormDescription className="text-xs">Tenant should change this after first login.</FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -341,10 +355,14 @@ export function TenantOnboardingWizard({
               )}
 
               {/* Footer Nav */}
-              <div className="flex items-center justify-between pt-2 border-t">
-                <Button type="button" variant="ghost" disabled={step === 1} onClick={() => setStep(s => s - 1)}>
-                  <ChevronLeft className="w-4 h-4 mr-1" /> Back
-                </Button>
+              <div className="flex items-center justify-between pt-4 border-t">
+                <div className="flex-1">
+                  {step > 1 && (
+                    <Button type="button" variant="ghost" onClick={() => setStep(s => s - 1)}>
+                      <ChevronLeft className="w-4 h-4 mr-1" /> Back
+                    </Button>
+                  )}
+                </div>
                 <div className="flex gap-2">
                   {step < 3 ? (
                     <Button type="button" onClick={nextStep}>

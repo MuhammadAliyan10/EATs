@@ -45,6 +45,18 @@ export const restaurants = pgTable("restaurants", {
   fixedFeePerOrder:       integer("fixed_fee_per_order").default(0).notNull(),
   currentBalance:         integer("current_balance").default(0).notNull(),
   subscriptionTier:       subscriptionTierEnum("subscription_tier").default("starter").notNull(),
+  
+  // Profile Fields
+  logoUrl:                text("logo_url"),
+  bannerUrl:              text("banner_url"),
+  headline:               text("headline"),
+  description:            text("description"),
+  location:               text("location"),
+  phoneNumber:            varchar("phone_number", { length: 20 }),
+  contactEmail:           varchar("contact_email", { length: 255 }),
+  socialLinks:            jsonb("social_links"),
+  averageRating:          real("average_rating").default(0),
+  reviewCount:            integer("review_count").default(0),
   features:               jsonb("features").$type<{
     whatsapp:  boolean;
     qr:        boolean;
@@ -177,6 +189,8 @@ export const users = pgTable(
     name:           varchar("name", { length: 120 }).notNull(),
     phone:          varchar("phone", { length: 20 }).notNull().unique(),
     email:          varchar("email", { length: 255 }).unique(),
+    phoneNumber:    varchar("phone_number", { length: 20 }),
+    profilePictureUrl: text("profile_picture_url"),
     passwordHash:   text("password_hash"),
     role:           userRoleEnum("role").default("customer").notNull(),
     restaurantId:   uuid("restaurant_id").references(() => restaurants.id).notNull(),

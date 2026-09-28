@@ -18,6 +18,8 @@ import {
   Calculator,
   AlertCircle,
   Archive,
+  Store,
+  UserCircle
 } from "lucide-react";
 
 import React from 'react';
@@ -52,6 +54,10 @@ export const adminNavConfig: Record<string, NavItem[]> = {
     { title: "Customers", url: "/admin/customers", icon: Contact },
     { title: "CRM Outbox", url: "/admin/outbox", icon: Megaphone, permission: "canBroadcastWhatsapp" },
     { title: "Staff", url: "/admin/staff", icon: Users, permission: "canManageStaff" },
+  ],
+  profile: [
+    { title: "Restaurant Profile", url: "/admin/accounts/restaurant", icon: Store, permission: "adminOnly" },
+    { title: "Admin Profile", url: "/admin/accounts/profile", icon: UserCircle, permission: "adminOnly" },
   ],
   system: [
     { title: "Settings", url: "/admin/settings", icon: Settings, permission: "adminOnly" },
