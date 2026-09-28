@@ -39,7 +39,7 @@ const styleScript = Style_Script({
 export const metadata: Metadata = {
   metadataBase: new URL("https://eatspk.vercel.app/"),
   title: {
-    default: "Eats | Premium Fast Food | Order Online",
+    default: "Eats | Premium Fast Food",
     template: "%s | Eats",
   },
   description:

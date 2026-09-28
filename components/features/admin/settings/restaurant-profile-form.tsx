@@ -17,6 +17,7 @@ import { getPresignedUploadUrl } from "@/server/actions/upload";
 import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Globe, Share2, MessageCircle, Link as LinkIcon } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandWhatsapp, IconBrandTiktok } from "@tabler/icons-react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 
 const restaurantSchema = z.object({
   logoUrl: z.string().nullable().optional(),
@@ -81,6 +82,7 @@ interface Props {
 }
 
 export function RestaurantProfileForm({ initialData }: Props) {
+  const router = useRouter();
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
@@ -125,6 +127,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
       if (res.success) {
         toast.success("Profile saved successfully");
         form.reset(data); // reset to new clean state
+        router.refresh();
       } else {
         toast.error(res.error || "Failed to save profile");
       }
@@ -177,6 +180,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
         socialLinks: newValues.socialLinks as Record<string, string>,
       });
       form.reset(newValues);
+      router.refresh();
       
       return publicUrl;
     } catch (error) {

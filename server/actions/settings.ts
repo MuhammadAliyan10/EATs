@@ -173,7 +173,7 @@ export async function updateAdminProfile(data: {
     await db.update(users)
       .set({
         name: data.name,
-        phoneNumber: data.phoneNumber,
+        phoneNumber: data.phoneNumber?.trim() || null,
         profilePictureUrl: data.profilePictureUrl,
         updatedAt: new Date(),
       })
