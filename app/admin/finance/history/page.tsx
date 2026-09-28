@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { db } from "@/database/db";
 import { registerShifts, users } from "@/database/schema";
 import { desc, isNotNull, eq } from "drizzle-orm";
@@ -10,6 +11,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+
+export const metadata: Metadata = {
+  title: "Finance History",
+};
 
 export const dynamic = "force-dynamic";
 

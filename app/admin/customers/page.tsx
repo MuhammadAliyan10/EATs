@@ -1,7 +1,12 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/shared/page-header";
 import { getCustomers } from "@/server/actions/customers";
 import { CustomersTable } from "@/components/features/admin/customers/customers-table";
 import { Users } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Customers",
+};
 
 export const dynamic = "force-dynamic";
 

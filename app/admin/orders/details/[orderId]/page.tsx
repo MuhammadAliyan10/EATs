@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { format, formatDistanceToNow } from "date-fns";
@@ -25,6 +26,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { PrintInvoiceButton, MarkOrderPaidButton } from "@/components/features/admin/orders/print-invoice-button";
+
+export const metadata: Metadata = {
+  title: "Order Details",
+};
 
 export const dynamic = "force-dynamic";
 

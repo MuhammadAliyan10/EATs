@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/shared/page-header";
 import { getCategoriesWithItemCount } from "@/server/actions/categories";
 import { CategoryTable } from "@/components/features/admin/categories/category-table";
+
+export const metadata: Metadata = {
+  title: "Categories",
+};
 
 export const dynamic = "force-dynamic";
 

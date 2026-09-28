@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 // app/admin/menu/page.tsx
 import { PageHeader } from "@/components/shared/page-header";
 import { getPaginatedMenu, getCategories, getMenuStats } from "@/server/actions/menu";
 import { MenuTable } from "@/components/features/admin/menu/menu-table";
 import { MenuStats } from "@/components/features/admin/menu/menu-stats";
+
+export const metadata: Metadata = {
+  title: "Menu",
+};
 
 export const dynamic = "force-dynamic";
 

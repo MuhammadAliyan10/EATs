@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import { getActivityLogs } from "@/server/actions/activity";
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { ActivityTable } from "@/components/features/admin/activity/activity-table";
 import { ShieldAlert } from "lucide-react";
 import { redirect } from "next/navigation";
+
+export const metadata: Metadata = {
+  title: "Activity",
+};
 
 export const dynamic = "force-dynamic";
 

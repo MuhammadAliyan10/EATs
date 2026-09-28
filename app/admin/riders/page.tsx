@@ -1,8 +1,13 @@
+import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/session";
 import { getRiders } from "@/server/actions/riders";
 import { PageHeader } from "@/components/shared/page-header";
 import { RidersTable } from "@/components/features/admin/riders/riders-table";
 import { Bike } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Riders",
+};
 
 export const dynamic = "force-dynamic";
 

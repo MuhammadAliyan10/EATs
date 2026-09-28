@@ -1,9 +1,14 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/shared/page-header";
 import { LiveOrdersBoard } from "@/components/features/admin/orders/kanban-board";
 import { verifyToken } from "@/lib/auth/session";
 import { cookies } from "next/headers";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Orders",
+};
 
 export const dynamic = "force-dynamic";
 

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/session";
 import { db } from "@/database/db";
 import { users } from "@/database/schema";
@@ -5,6 +6,10 @@ import { eq } from "drizzle-orm";
 import { AdminProfileForm } from "@/components/features/admin/settings/admin-profile-form";
 
 import { PageHeader } from "@/components/shared/page-header";
+
+export const metadata: Metadata = {
+  title: "Admin Profile",
+};
 
 export const dynamic = "force-dynamic";
 

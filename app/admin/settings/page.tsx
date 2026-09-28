@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/session";
 import { getStoreStatus, getAllSettings } from "@/server/actions/settings";
 import { PageHeader } from "@/components/shared/page-header";
@@ -7,6 +8,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Store, ShieldCheck, Info } from "lucide-react";
+
+export const metadata: Metadata = {
+  title: "Settings",
+};
 
 export const dynamic = "force-dynamic";
 

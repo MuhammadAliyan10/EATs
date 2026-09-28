@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getShiftDetails } from "@/server/actions/shift-history";
 import { PageHeader } from "@/components/shared/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,6 +8,10 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Clock, Info } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+
+export const metadata: Metadata = {
+  title: "Shift History",
+};
 
 export default async function ShiftDetailsPage({ params }: { params: Promise<{ shiftId: string }> }) {
   const { shiftId } = await params;

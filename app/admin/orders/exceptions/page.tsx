@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { db } from "@/database/db";
 import { orders } from "@/database/schema";
 import { desc, eq, or } from "drizzle-orm";
@@ -9,6 +10,10 @@ import { hasPermission } from "@/lib/auth/rbac";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+
+export const metadata: Metadata = {
+  title: "Order Exceptions",
+};
 
 export const dynamic = "force-dynamic";
 

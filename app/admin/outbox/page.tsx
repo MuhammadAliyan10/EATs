@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getOutboxMessages } from "@/server/actions/outbox";
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { hasPermission } from "@/lib/auth/rbac";
@@ -6,6 +7,10 @@ import { BroadcastDialog } from "@/components/features/admin/outbox/broadcast-di
 import { Button } from "@/components/ui/button";
 import { Megaphone, ShieldAlert } from "lucide-react";
 import { redirect } from "next/navigation";
+
+export const metadata: Metadata = {
+  title: "Outbox",
+};
 
 export const dynamic = "force-dynamic";
 

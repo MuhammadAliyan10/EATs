@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 // app/admin/deals/page.tsx
 import { getAllDeals } from "@/server/actions/deals";
 import { getPublicMenu } from "@/server/actions/storefront";
@@ -5,6 +6,10 @@ import { DealsAdmin } from "@/components/features/admin/deals/deals-admin";
 import { STORE_CONSTANTS } from "@/lib/constants";
 
 import { requireAdmin } from "@/lib/auth/session";
+
+export const metadata: Metadata = {
+  title: "Deals",
+};
 
 export const dynamic = "force-dynamic";
 

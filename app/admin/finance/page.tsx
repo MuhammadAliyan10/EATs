@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 // app/admin/finance/page.tsx
 import { Suspense } from "react";
 import { getFinancialSummary } from "@/server/actions/finance";
@@ -13,6 +14,10 @@ import { hasPermission } from "@/lib/auth/rbac";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle, Calculator, ArrowRight } from "lucide-react";
 import Link from "next/link";
+
+export const metadata: Metadata = {
+  title: "Finance",
+};
 
 export const dynamic = "force-dynamic";
 

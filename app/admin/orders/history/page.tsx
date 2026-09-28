@@ -1,7 +1,12 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/shared/page-header";
 import { OrderHistoryTable } from "@/components/features/admin/orders/order-history-table";
 import { getOrderHistory } from "@/server/actions/order-history";
 import { requireAdmin } from "@/lib/auth/session";
+
+export const metadata: Metadata = {
+  title: "Order History",
+};
 
 export const dynamic = "force-dynamic";
 

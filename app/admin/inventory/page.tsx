@@ -1,6 +1,11 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/shared/page-header";
 import { getInventoryItems } from "@/server/actions/inventory";
 import { InventoryTable } from "@/components/features/admin/inventory/inventory-table";
+
+export const metadata: Metadata = {
+  title: "Inventory",
+};
 
 export const dynamic = "force-dynamic";
 

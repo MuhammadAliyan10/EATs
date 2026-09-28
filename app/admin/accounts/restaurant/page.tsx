@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/session";
 import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
@@ -7,6 +8,10 @@ import { RestaurantProfileForm } from "@/components/features/admin/settings/rest
 export const dynamic = "force-dynamic";
 
 import { cache } from "react";
+
+export const metadata: Metadata = {
+  title: "Restaurant Profile",
+};
 
 const getRestaurant = cache(async (id: string) => {
   return await db.query.restaurants.findFirst({

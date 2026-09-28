@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { getStaff } from "@/server/actions/staff";
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { hasPermission } from "@/lib/auth/rbac";
@@ -6,6 +7,10 @@ import { StaffDialog } from "@/components/features/admin/staff/staff-dialog";
 import { Button } from "@/components/ui/button";
 import { Plus, ShieldAlert, ShieldCheck } from "lucide-react";
 import { redirect } from "next/navigation";
+
+export const metadata: Metadata = {
+  title: "Staff",
+};
 
 export const dynamic = "force-dynamic";
 

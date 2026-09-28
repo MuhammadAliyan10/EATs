@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { PageHeader } from "@/components/shared/page-header";
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,6 +18,10 @@ import { TopSellingWidget } from "@/components/features/admin/dashboard/top-sell
 import { RecentOrdersTable } from "@/components/features/admin/dashboard/recent-orders-table";
 import { StoreStatusToggle } from "@/components/features/admin/dashboard/store-status-toggle";
 import { getStoreStatus } from "@/server/actions/settings";
+
+export const metadata: Metadata = {
+  title: "Dashboard",
+};
 
 // Using dynamic rendering for the dashboard
 export const dynamic = "force-dynamic";

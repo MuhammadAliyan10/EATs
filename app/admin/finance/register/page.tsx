@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 // app/admin/finance/register/page.tsx
 import { getRegisterState, getRegisterCloseData } from "@/server/actions/finance";
 import { PageHeader } from "@/components/shared/page-header";
@@ -9,6 +10,10 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle, Calculator, TrendingUp } from "lucide-react";
 import Link from "next/link";
 import { PrintButton } from "./print-button";
+
+export const metadata: Metadata = {
+  title: "Cash Register",
+};
 
 export const dynamic = "force-dynamic";
 

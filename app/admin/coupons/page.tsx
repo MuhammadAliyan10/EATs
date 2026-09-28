@@ -1,9 +1,14 @@
+import type { Metadata } from "next";
 // app/admin/coupons/page.tsx
 import { listCoupons } from "@/server/actions/coupons";
 import { getPublicMenu } from "@/server/actions/storefront";
 import { CouponsAdmin } from "@/components/features/admin/coupons/coupons-admin";
 import { PageHeader } from "@/components/shared/page-header";
 import { STORE_CONSTANTS } from "@/lib/constants";
+
+export const metadata: Metadata = {
+  title: "Coupons",
+};
 
 export const dynamic = "force-dynamic";
 
