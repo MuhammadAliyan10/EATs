@@ -15,13 +15,14 @@ export interface GetOrderHistoryParams {
 }
 
 export async function getOrderHistory({ page = 1, search = "", status = "all", dateFrom, dateTo }: GetOrderHistoryParams = {}) {
-  await requireAdmin();
+  const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
     const limit = 10;
     const offset = (page - 1) * limit;
 
-    const conditions = [];
+    const conditions = [eq(orders.restaurantId, session.restaurantId)];
 
     if (status && status !== "all") {
       conditions.push(eq(orders.status, status as any));
@@ -44,7 +45,7 @@ export async function getOrderHistory({ page = 1, search = "", status = "all", d
           ilike(orders.id, searchPattern),
           ilike(orders.customerName, searchPattern),
           ilike(orders.customerPhone, searchPattern)
-        )
+        )!
       );
     }
 
@@ -110,11 +111,12 @@ export async function getOrderHistory({ page = 1, search = "", status = "all", d
 }
 
 export async function getOrderDetails(orderId: string) {
-  await requireAdmin();
+  const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
     const order = await db.query.orders.findFirst({
-      where: eq(orders.id, orderId),
+      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)),
       with: {
         items: true,
         rider: {
@@ -138,10 +140,12 @@ export async function getOrderDetails(orderId: string) {
 }
 
 export async function markOrderPaidFromHistory(orderId: string) {
-  await requireAdmin();
+  const session = await requireAdmin();
+  if (!session.restaurantId) throw new Error("No restaurant context");
+
   try {
     const activeShift = await db.query.registerShifts.findFirst({
-      where: eq(registerShifts.status, "open"),
+      where: and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId)),
     });
 
     if (!activeShift) {
@@ -151,7 +155,7 @@ export async function markOrderPaidFromHistory(orderId: string) {
     const result = await db
       .update(orders)
       .set({ paymentStatus: "paid", updatedAt: new Date() })
-      .where(eq(orders.id, orderId))
+      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)))
       .returning();
 
     if (!result.length) return { success: false, error: "Order not found" };

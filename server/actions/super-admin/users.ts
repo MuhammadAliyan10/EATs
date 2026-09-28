@@ -3,12 +3,13 @@
 import { db } from "@/database/db";
 import { getSession, createSession, signToken } from "@/lib/auth/session";
 import { users, restaurants } from "@/database/schema";
-import { eq, ilike, or, and, desc, count, isNull, isNotNull } from "drizzle-orm";
+import { eq, ilike, or, and, desc, count, sql, isNull, isNotNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
 import { redirect } from "next/navigation";
 import type { SessionPayload } from "@/lib/auth/session";
 import { cookies } from "next/headers";
+import { alias } from "drizzle-orm/pg-core";
 
 async function checkGodMode() {
   const session = await getSession();
@@ -55,50 +56,63 @@ export async function getGlobalUsers(opts: {
 
   const { search = "", roleFilter = "all", tenantFilter = "all", page = 1, pageSize = 20 } = opts;
 
-  const allUsers = await db.query.users.findMany({
-    orderBy: [desc(users.createdAt)],
-  });
-
-  const allRestaurants = await db.query.restaurants.findMany({
-    columns: { id: true, name: true },
-  });
-
-  const restaurantMap = new Map(allRestaurants.map(r => [r.id, r.name]));
-
-  let filtered = allUsers.map((u): GlobalUser => ({
-    id:             u.id,
-    name:           u.name,
-    phone:          u.phone,
-    email:          u.email ?? null,
-    role:           u.role,
-    isActive:       u.isActive,
-    restaurantId:   u.restaurantId ?? null,
-    restaurantName: u.restaurantId ? (restaurantMap.get(u.restaurantId) ?? null) : null,
-    sessionVersion: u.sessionVersion,
-    createdAt:      u.createdAt ?? null,
-  }));
+  // Build where conditions dynamically
+  const conditions = [];
 
   if (search) {
-    const q = search.toLowerCase();
-    filtered = filtered.filter(u =>
-      u.name.toLowerCase().includes(q) ||
-      u.phone.includes(q) ||
-      (u.email ?? "").toLowerCase().includes(q)
-    );
+    const q = `%${search}%`;
+    conditions.push(or(
+      ilike(users.name, q),
+      ilike(users.email, q),
+      ilike(users.phone, q)
+    ));
   }
 
   if (roleFilter !== "all") {
-    filtered = filtered.filter(u => u.role === roleFilter);
+    conditions.push(eq(users.role, roleFilter as any));
   }
 
   if (tenantFilter !== "all") {
-    filtered = filtered.filter(u => u.restaurantId === tenantFilter);
+    conditions.push(eq(users.restaurantId, tenantFilter));
   }
 
-  const total = filtered.length;
-  const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
+  const finalCondition = conditions.length > 0 ? and(...conditions) : undefined;
 
-  return { users: paginated, total, page, pageSize };
+  // 1. Get total count for pagination
+  const [totalCountRow] = await db
+    .select({ value: count() })
+    .from(users)
+    .where(finalCondition);
+
+  const total = totalCountRow.value;
+
+  // 2. Fetch paginated users with joined restaurant name
+  const paginatedUsers = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      phone: users.phone,
+      email: users.email,
+      role: users.role,
+      isActive: users.isActive,
+      restaurantId: users.restaurantId,
+      restaurantName: restaurants.name,
+      sessionVersion: users.sessionVersion,
+      createdAt: users.createdAt,
+    })
+    .from(users)
+    .leftJoin(restaurants, eq(users.restaurantId, restaurants.id))
+    .where(finalCondition)
+    .orderBy(desc(users.createdAt))
+    .limit(pageSize)
+    .offset((page - 1) * pageSize);
+
+  const mapped: GlobalUser[] = paginatedUsers.map(u => ({
+    ...u,
+    role: u.role as string,
+  }));
+
+  return { users: mapped, total, page, pageSize };
 }
 
 export async function getAllRestaurantsForSelect() {
@@ -152,12 +166,10 @@ export async function toggleUserActive(userId: string, isActive: boolean) {
     throw new Error("Cannot suspend a super-admin user.");
   }
 
-  // Increment sessionVersion to instantly revoke all existing tokens
   await db.update(users)
     .set({ isActive, sessionVersion: isActive ? undefined : users.sessionVersion })
     .where(eq(users.id, userId));
 
-  // Always bump sessionVersion on suspend to kill live sessions
   if (!isActive) {
     const current = await db.query.users.findFirst({ where: eq(users.id, userId) });
     if (current) {
@@ -183,12 +195,10 @@ export async function updateUserRole(userId: string, role: string) {
   await db.update(users)
     .set({
       role: role as any,
-      // Bump session version to force re-login with new permissions
       sessionVersion: users.sessionVersion,
     })
     .where(eq(users.id, userId));
 
-  // Force re-login by bumping version
   const current = await db.query.users.findFirst({ where: eq(users.id, userId) });
   if (current) {
     await db.update(users)
@@ -217,7 +227,6 @@ export async function revokeAllSessions(userId: string) {
 export async function deleteUser(userId: string) {
   await checkGodMode();
 
-  // Safety: prevent deleting super admin users (restaurantId null + role admin)
   const target = await db.query.users.findFirst({ where: eq(users.id, userId) });
   if (!target) throw new Error("User not found");
   if (target.role === "admin" && target.restaurantId === null) {
@@ -234,7 +243,6 @@ export async function deleteUser(userId: string) {
 export async function impersonateTenantAdmin(restaurantId: string) {
   const callerSession = await checkGodMode();
 
-  // Find the primary admin for the target restaurant
   const adminUser = await db.query.users.findFirst({
     where: and(
       eq(users.restaurantId, restaurantId),
@@ -245,14 +253,13 @@ export async function impersonateTenantAdmin(restaurantId: string) {
 
   if (!adminUser) throw new Error("No active admin user found for this restaurant.");
 
-  // Create a short-lived impersonation token (1 hour, not 7 days)
   const impersonationPayload: SessionPayload = {
     id:             adminUser.id,
     email:          adminUser.email ?? "",
     role:           "admin",
     name:           adminUser.name,
     restaurantId:   adminUser.restaurantId,
-    restaurantName: "Impersonated Tenant", // Added to satisfy TenantSession requirements
+    restaurantName: "Impersonated Tenant",
     sessionVersion: adminUser.sessionVersion,
     permissions:    {
       orders:    { read: true, create: true, update: true, delete: true },
@@ -266,10 +273,8 @@ export async function impersonateTenantAdmin(restaurantId: string) {
     },
   };
 
-  // Write a temp token to a separate cookie so original super-admin session is preserved
   const token = await signToken(impersonationPayload);
   const cookieStore = await cookies();
-  // Store current super-admin session for restoration
   const currentToken = cookieStore.get("cc_session")?.value;
   if (currentToken) {
     cookieStore.set("cc_impersonation_return", currentToken, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 60 * 60 });
