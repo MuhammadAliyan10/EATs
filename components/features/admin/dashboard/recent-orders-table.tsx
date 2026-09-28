@@ -1,7 +1,8 @@
 "use client";
+import React, { useCallback, useTransition, useState } from "react";
 
 // FSM-correct action button — only shows valid next transitions per status + orderType
-function OrderActionButton({
+const OrderActionButton = React.memo(function OrderActionButton({
   order,
   isUpdating,
   isPending,
@@ -65,7 +66,7 @@ function OrderActionButton({
       </DropdownMenuContent>
     </DropdownMenu>
   );
-}
+});
 
 
 import { useRouter } from "next/navigation";
@@ -98,7 +99,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
-import { useTransition, useState } from "react";
 import { updateLiveOrderStatus, type OrderStatus } from "@/server/actions/live-orders";
 import type { RecentOrderSummary } from "@/types/analytics";
 
@@ -123,7 +123,7 @@ export function RecentOrdersTable({ data }: RecentOrdersTableProps) {
   const [isPending, startTransition] = useTransition();
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  const handleUpdateStatus = (orderId: string, orderVersion: number, newStatus: OrderStatus) => {
+  const handleUpdateStatus = useCallback((orderId: string, orderVersion: number, newStatus: OrderStatus) => {
     setUpdatingId(orderId);
     startTransition(async () => {
       const result = await updateLiveOrderStatus(orderId, orderVersion, newStatus);
@@ -135,7 +135,7 @@ export function RecentOrdersTable({ data }: RecentOrdersTableProps) {
       }
       setUpdatingId(null);
     });
-  };
+  }, [router]);
 
   return (
     <Card className="col-span-full xl:col-span-2 border-border shadow-sm">

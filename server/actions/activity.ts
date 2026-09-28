@@ -2,7 +2,7 @@
 
 import { db } from "@/database/db";
 import { activityLog, users } from "@/database/schema";
-import { requireSuperAdmin } from "@/lib/auth/session";
+import { getSession } from "@/lib/auth/session";
 import { desc, count, eq } from "drizzle-orm";
 
 export type ActivityLogEntry = {
@@ -17,15 +17,26 @@ export type ActivityLogEntry = {
 };
 
 export async function getActivityLogs(page: number = 1, limit: number = 20) {
-  await requireSuperAdmin();
+  const session = await getSession();
+  if (!session) throw new Error("UNAUTHORIZED: No session.");
+  if (session.role !== "super-admin" && session.role !== "admin") {
+    throw new Error("UNAUTHORIZED: Insufficient permissions.");
+  }
 
   try {
     const offset = (page - 1) * limit;
 
-    const [totalCountResult] = await db.select({ count: count() }).from(activityLog);
+    const baseCountQuery = db.select({ count: count() }).from(activityLog);
+    const countQuery = session.role === "super-admin" 
+      ? baseCountQuery
+      : baseCountQuery
+          .leftJoin(users, eq(activityLog.userId, users.id))
+          .where(eq(users.restaurantId, session.restaurantId!));
+
+    const [totalCountResult] = await countQuery;
     const totalCount = totalCountResult.count;
 
-    const logs = await db
+    const baseDataQuery = db
       .select({
         id: activityLog.id,
         userId: activityLog.userId,
@@ -37,7 +48,13 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
         createdAt: activityLog.createdAt,
       })
       .from(activityLog)
-      .leftJoin(users, eq(activityLog.userId, users.id))
+      .leftJoin(users, eq(activityLog.userId, users.id));
+
+    const logsQuery = session.role === "super-admin"
+      ? baseDataQuery
+      : baseDataQuery.where(eq(users.restaurantId, session.restaurantId!));
+
+    const logs = await logsQuery
       .orderBy(desc(activityLog.createdAt))
       .limit(limit)
       .offset(offset);

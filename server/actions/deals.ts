@@ -24,19 +24,14 @@ const getCachedDeals = (restaurantId: string) => unstable_cache(
               menuItem: {
                 with: {
                   variants: {
-                    where: (v: any, { eq }: any) => eq(v.isAvailable, true),
+                    where: (v, { eq }) => eq(v.isAvailable, true),
                   }
                 }
               },
               category: {
                 with: {
                   menuItems: {
-                    where: (item: any, { eq }: any) => eq(item.isAvailable, true),
-                    with: {
-                      variants: {
-                        where: (v: any, { eq }: any) => eq(v.isAvailable, true),
-                      }
-                    }
+                    where: (item, { eq }) => eq(item.isAvailable, true),
                   }
                 }
               },

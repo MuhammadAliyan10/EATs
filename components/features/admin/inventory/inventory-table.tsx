@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Search, Plus, MoreHorizontal, Pencil, Trash2, ArrowUpDown } from "lucide-react";
+import { Search, Plus, MoreHorizontal, Pencil, Trash2, ArrowUpDown, PackageOpen } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
 
@@ -141,8 +141,17 @@ export function InventoryTable({ data }: InventoryTableProps) {
           <TableBody>
             {filteredData.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-center py-10 text-muted-foreground">
-                  No inventory items found.
+                <TableCell colSpan={5} className="text-center py-0">
+                  <div className="flex flex-col items-center gap-4 py-8">
+                    <PackageOpen className="w-12 h-12 text-muted-foreground/30" />
+                    <div className="text-center">
+                      <p className="font-semibold text-lg text-foreground">No Inventory Items Found</p>
+                      <p className="text-sm mt-1 mb-4">Start tracking your stock by adding your first inventory item.</p>
+                      <Button onClick={openCreateDialog} variant="outline" className="gap-2">
+                        <Plus className="w-4 h-4" /> Add Item
+                      </Button>
+                    </div>
+                  </div>
                 </TableCell>
               </TableRow>
             ) : (

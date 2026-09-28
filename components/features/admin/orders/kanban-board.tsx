@@ -15,6 +15,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, horizontalListSortingStrategy } from "@dnd-kit/sortable";
 import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { getLiveOrders, updateLiveOrderStatus, OrderStatus, LiveOrderProjection } from "@/server/actions/live-orders";
 import { KanbanColumn } from "./kanban-column";
 import { KanbanCard } from "./kanban-card";
@@ -31,6 +32,41 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Search } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Skeleton } from "@/components/ui/skeleton";
+
+function KanbanSkeleton({ columns }: { columns: OrderStatus[] }) {
+  return (
+    <div className="flex-1 overflow-x-auto overflow-y-hidden select-none pb-4 kanban-scroll-container">
+      <div className="flex h-full gap-4 min-w-max px-0.5">
+        {columns.map((col) => (
+          <div key={col} className="w-[320px] max-w-[85vw] flex flex-col gap-3 bg-muted/30 border border-border/50 rounded-xl p-3 h-full">
+            <div className="flex items-center justify-between mb-2">
+              <Skeleton className="h-6 w-32" />
+              <Skeleton className="h-5 w-8 rounded-full" />
+            </div>
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="bg-card border rounded-lg p-3 shadow-sm space-y-3">
+                <div className="flex justify-between items-start">
+                  <Skeleton className="h-5 w-16" />
+                  <Skeleton className="h-4 w-12" />
+                </div>
+                <Skeleton className="h-4 w-3/4" />
+                <div className="space-y-2 pt-2 border-t border-dashed mt-2">
+                  <Skeleton className="h-3 w-full" />
+                  <Skeleton className="h-3 w-5/6" />
+                </div>
+                <div className="flex justify-between items-end pt-2">
+                  <Skeleton className="h-5 w-20" />
+                  <Skeleton className="h-8 w-24 rounded-md" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface LiveOrdersBoardProps {
   role: "admin" | "manager" | "kitchen" | "cashier";
@@ -68,14 +104,33 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
     minutes: "30",
   });
   
-  const [searchQuery, setSearchQuery] = useState("");
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  const searchQuery = searchParams.get("search") || "";
   const deferredSearchQuery = useDeferredValue(searchQuery);
-  const [typeFilter, setTypeFilter] = useState("all");
+  const typeFilter = searchParams.get("type") || "all";
+
+  const setSearchQuery = (val: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (val) params.set("search", val);
+    else params.delete("search");
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
+
+  const setTypeFilter = (val: string) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (val && val !== "all") params.set("type", val);
+    else params.delete("type");
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
 
   // Fetch orders with polling
   const { data: result, isLoading } = useQuery({
     queryKey: ["live-orders"],
     queryFn: () => getLiveOrders(Date.now()),
+    staleTime: 15000,
     refetchInterval: (query) => {
       const data = query.state.data as { data?: LiveOrderProjection[] } | undefined;
       const hasActive = data?.data?.some(o => o.status === 'pending' || o.status === 'approved');
@@ -287,8 +342,32 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
 
   if (isLoading) {
     return (
-      <div className="h-full flex items-center justify-center min-h-[400px]">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      <div className="flex flex-col h-full">
+        {isKitchen ? (
+          <div className="flex-none pb-4 pt-2 w-full">
+            <div className="flex items-center justify-between bg-card border-b px-4 md:px-6 py-4 -mx-4 md:-mx-6 -mt-4 md:-mt-6 mb-4">
+              <Skeleton className="h-7 w-40" />
+              <div className="flex gap-4">
+                <Skeleton className="h-9 w-28" />
+                <Skeleton className="h-9 w-24" />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex-none pb-4 pt-2 w-full">
+            <div className="flex items-center justify-between mb-4">
+              <div className="space-y-2">
+                <Skeleton className="h-8 w-32" />
+                <Skeleton className="h-4 w-48" />
+              </div>
+              <div className="flex gap-2">
+                <Skeleton className="h-9 w-24" />
+                <Skeleton className="h-9 w-32" />
+              </div>
+            </div>
+          </div>
+        )}
+        <KanbanSkeleton columns={columns} />
       </div>
     );
   }

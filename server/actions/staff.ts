@@ -270,7 +270,7 @@ export async function repairManagerPermissions() {
     
     let repaired = 0;
     for (const mgr of managers) {
-      const perms = mgr.staffPermissions?.permissions as any;
+      const perms = mgr.staffPermissions?.permissions as Record<string, Record<string, boolean>> | null;
       // Check if permissions are all false/empty
       const isEmpty = !perms || !perms.orders?.read;
       

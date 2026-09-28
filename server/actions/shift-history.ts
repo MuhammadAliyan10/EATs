@@ -62,6 +62,7 @@ export async function getShiftDetails(shiftId: string) {
       .leftJoin(waitersAlias, eq(orders.waiterId, waitersAlias.id))
       .where(
         and(
+          eq(orders.restaurantId, session.restaurantId!),
           gte(orders.createdAt, shift.openedAt),
           lte(orders.createdAt, upperBound)
         )

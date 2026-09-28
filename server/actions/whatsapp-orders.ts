@@ -21,10 +21,11 @@ export async function createOrderFromWhatsApp(phone: string, restaurantId: strin
     throw new Error(`Session is in invalid state for checkout: ${session.state}`);
   }
 
-  const cart = (session.cart as any[]) || [];
+  type CartItem = { menuItemId: string; quantity: number; variantId?: string; addOnIds?: string[]; isDeal?: boolean; price?: number; name?: string; specialInstructions?: string };
+  const cart = (session.cart as CartItem[]) || [];
   if (cart.length === 0) throw new Error("Cart is empty");
   
-  const tempData = (session.tempData as any) || {};
+  const tempData = (session.tempData as Record<string, any>) || {};
   const customerName = tempData.name || "WhatsApp Customer";
   const deliveryAddress = tempData.address || "Unknown Address";
   const alternatePhone = tempData.altPhone || "";
@@ -55,7 +56,7 @@ export async function createOrderFromWhatsApp(phone: string, restaurantId: strin
   try {
     await db.transaction(async (tx) => {
     // 2. Fetch True Pricing & Verify Availability (INSIDE TX)
-    const itemIds = cart.map((i: any) => i.menuItemId);
+    const itemIds = cart.map((i) => i.menuItemId);
     const dbItems = await tx.select().from(menuItems).where(inArray(menuItems.id, itemIds));
     
     let subtotal = 0;

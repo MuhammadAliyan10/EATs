@@ -53,6 +53,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   const [isPending, startTransition] = useTransition();
   const [activeTabs, setActiveTabs] = useState<Record<string, string>>({});
   const [isUploading, setIsUploading] = useState(false);
+  const [isDeleting, setIsDeleting] = useState<string | null>(null);
 
   const form = useForm<any>({ 
     defaultValues: { 
@@ -209,6 +210,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   };
 
   const handleDelete = async (id: string) => {
+    setIsDeleting(id);
     const res = await deleteDeal(id);
     if (res.success) { 
       setDeals(prev => prev.filter(d => d.id !== id)); 
@@ -216,6 +218,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
     } else {
       toast.error(res.error);
     }
+    setIsDeleting(null);
   };
 
   const watchedType = form.watch("dealType");
@@ -325,7 +328,13 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>Cancel</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => handleDelete(deal.id)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Delete</AlertDialogAction>
+                          <AlertDialogAction 
+                            onClick={() => handleDelete(deal.id)} 
+                            disabled={isDeleting === deal.id}
+                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90 gap-2"
+                          >
+                            {isDeleting === deal.id ? <><Loader2 className="w-3 h-3 animate-spin" /> Deleting...</> : "Delete"}
+                          </AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>

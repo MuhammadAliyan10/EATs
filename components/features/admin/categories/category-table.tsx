@@ -137,9 +137,15 @@ export function CategoryTable({ data }: CategoryTableProps) {
             {filteredData.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={6} className="text-center py-10 text-muted-foreground">
-                  <div className="flex flex-col items-center gap-2">
-                    <FolderTree className="w-8 h-8 text-muted-foreground/50" />
-                    <p>No categories found.</p>
+                  <div className="flex flex-col items-center gap-4 py-8">
+                    <FolderTree className="w-12 h-12 text-muted-foreground/30" />
+                    <div className="text-center">
+                      <p className="font-semibold text-lg text-foreground">No Categories Found</p>
+                      <p className="text-sm mt-1 mb-4">Create your first category to organize your menu items.</p>
+                      <Button onClick={openCreateDialog} variant="outline" className="gap-2">
+                        <Plus className="w-4 h-4" /> Create Category
+                      </Button>
+                    </div>
                   </div>
                 </TableCell>
               </TableRow>

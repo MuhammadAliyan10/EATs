@@ -9,7 +9,7 @@ export default function QueryProvider({ children }: { children: React.ReactNode 
       new QueryClient({
         defaultOptions: {
           queries: {
-            staleTime: 5 * 1000, // 5 seconds
+            staleTime: 5 * 60 * 1000, // 5 minutes
           },
         },
       })

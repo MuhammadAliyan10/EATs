@@ -27,6 +27,7 @@ export async function getCurrentShift() {
   // Calculate current expected cash (starting float + all COD/Cash orders since openedAt)
   const shiftOrders = await db.query.orders.findMany({
     where: and(
+      eq(orders.restaurantId, session.restaurantId!),
       eq(orders.paymentMethod, "Cash"),
       eq(orders.paymentStatus, "paid"),
       sql`${orders.createdAt} >= ${activeShift.openedAt}`
@@ -94,6 +95,7 @@ export async function closeShift(shiftId: string, actualCash: number, notes?: st
     // Calculate final expected cash
     const shiftOrders = await db.query.orders.findMany({
       where: and(
+        eq(orders.restaurantId, session.restaurantId!),
         eq(orders.paymentMethod, "Cash"),
         eq(orders.paymentStatus, "paid"),
         sql`${orders.createdAt} >= ${shift.openedAt}`

@@ -89,7 +89,6 @@ export async function getLiveOrders(_ts?: number) {
         )
       ),
       with: {
-        items: true,
         // Only load rider — the one relation actually shown on the card.
         // customer/waiter/table are not rendered and removed to reduce JOIN cost.
         rider: { columns: { id: true, name: true, phone: true } },
@@ -130,7 +129,7 @@ export async function getLiveOrders(_ts?: number) {
       tableHallType: null,
       tableZone: null,
       rider: row.rider?.id ? { name: row.rider.name, phone: row.rider.phone } : null,
-      items: row.items,
+      items: [],
     }));
 
     return { success: true, data: formattedOrders };
@@ -148,7 +147,9 @@ export async function updateLiveOrderStatus(
 ) {
   const session = await requireManagerPermission("orders", "update");
   try {
-    const currentOrder = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
+    const currentOrder = await db.query.orders.findFirst({ 
+      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))
+    });
     if (!currentOrder) throw new Error("Order not found");
 
     if (!canTransition(currentOrder.status, newStatus)) {
@@ -242,7 +243,7 @@ export async function appendItemsToOrder(
     quantity: number;
     unitPrice: number;
     subtotal: number;
-    selectedAddOns?: any;
+    selectedAddOns?: Record<string, unknown>[] | null;
     specialInstructions?: string | null;
   }[]
 ) {
@@ -251,7 +252,7 @@ export async function appendItemsToOrder(
   try {
     // Get current order and items to determine round number and totals
     const currentOrder = await db.query.orders.findFirst({
-      where: eq(orders.id, orderId),
+      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!)),
       with: { items: true },
     });
 
@@ -950,7 +951,9 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
 export async function cancelLiveOrder(orderId: string, currentVersion: number, voidReason?: string, isWaste?: boolean) {
   const session = await requireManagerPermission("orders", "update");
   try {
-    const currentOrder = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
+    const currentOrder = await db.query.orders.findFirst({ 
+      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))
+    });
     if (!currentOrder) throw new Error("Order not found");
     if (!canTransition(currentOrder.status, "cancelled")) {
       throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${currentOrder.status} to cancelled`);
@@ -1059,7 +1062,9 @@ export async function rejectLiveOrder(orderId: string, currentVersion: number, r
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const currentOrder = await db.query.orders.findFirst({ where: eq(orders.id, orderId) });
+    const currentOrder = await db.query.orders.findFirst({ 
+      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))
+    });
     if (!currentOrder) throw new Error("Order not found");
     if (!canTransition(currentOrder.status, "rejected")) {
       throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${currentOrder.status} to rejected`);
