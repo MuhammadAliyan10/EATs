@@ -14,10 +14,11 @@ import { format } from "date-fns";
 
 export function ReviewInbox() {
   const [page, setPage] = useState(1);
+  const [unansweredOnly, setUnansweredOnly] = useState(false);
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ["admin", "reviews", page],
-    queryFn: () => getRestaurantReviews(page),
+    queryKey: ["admin", "reviews", unansweredOnly, page],
+    queryFn: () => getRestaurantReviews(page, unansweredOnly),
   });
 
   if (isLoading) return <div className="space-y-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-44 w-full" />)}</div>;
@@ -25,7 +26,6 @@ export function ReviewInbox() {
   if (!data) return <p className="text-sm text-muted-foreground">No review data is available.</p>;
   if (!data.success) return <p className="text-sm text-destructive">{data.error}</p>;
 
-  const unanswered = data.data.filter((review) => !review.adminResponse).length;
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -33,7 +33,14 @@ export function ReviewInbox() {
           <h2 className="text-lg font-semibold">Latest customer feedback</h2>
           <p className="text-sm text-muted-foreground">Respond to feedback for this restaurant’s menu items.</p>
         </div>
-        <Badge variant={unanswered ? "destructive" : "secondary"}>{unanswered} unanswered on this page</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={data.unansweredTotal ? "destructive" : "secondary"}>{data.unansweredTotal} needs a reply</Badge>
+          <Badge variant="outline">Average {data.averageRating.toFixed(1)} / 5</Badge>
+        </div>
+      </div>
+      <div className="flex gap-2 border-b pb-2">
+        <Button size="sm" variant={!unansweredOnly ? "default" : "ghost"} onClick={() => { setUnansweredOnly(false); setPage(1); }}>All feedback</Button>
+        <Button size="sm" variant={unansweredOnly ? "default" : "ghost"} onClick={() => { setUnansweredOnly(true); setPage(1); }}>Needs reply</Button>
       </div>
       {data.data.length === 0 ? (
         <Card><CardContent className="flex flex-col items-center gap-2 py-12 text-center text-muted-foreground"><MessageSquareText className="h-8 w-8 opacity-50" /><p>No reviews yet.</p></CardContent></Card>

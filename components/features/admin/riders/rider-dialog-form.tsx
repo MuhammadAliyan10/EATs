@@ -32,14 +32,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { createRider } from "@/server/actions/riders";
+import { createRider, updateRider, type RiderRecord } from "@/server/actions/riders";
 
 const formSchema = z.object({
   name: z.string().min(2, "Name must be at least 2 characters"),
   phone: z.string().min(10, "Valid phone required"),
   email: z.string().email("Valid email required").or(z.literal("")),
+  vehicleType: z.string().min(1, "Select a vehicle type"),
   vehiclePlate: z.string().or(z.literal("")),
-  password: z.string().min(6, "Password must be at least 6 characters"),
+  password: z.string(),
 });
 
 type FormValues = z.infer<typeof formSchema>;
@@ -47,31 +48,38 @@ type FormValues = z.infer<typeof formSchema>;
 interface RiderDialogFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  rider?: RiderRecord;
 }
 
-export function RiderDialogForm({ open, onOpenChange }: RiderDialogFormProps) {
+export function RiderDialogForm({ open, onOpenChange, rider }: RiderDialogFormProps) {
   const router = useRouter();
   const [isPending, setIsPending] = useState(false);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema) as import("react-hook-form").Resolver<FormValues>,
     defaultValues: {
-      name: "",
-      phone: "",
-      email: "",
-      vehiclePlate: "",
+      name: rider?.name ?? "",
+      phone: rider?.phone ?? "",
+      email: rider?.email ?? "",
+      vehicleType: rider?.vehicleType ?? "bike",
+      vehiclePlate: rider?.vehiclePlate ?? "",
       password: "",
     },
   });
 
   const onSubmit = async (data: FormValues) => {
+    if (!rider && data.password.trim().length < 8) {
+      form.setError("password", { message: "Password must be at least 8 characters" });
+      return;
+    }
     setIsPending(true);
-    const payload = { ...data, vehicleType: "bike" };
-    const res = await createRider(payload);
+    const res = rider
+      ? await updateRider({ id: rider.id, ...data })
+      : await createRider(data);
     setIsPending(false);
 
     if (res.success) {
-      toast.success("Rider created successfully");
+      toast.success(rider ? "Rider details updated" : "Rider created successfully");
       form.reset();
       onOpenChange(false);
       router.refresh();
@@ -84,9 +92,9 @@ export function RiderDialogForm({ open, onOpenChange }: RiderDialogFormProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-[425px]">
         <DialogHeader>
-          <DialogTitle>Add Rider</DialogTitle>
-          <DialogDescription>
-            Create a new rider account and profile for delivery assignment.
+        <DialogTitle>{rider ? "Edit Rider" : "Add Rider"}</DialogTitle>
+        <DialogDescription>
+          {rider ? "Update this rider’s account and delivery vehicle details." : "Create a new rider account and profile for delivery assignment."}
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
@@ -134,6 +142,26 @@ export function RiderDialogForm({ open, onOpenChange }: RiderDialogFormProps) {
               />
             </div>
 
+            <FormField
+              control={form.control}
+              name="vehicleType"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Vehicle Type</FormLabel>
+                  <Select onValueChange={field.onChange} value={field.value} disabled={isPending}>
+                    <FormControl><SelectTrigger><SelectValue placeholder="Select vehicle" /></SelectTrigger></FormControl>
+                    <SelectContent>
+                      <SelectItem value="bike">Bike</SelectItem>
+                      <SelectItem value="motorcycle">Motorcycle</SelectItem>
+                      <SelectItem value="car">Car</SelectItem>
+                      <SelectItem value="bicycle">Bicycle</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
               <FormField
                 control={form.control}
                 name="vehiclePlate"
@@ -153,10 +181,11 @@ export function RiderDialogForm({ open, onOpenChange }: RiderDialogFormProps) {
               name="password"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Temporary Password</FormLabel>
+                  <FormLabel>{rider ? "New Password (Optional)" : "Temporary Password"}</FormLabel>
                   <FormControl>
-                    <Input type="password" placeholder="••••••••" disabled={isPending} {...field} />
+                    <Input type="password" autoComplete="new-password" placeholder={rider ? "Leave blank to keep current password" : "At least 8 characters"} disabled={isPending} {...field} />
                   </FormControl>
+                  <p className="text-xs text-muted-foreground">{rider ? "Changing the password signs out the rider’s existing sessions." : "The rider can use this password to sign in."}</p>
                   <FormMessage />
                 </FormItem>
               )}
@@ -168,7 +197,7 @@ export function RiderDialogForm({ open, onOpenChange }: RiderDialogFormProps) {
               </Button>
               <Button type="submit" disabled={isPending}>
                 {isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
-                Create Rider
+                {rider ? "Save Changes" : "Create Rider"}
               </Button>
             </div>
           </form>

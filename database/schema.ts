@@ -292,6 +292,19 @@ export const riderProfiles = pgTable("rider_profiles", {
   currentOrderId: varchar("current_order_id", { length: 12 }),
 });
 
+export const customerPhoneBlocks = pgTable("customer_phone_blocks", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }).notNull(),
+  phone: varchar("phone", { length: 20 }).notNull(),
+  customerName: varchar("customer_name", { length: 120 }),
+  reason: varchar("reason", { length: 300 }),
+  blockedBy: uuid("blocked_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  tenantPhoneUnique: unique("customer_phone_blocks_tenant_phone_unique").on(table.restaurantId, table.phone),
+  tenantIdx: index("customer_phone_blocks_tenant_idx").on(table.restaurantId),
+}));
+
 export const categories = pgTable(
   "categories",
   {

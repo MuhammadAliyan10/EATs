@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Bike, Wifi, WifiOff, Circle, Phone, Car, Loader2, Plus, MessageCircle } from "lucide-react";
+import { Bike, Circle, Phone, Car, Loader2, Plus, MessageCircle, Pencil, UserRoundX } from "lucide-react";
 import { toast } from "sonner";
 
 import {
@@ -25,52 +25,63 @@ import {
 import { Input } from "@/components/ui/input";
 import { Search } from "lucide-react";
 import { useDebounce } from "use-debounce";
-import { updateRiderStatus, toggleRiderActive, settleRiderCash } from "@/server/actions/riders";
+import { updateRiderStatus, toggleRiderActive, settleRiderCash, removeRider } from "@/server/actions/riders";
 import { RiderDialogForm } from "./rider-dialog-form";
 import { cn } from "@/lib/utils";
 import { Banknote } from "lucide-react";
+import type { RiderRecord } from "@/server/actions/riders";
+import { useRouter } from "next/navigation";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
-interface RidersTableProps {
-  data: any[];
-}
+type RiderData = RiderRecord;
 
-const riderStatusConfig: Record<string, { label: string; className: string; icon: React.ReactNode }> = {
+const riderStatusConfig: Record<RiderData["displayStatus"], { label: string; className: string }> = {
   available: {
     label: "Available",
     className: "bg-green-50 text-green-700 border-green-200",
-    icon: <Circle className="w-2.5 h-2.5 fill-green-500 text-green-500" />,
   },
-  busy: {
-    label: "On Delivery",
+  assigned: {
+    label: "Order assigned",
+    className: "bg-amber-50 text-amber-700 border-amber-200",
+  },
+  out_for_delivery: {
+    label: "Out on delivery",
     className: "bg-blue-50 text-blue-700 border-blue-200",
-    icon: <Circle className="w-2.5 h-2.5 fill-blue-500 text-blue-500" />,
   },
   offline: {
     label: "Offline",
     className: "bg-slate-50 text-slate-500 border-slate-200",
-    icon: <Circle className="w-2.5 h-2.5 fill-slate-400 text-slate-400" />,
   },
 };
 
-export function RidersTable({ data }: RidersTableProps) {
+export function RidersTable({ data }: { data: RiderData[] }) {
+  const router = useRouter();
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch] = useDebounce(searchTerm, 300);
   const [isPending, startTransition] = useTransition();
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
+  const [editingRider, setEditingRider] = useState<RiderData | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<RiderData | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [activeFilter, setActiveFilter] = useState("active");
 
-  const filtered = data.filter(
-    (r) =>
-      r.name.toLowerCase().includes(debouncedSearch.toLowerCase()) ||
-      r.phone.includes(debouncedSearch)
-  );
+  const filtered = data.filter((r) => {
+    const matchesSearch = r.name.toLowerCase().includes(debouncedSearch.toLowerCase()) || r.phone.includes(debouncedSearch);
+    const matchesActive = activeFilter === "all" || (activeFilter === "active" ? r.isActive === true : r.isActive !== true);
+    return matchesSearch && matchesActive;
+  });
 
-  const handleStatusChange = (riderId: string, status: "available" | "busy" | "offline") => {
+  const handleStatusChange = (riderId: string, status: "available" | "offline") => {
     setUpdatingId(riderId);
     startTransition(async () => {
       const res = await updateRiderStatus(riderId, status);
       if (res.success) {
         toast.success("Rider status updated");
+        router.refresh();
       } else {
         toast.error(res.error || "Failed to update status");
       }
@@ -83,6 +94,7 @@ export function RidersTable({ data }: RidersTableProps) {
       const res = await toggleRiderActive(userId, !currentStatus);
       if (res.success) {
         toast.success(`Rider ${!currentStatus ? "activated" : "deactivated"}`);
+        router.refresh();
       } else {
         toast.error(res.error || "Failed to update rider");
       }
@@ -94,8 +106,26 @@ export function RidersTable({ data }: RidersTableProps) {
       const res = await settleRiderCash(userId);
       if (res.success) {
         toast.success("Cash settled successfully!");
+        router.refresh();
       } else {
         toast.error(res.error || "Failed to settle cash.");
+      }
+    });
+  };
+
+  const handleRemove = () => {
+    if (!removeTarget) return;
+    const target = removeTarget;
+    setRemovingId(target.id);
+    startTransition(async () => {
+      const res = await removeRider(target.id);
+      setRemovingId(null);
+      if (res.success) {
+        toast.success(`${target.name} was removed from active riders`);
+        setRemoveTarget(null);
+        router.refresh();
+      } else {
+        toast.error(res.error || "Could not remove rider");
       }
     });
   };
@@ -112,11 +142,19 @@ export function RidersTable({ data }: RidersTableProps) {
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
-        <div className="flex items-center gap-4 w-full sm:w-auto ml-auto">
+        <div className="flex items-center gap-3 w-full sm:w-auto ml-auto">
           <p className="text-sm text-muted-foreground">
             {filtered.length} of {data.length} rider{data.length !== 1 ? "s" : ""}
           </p>
-          <Button onClick={() => setIsDialogOpen(true)} size="sm" className="gap-2">
+          <Select value={activeFilter} onValueChange={setActiveFilter}>
+            <SelectTrigger className="h-9 w-[145px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="active">Active riders</SelectItem>
+              <SelectItem value="inactive">Inactive riders</SelectItem>
+              <SelectItem value="all">All riders</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button onClick={() => { setEditingRider(null); setIsDialogOpen(true); }} size="sm" className="gap-2">
             <Plus className="w-4 h-4" /> Add Rider
           </Button>
         </div>
@@ -132,19 +170,20 @@ export function RidersTable({ data }: RidersTableProps) {
               <TableHead className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Status</TableHead>
               <TableHead className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Pending Cash</TableHead>
               <TableHead className="text-center text-xs font-semibold text-muted-foreground uppercase tracking-wide">Active</TableHead>
+              <TableHead className="text-right text-xs font-semibold text-muted-foreground uppercase tracking-wide">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-16">
+                <TableCell colSpan={7} className="text-center py-16">
                   <div className="flex flex-col items-center gap-3 text-muted-foreground">
                     <Bike className="w-10 h-10 opacity-20" />
                     <p className="font-semibold text-sm">No riders found</p>
                     <p className="text-xs opacity-70">
                       {data.length === 0
                         ? "No rider accounts exist yet. Create a user with the rider role."
-                        : "No riders match your search."}
+                        : "No riders match these filters."}
                     </p>
                   </div>
                 </TableCell>
@@ -152,7 +191,7 @@ export function RidersTable({ data }: RidersTableProps) {
             ) : (
               filtered.map((rider) => {
                 const isThisUpdating = updatingId === rider.id;
-                const statusCfg = riderStatusConfig[rider.status ?? "offline"];
+                const statusCfg = riderStatusConfig[rider.displayStatus];
                 return (
                   <TableRow
                     key={rider.id}
@@ -205,37 +244,14 @@ export function RidersTable({ data }: RidersTableProps) {
                         {isThisUpdating ? (
                           <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
                         ) : null}
-                        <Select
-                          value={rider.status ?? "offline"}
-                          onValueChange={(val) =>
-                            handleStatusChange(rider.id, val as any)
-                          }
+                        {rider.displayStatus === "available" || rider.displayStatus === "offline" ? <Select
+                          value={rider.displayStatus}
+                          onValueChange={(value) => { if (value === "available" || value === "offline") handleStatusChange(rider.id, value); }}
                           disabled={isPending || !rider.isActive}
-                        >
-                          <SelectTrigger className="h-8 w-[140px]">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="available">
-                              <div className="flex items-center gap-2">
-                                <Circle className="w-2.5 h-2.5 fill-green-500 text-green-500" />
-                                Available
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="busy">
-                              <div className="flex items-center gap-2">
-                                <Circle className="w-2.5 h-2.5 fill-blue-500 text-blue-500" />
-                                On Delivery
-                              </div>
-                            </SelectItem>
-                            <SelectItem value="offline">
-                              <div className="flex items-center gap-2">
-                                <Circle className="w-2.5 h-2.5 fill-slate-400 text-slate-400" />
-                                Offline
-                              </div>
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
+                        ><SelectTrigger className="h-8 w-[145px]"><SelectValue /></SelectTrigger><SelectContent>
+                          <SelectItem value="available"><span className="flex items-center gap-2"><Circle className="h-2.5 w-2.5 fill-green-500 text-green-500" />Available</span></SelectItem>
+                          <SelectItem value="offline"><span className="flex items-center gap-2"><Circle className="h-2.5 w-2.5 fill-slate-400 text-slate-400" />Offline</span></SelectItem>
+                        </SelectContent></Select> : <Badge variant="outline" className={statusCfg.className}><Circle className="mr-2 h-2 w-2 fill-current" />{statusCfg.label}</Badge>}
                       </div>
                     </TableCell>
                     <TableCell>
@@ -266,6 +282,18 @@ export function RidersTable({ data }: RidersTableProps) {
                         disabled={isPending}
                       />
                     </TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button variant="ghost" size="icon" className="h-8 w-8" title="Edit rider" aria-label={`Edit ${rider.name}`} disabled={isPending} onClick={() => { setEditingRider(rider); setIsDialogOpen(true); }}>
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        {rider.isActive ? (
+                          <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive hover:text-destructive" title="Remove rider" aria-label={`Remove ${rider.name}`} disabled={isPending} onClick={() => setRemoveTarget(rider)}>
+                            <UserRoundX className="h-4 w-4" />
+                          </Button>
+                        ) : null}
+                      </div>
+                    </TableCell>
                   </TableRow>
                 );
               })
@@ -274,7 +302,22 @@ export function RidersTable({ data }: RidersTableProps) {
         </Table>
       </div>
 
-      <RiderDialogForm open={isDialogOpen} onOpenChange={setIsDialogOpen} />
+      <RiderDialogForm key={editingRider?.id ?? "new-rider"} rider={editingRider ?? undefined} open={isDialogOpen} onOpenChange={(open) => { setIsDialogOpen(open); if (!open) setEditingRider(null); }} />
+      <AlertDialog open={Boolean(removeTarget)} onOpenChange={(open) => { if (!open && !removingId) setRemoveTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {removeTarget?.name} from active riders?</AlertDialogTitle>
+            <AlertDialogDescription>This revokes sign-in access and marks the rider offline. Their orders and audit history stay intact. You can reactivate them later from the Inactive riders filter.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(removingId)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={(event) => { event.preventDefault(); handleRemove(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={Boolean(removingId)}>
+              {removingId ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <UserRoundX className="mr-2 h-4 w-4" />}
+              Remove rider
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -1,154 +1,83 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useTransition } from "react";
 import { format } from "date-fns";
-import { Search, User, UserX, Loader2 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { Ban, Check, ChevronLeft, ChevronRight, Search, UserRound } from "lucide-react";
+import { toast } from "sonner";
+import { setCustomerPhoneBlocked } from "@/server/actions/customers";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { toggleCustomerStatus } from "@/server/actions/customers";
-import { toast } from "sonner";
-import { useRouter } from "next/navigation";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 
 interface CustomerData {
-  id: string;
-  name: string | null;
-  email: string | null;
   phone: string | null;
-  isActive: boolean | null;
-  createdAt: Date | null;
+  name: string | null;
   totalOrders: number;
+  deliveredOrders: number;
+  cancelledOrders: number;
   lifetimeSpend: number;
+  lastOrderAt: Date | null;
+  isBlocked: boolean;
+  blockReason: string | null;
 }
 
-export function CustomersTable({ data }: { data: CustomerData[] }) {
-  const [searchTerm, setSearchTerm] = useState("");
-  const [isPending, setIsPending] = useState<string | null>(null);
+export function CustomersTable({ data, page, pageCount, total, search }: { data: CustomerData[]; page: number; pageCount: number; total: number; search: string }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const [searchValue, setSearchValue] = useState(search);
+  const [pendingPhone, setPendingPhone] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
 
-  const filteredData = data.filter((customer) => {
-    const searchLower = searchTerm.toLowerCase();
-    return (
-      customer.name?.toLowerCase().includes(searchLower) ||
-      customer.email?.toLowerCase().includes(searchLower) ||
-      customer.phone?.toLowerCase().includes(searchLower)
-    );
-  });
-
-  const handleToggleStatus = async (userId: string, currentStatus: boolean) => {
-    setIsPending(userId);
-    try {
-      const res = await toggleCustomerStatus(userId, !currentStatus);
-      if (res.success) {
-        toast.success(`Customer account ${!currentStatus ? 'activated' : 'suspended'}`);
+  const searchCustomers = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const params = new URLSearchParams();
+    if (searchValue.trim()) params.set("search", searchValue.trim());
+    router.push(`${pathname}${params.size ? `?${params}` : ""}`);
+  };
+  const changePage = (nextPage: number) => {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (nextPage > 1) params.set("page", String(nextPage));
+    router.push(`${pathname}${params.size ? `?${params}` : ""}`);
+  };
+  const updateBlock = (customer: CustomerData, blocked: boolean) => {
+    if (!customer.phone) return;
+    setPendingPhone(customer.phone);
+    startTransition(async () => {
+      try {
+        const result = await setCustomerPhoneBlocked({ phone: customer.phone!, customerName: customer.name ?? "Customer", blocked, reason: blocked ? "Blocked by restaurant admin" : undefined });
+        if (!result.success) { toast.error(result.error); return; }
+        toast.success(blocked ? "Phone number blocked from ordering" : "Phone number restored");
         router.refresh();
-      } else {
-        toast.error(res.error || "Failed to update customer status");
-      }
-    } catch (e) {
-      toast.error("An unexpected error occurred");
-    } finally {
-      setIsPending(null);
-    }
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Could not update order access.");
+      } finally { setPendingPhone(null); }
+    });
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="relative w-full max-w-sm">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            type="search"
-            placeholder="Search customers by name, email, or phone..."
-            className="pl-9 bg-card border-border/50 focus-visible:ring-primary"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
-        </div>
-      </div>
-
-      <div className="border border-border/50 bg-card overflow-hidden shadow-sm">
-        <Table>
-          <TableHeader className="bg-muted/30">
-            <TableRow className="border-border/50">
-              <TableHead className="font-semibold">Customer</TableHead>
-              <TableHead className="font-semibold">Contact</TableHead>
-              <TableHead className="font-semibold">Joined</TableHead>
-              <TableHead className="font-semibold text-center">Orders</TableHead>
-              <TableHead className="font-semibold text-right">Lifetime Spend</TableHead>
-              <TableHead className="font-semibold text-center">Status</TableHead>
-              <TableHead className="text-right font-semibold">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filteredData.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="h-32 text-center text-muted-foreground">
-                  No customers found.
-                </TableCell>
-              </TableRow>
-            ) : (
-              filteredData.map((customer) => (
-                <TableRow key={customer.id} className="border-border/50 hover:bg-muted/20">
-                  <TableCell>
-                    <div className="font-medium text-foreground">{customer.name || "N/A"}</div>
-                    <div className="text-xs text-muted-foreground">ID: {customer.id.substring(0, 8)}...</div>
-                  </TableCell>
-                  <TableCell>
-                    <div className="text-sm">{customer.email || "N/A"}</div>
-                    <div className="text-xs text-muted-foreground">{customer.phone || "No phone"}</div>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {customer.createdAt ? format(new Date(customer.createdAt), "MMM d, yyyy") : "Unknown"}
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <Badge variant="secondary" className="font-semibold">
-                      {customer.totalOrders}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right font-medium">
-                    Rs. {customer.lifetimeSpend.toLocaleString()}
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <Badge variant={customer.isActive ? "outline" : "destructive"} className={customer.isActive ? "border-green-200 text-green-700 bg-green-50 dark:bg-green-950/30 dark:text-green-400 dark:border-green-800" : ""}>
-                      {customer.isActive ? "Active" : "Suspended"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleToggleStatus(customer.id, customer.isActive ?? false)}
-                      disabled={isPending === customer.id}
-                      className={customer.isActive ? "text-destructive hover:text-destructive hover:bg-destructive/10" : "text-green-600 hover:text-green-600 hover:bg-green-50"}
-                    >
-                      {isPending === customer.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : customer.isActive ? (
-                        <>
-                          <UserX className="w-4 h-4 mr-2" /> Suspend
-                        </>
-                      ) : (
-                        <>
-                          <User className="w-4 h-4 mr-2" /> Activate
-                        </>
-                      )}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
+  return <div className="space-y-4">
+    <form onSubmit={searchCustomers} className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="relative w-full sm:max-w-sm"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input value={searchValue} onChange={(event) => setSearchValue(event.target.value)} placeholder="Search delivery customer or phone" className="pl-9" /></div>
+      <p className="text-sm text-muted-foreground">{total} delivery customers</p>
+    </form>
+    <div className="overflow-x-auto rounded-md border bg-card">
+      <Table>
+        <TableHeader><TableRow className="bg-muted/30"><TableHead>Customer</TableHead><TableHead>Delivery orders</TableHead><TableHead>Delivered</TableHead><TableHead>Cancelled / rejected</TableHead><TableHead>Delivered spend</TableHead><TableHead>Last order</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Order access</TableHead></TableRow></TableHeader>
+        <TableBody>
+          {data.length === 0 ? <TableRow><TableCell colSpan={8} className="h-32 text-center text-muted-foreground">No delivery customers found.</TableCell></TableRow> : data.map((customer) => <TableRow key={customer.phone}>
+            <TableCell><div className="flex items-center gap-2"><UserRound className="h-4 w-4 text-muted-foreground" /><div><p className="font-medium">{customer.name || "Customer"}</p><p className="text-xs text-muted-foreground">{customer.phone}</p></div></div></TableCell>
+            <TableCell>{customer.totalOrders}</TableCell><TableCell>{customer.deliveredOrders}</TableCell><TableCell>{customer.cancelledOrders}</TableCell>
+            <TableCell className="font-medium">Rs. {customer.lifetimeSpend.toLocaleString()}</TableCell>
+            <TableCell>{customer.lastOrderAt ? format(new Date(customer.lastOrderAt), "MMM d, yyyy") : "—"}</TableCell>
+            <TableCell><Badge variant={customer.isBlocked ? "destructive" : "outline"} className={!customer.isBlocked ? "border-emerald-300 bg-emerald-50 text-emerald-700" : ""}>{customer.isBlocked ? "Blocked" : "Can order"}</Badge>{customer.blockReason && customer.isBlocked && <p className="mt-1 max-w-40 truncate text-xs text-muted-foreground" title={customer.blockReason}>{customer.blockReason}</p>}</TableCell>
+            <TableCell className="text-right">{customer.isBlocked ? <Button size="sm" variant="outline" disabled={isPending && pendingPhone === customer.phone} onClick={() => updateBlock(customer, false)}><Check className="mr-1 h-4 w-4" />Restore</Button> : <AlertDialog><AlertDialogTrigger asChild><Button size="sm" variant="outline" disabled={!customer.phone || isPending}><Ban className="mr-1 h-4 w-4 text-destructive" />Block number</Button></AlertDialogTrigger><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Block this phone number?</AlertDialogTitle><AlertDialogDescription>New orders using {customer.phone} will be rejected, including delivery and pickup orders. Existing orders will remain unchanged.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><AlertDialogAction onClick={() => updateBlock(customer, true)} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">Block number</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>}</TableCell>
+          </TableRow>)}
+        </TableBody>
+      </Table>
     </div>
-  );
+    {pageCount > 1 && <div className="flex items-center justify-between text-sm text-muted-foreground"><span>Showing {(page - 1) * 25 + 1}–{Math.min(page * 25, total)} of {total}</span><div className="flex items-center gap-2"><Button size="sm" variant="outline" disabled={page <= 1 || isPending} onClick={() => changePage(page - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Previous</Button><span>Page {page} of {pageCount}</span><Button size="sm" variant="outline" disabled={page >= pageCount || isPending} onClick={() => changePage(page + 1)}>Next<ChevronRight className="ml-1 h-4 w-4" /></Button></div></div>}
+  </div>;
 }

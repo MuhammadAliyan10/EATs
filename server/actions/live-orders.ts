@@ -2,13 +2,14 @@
 
 import crypto from "crypto";
 import { db } from "@/database/db";
-import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts } from "@/database/schema";
+import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts, riderProfiles, customerPhoneBlocks } from "@/database/schema";
 import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, isNull, type SQL } from "drizzle-orm";
 import { unstable_noStore as noStore } from "next/cache";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
 import { writeActivityLog } from "@/server/services/activity";
 import { z } from "zod";
 import { canTransition } from "@/lib/orders/fsm";
+import { normalizePakistaniPhone } from "@/lib/phone";
 
 export type OrderStatus =
   | "pending"
@@ -429,7 +430,18 @@ export async function getAvailableRiders() {
         phone: users.phone,
       })
       .from(users)
-      .where(and(eq(users.role, "rider"), eq(users.isActive, true), eq(users.restaurantId, session.restaurantId!)))
+      .innerJoin(riderProfiles, eq(riderProfiles.userId, users.id))
+      .where(and(
+        eq(users.role, "rider"), eq(users.isActive, true), eq(users.restaurantId, session.restaurantId),
+        eq(riderProfiles.status, "available"),
+        sql`NOT EXISTS (
+          SELECT 1 FROM orders active_order
+          WHERE active_order.restaurant_id = ${session.restaurantId}
+            AND active_order.rider_id = ${users.id}
+            AND active_order.order_type = 'delivery'
+            AND active_order.status NOT IN ('delivered', 'cancelled', 'rejected')
+        )`,
+      ))
       .orderBy(asc(users.name));
     return { success: true, data: riders };
   } catch (error) {
@@ -452,6 +464,13 @@ export async function assignRiderToOrder(orderId: string, currentVersion: number
       const [rider] = await tx.select({ id: users.id, name: users.name, phone: users.phone }).from(users)
         .where(and(eq(users.id, riderId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider"), eq(users.isActive, true))).for("update");
       if (!rider) throw new Error("Rider not found or inactive.");
+      const [profile] = await tx.select({ status: riderProfiles.status }).from(riderProfiles).where(eq(riderProfiles.userId, rider.id)).limit(1);
+      if (profile?.status !== "available") throw new Error("Rider is offline or unavailable.");
+      const [existingAssignment] = await tx.select({ id: orders.id }).from(orders).where(and(
+        eq(orders.restaurantId, session.restaurantId), eq(orders.riderId, rider.id), eq(orders.orderType, "delivery"),
+        notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
+      )).limit(1);
+      if (existingAssignment && existingAssignment.id !== order.id) throw new Error("Rider already has an active delivery.");
       const changed = await tx.update(orders).set({ riderId, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
         .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
       if (!changed.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
@@ -706,6 +725,14 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
     let finalCustomerName = validated.customerName || "Walk-in Guest";
     const finalCustomerPhone = validated.customerPhone?.trim() || null;
     if (validated.orderType !== "dine_in" && !finalCustomerPhone) throw new Error("A customer phone number is required for delivery and pickup orders.");
+    if (finalCustomerPhone) {
+      const phoneKey = normalizePakistaniPhone(finalCustomerPhone);
+      const [blocked] = await db.select({ id: customerPhoneBlocks.id }).from(customerPhoneBlocks).where(and(
+        eq(customerPhoneBlocks.restaurantId, session.restaurantId),
+        eq(customerPhoneBlocks.phone, phoneKey),
+      )).limit(1);
+      if (blocked) throw new Error("Orders from this phone number are blocked. Review the customer record before proceeding.");
+    }
 
     const orderId = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
     

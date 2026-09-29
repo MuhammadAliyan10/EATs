@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, orderItems, menuItems, itemVariants, itemAddOns, deals, coupons } from "@/database/schema";
+import { orders, orderItems, menuItems, itemVariants, itemAddOns, deals, coupons, customerPhoneBlocks } from "@/database/schema";
 import { checkoutSchema, CheckoutValues } from "@/lib/validations/checkout";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { eq, inArray, and, or, isNull, sql } from "drizzle-orm";
@@ -11,6 +11,7 @@ import { cookies } from "next/headers";
 import { CartItem, DealSelection } from "@/lib/store/cart-store";
 import { randomBytes } from "crypto";
 import { validateCoupon, calculateCouponDiscount } from "./coupons";
+import { normalizePakistaniPhone } from "@/lib/phone";
 
 export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], idempotencyKey: string) {
   try {
@@ -22,6 +23,18 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
 
     if (!cartItems || cartItems.length === 0) {
       return { success: false, error: "Cart is empty" };
+    }
+
+    if (parsed.data.customerPhone) {
+      const blockedPhone = normalizePakistaniPhone(parsed.data.customerPhone);
+      const block = await db.query.customerPhoneBlocks.findFirst({
+        where: and(
+          eq(customerPhoneBlocks.restaurantId, STORE_CONSTANTS.RESTAURANT_ID),
+          eq(customerPhoneBlocks.phone, blockedPhone),
+        ),
+        columns: { id: true },
+      });
+      if (block) return { success: false, error: "Orders from this phone number are blocked. Please contact the restaurant." };
     }
 
     // 1.5. Validate Store Status

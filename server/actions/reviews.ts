@@ -3,7 +3,7 @@
 import { db } from "@/database/db";
 import { menuItems, reviews } from "@/database/schema";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { writeActivityLog } from "@/server/services/activity";
@@ -20,13 +20,17 @@ export type RestaurantReview = {
   createdAt: Date | null;
 };
 
-export async function getRestaurantReviews(page = 1) {
+export async function getRestaurantReviews(page = 1, unansweredOnly = false) {
   const session = await requireManagerPermission("menu", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
   const parsedPage = z.number().int().min(1).max(10_000).safeParse(page);
   if (!parsedPage.success) return { success: false as const, error: "Invalid page." };
   const offset = (parsedPage.data - 1) * 20;
-  const [data, countRows] = await Promise.all([
+  const where = and(
+    eq(menuItems.restaurantId, session.restaurantId),
+    unansweredOnly ? isNull(reviews.adminResponse) : undefined,
+  );
+  const [data, countRows, [summary]] = await Promise.all([
     db.select({
       id: reviews.id,
       menuItemId: reviews.menuItemId,
@@ -39,12 +43,15 @@ export async function getRestaurantReviews(page = 1) {
       createdAt: reviews.createdAt,
     }).from(reviews)
       .innerJoin(menuItems, eq(reviews.menuItemId, menuItems.id))
-      .where(eq(menuItems.restaurantId, session.restaurantId))
+      .where(where)
       .orderBy(desc(reviews.createdAt))
       .limit(20)
       .offset(offset),
     db.select({ total: sql<number>`count(*)` }).from(reviews)
       .innerJoin(menuItems, eq(reviews.menuItemId, menuItems.id))
+      .where(where),
+    db.select({ unanswered: sql<number>`count(*) filter (where ${reviews.adminResponse} is null)::int`, averageRating: sql<number>`coalesce(avg(${reviews.rating}), 0)::numeric(3,2)` })
+      .from(reviews).innerJoin(menuItems, eq(reviews.menuItemId, menuItems.id))
       .where(eq(menuItems.restaurantId, session.restaurantId)),
   ]);
   return {
@@ -53,6 +60,8 @@ export async function getRestaurantReviews(page = 1) {
     total: Number(countRows[0]?.total ?? 0),
     page: parsedPage.data,
     pageCount: Math.ceil(Number(countRows[0]?.total ?? 0) / 20),
+    unansweredTotal: Number(summary.unanswered ?? 0),
+    averageRating: Number(summary.averageRating ?? 0),
   };
 }
 
