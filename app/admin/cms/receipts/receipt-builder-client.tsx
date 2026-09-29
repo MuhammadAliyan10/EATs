@@ -2,7 +2,7 @@
 "use client";
 
 import { useTransition } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import {
   DndContext,
@@ -28,8 +28,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
 import { updateReceiptSettings, type ReceiptSettings, type RestaurantInfo } from "@/server/actions/cms";
+import { ReceiptLayout } from "@/components/features/admin/orders/receipt-layout";
 
 // ─── Block metadata ────────────────────────────────────────────────────────────
 const BLOCK_META: Record<string, { label: string; icon: React.ElementType; description: string }> = {
@@ -89,141 +89,12 @@ function SortableBlock({ id }: { id: string }) {
   );
 }
 
-// ─── Live receipt preview ───────────────────────────────────────────────────────
+// ─── Live preview uses the exact component used by printed receipts ─────────────
 function ReceiptPreview({ settings, restaurant }: { settings: ReceiptSettings; restaurant: RestaurantInfo | null }) {
-  const activeBlocks = settings.layoutOrder.filter((block) => {
-    if (block === "customerInfo" && !settings.showCustomerDetails) return false;
-    if (block === "footer" && !settings.showQrCode && !settings.showFooterText) return false;
-    return true;
-  });
-
-  const renderBlock = (block: string, isLast: boolean) => {
-    const borderClass = isLast ? "" : "border-b border-dashed border-gray-300 pb-3 mb-3";
-
-    switch (block) {
-      case "header":
-        return (
-          <div key="header" className={`text-center ${borderClass}`}>
-            {settings.showLogo && (
-              restaurant?.logoUrl ? (
-                <img src={restaurant.logoUrl} alt="Logo" className="w-12 h-12 object-contain mx-auto mb-2 grayscale" />
-              ) : (
-                <div className="w-12 h-12 bg-gray-200 rounded-full mx-auto mb-2 flex items-center justify-center text-gray-400 text-xs">
-                  LOGO
-                </div>
-              )
-            )}
-            <p className="font-bold text-sm">{restaurant?.name || "Your Restaurant Name"}</p>
-            {settings.showAddress && (
-              <p className="text-[10px] text-gray-500 mt-0.5">{restaurant?.location || "123 Main Street, City, Country"}</p>
-            )}
-            <p className="text-[10px] text-gray-500">{restaurant?.phoneNumber || "+92 300 1234567"}</p>
-          </div>
-        );
-      case "orderInfo":
-        return (
-          <div key="orderInfo" className={`space-y-0.5 ${borderClass}`}>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Order #</span><span className="font-medium">INV-0042</span>
-            </div>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Date</span><span>28 Sep 2026, 11:30 PM</span>
-            </div>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Type</span><span>Delivery</span>
-            </div>
-          </div>
-        );
-      case "customerInfo":
-        return (
-          <div key="customerInfo" className={`space-y-0.5 ${borderClass}`}>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Customer</span><span className="font-medium">Muhammad Aliyan</span>
-            </div>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Phone</span><span>0302 6767428</span>
-            </div>
-            <div className="text-[11px]">
-              <span className="text-gray-500">Address: </span>House 5, Street 1, Lahore
-            </div>
-          </div>
-        );
-      case "items":
-        return (
-          <div key="items" className={`space-y-1 ${borderClass}`}>
-            {[
-              { name: "Chicken Burger", qty: 2, price: "Rs. 600" },
-              { name: "Fries (Large)", qty: 1, price: "Rs. 220" },
-              { name: "Soft Drink",    qty: 2, price: "Rs. 160" },
-            ].map((item) => (
-              <div key={item.name} className="flex justify-between text-[11px] items-center">
-                <span><span className="font-bold text-[12px]">{item.qty}x</span> {item.name}</span>
-                <span className="font-medium">{item.price}</span>
-              </div>
-            ))}
-          </div>
-        );
-      case "totals":
-        return (
-          <div key="totals" className={`space-y-0.5 ${borderClass}`}>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Subtotal</span><span>Rs. 980</span>
-            </div>
-            <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Delivery</span><span>Rs. 80</span>
-            </div>
-            <div className="flex justify-between text-[12px] font-bold mt-1 pt-1 border-t border-dashed border-gray-300">
-              <span>Total</span><span>Rs. 1,060</span>
-            </div>
-          </div>
-        );
-      case "footer":
-        return (
-          <div key="footer" className="text-center pt-1 space-y-2">
-            {settings.showQrCode && (
-              <div className="w-20 h-20 border-2 border-gray-300 mx-auto grid grid-cols-3 gap-px p-1">
-                {Array.from({ length: 9 }).map((_, i) => (
-                  <div key={i} className={`${[0,2,4,6,8].includes(i) ? "bg-gray-800" : "bg-gray-200"}`} />
-                ))}
-              </div>
-            )}
-            {settings.showFooterText && (
-              <p className="text-[11px] font-medium italic text-gray-600">{settings.customFooterText}</p>
-            )}
-          </div>
-        );
-      default:
-        return null;
-    }
-  };
-
   return (
     <div className="flex flex-col items-center">
-      <div
-        className="bg-white text-black font-mono shadow-2xl relative"
-        style={{
-          width: "320px",
-          minHeight: "200px",
-          borderLeft: "1px solid #e5e5e5",
-          borderRight: "1px solid #e5e5e5",
-          padding: "20px 16px",
-        }}
-      >
-        {/* Tear edge top */}
-        <div className="absolute top-0 left-0 right-0 h-2 overflow-hidden">
-          <div className="w-full border-t-2 border-dashed border-gray-300" />
-        </div>
-
-        <div className="flex flex-col">
-          {activeBlocks.map((block, i) => renderBlock(block, i === activeBlocks.length - 1))}
-        </div>
-
-        {/* Tear edge bottom */}
-        <div className="absolute bottom-0 left-0 right-0 h-2 overflow-hidden">
-          <div className="w-full border-b-2 border-dashed border-gray-300" />
-        </div>
-      </div>
-      <div className="w-[320px] h-4 bg-gradient-to-b from-gray-100 to-transparent" />
+      <div className="w-[320px]"><ReceiptLayout settings={settings} restaurant={restaurant} preview /></div>
+      <div className="h-4 w-[320px] bg-gradient-to-b from-gray-100 to-transparent" />
     </div>
   );
 }
@@ -238,11 +109,20 @@ export function ReceiptBuilderClient({
 }) {
   const [isPending, startTransition] = useTransition();
 
-  const { register, watch, setValue } = useForm<ReceiptSettings>({
+  const { register, setValue, control } = useForm<ReceiptSettings>({
     defaultValues: initialSettings ?? DEFAULT_SETTINGS,
   });
 
-  const settings = watch();
+  const watchedSettings = useWatch({ control });
+  const settings: ReceiptSettings = {
+    showLogo: watchedSettings?.showLogo ?? initialSettings?.showLogo ?? DEFAULT_SETTINGS.showLogo,
+    showAddress: watchedSettings?.showAddress ?? initialSettings?.showAddress ?? DEFAULT_SETTINGS.showAddress,
+    showCustomerDetails: watchedSettings?.showCustomerDetails ?? initialSettings?.showCustomerDetails ?? DEFAULT_SETTINGS.showCustomerDetails,
+    showQrCode: watchedSettings?.showQrCode ?? initialSettings?.showQrCode ?? DEFAULT_SETTINGS.showQrCode,
+    showFooterText: watchedSettings?.showFooterText ?? initialSettings?.showFooterText ?? DEFAULT_SETTINGS.showFooterText,
+    customFooterText: watchedSettings?.customFooterText ?? initialSettings?.customFooterText ?? DEFAULT_SETTINGS.customFooterText,
+    layoutOrder: watchedSettings?.layoutOrder ?? initialSettings?.layoutOrder ?? DEFAULT_SETTINGS.layoutOrder,
+  };
 
   const sensors = useSensors(
     useSensor(PointerSensor),

@@ -3,8 +3,8 @@ import {
   LayoutDashboard,
   ShoppingBag,
   UtensilsCrossed,
-  FolderTree,
   Bike,
+  FolderTree,
   Users,
   Settings,
   History,
@@ -21,8 +21,8 @@ import {
   Store,
   UserCircle,
   Printer,
-  Layers,
   MessageSquareText,
+  Armchair,
 } from "lucide-react";
 
 import React from 'react';
@@ -31,7 +31,7 @@ export type NavItem = {
   title: string;
   url: string;
   icon: React.ElementType;
-  permission?: string;
+  permission?: "adminOnly" | "canViewFinance" | "canManageMenu" | "canManageCoupons" | "canViewInventory" | "canBroadcastWhatsapp" | "canManageStaff";
   badge?: string;
 };
 
@@ -48,18 +48,21 @@ export const adminNavConfig: Record<string, NavItem[]> = {
     { title: "Register History", url: "/admin/finance/history", icon: Archive, permission: "canViewFinance" },
   ],
   store: [
+    { title: "Tables", url: "/admin/tables", icon: Armchair, permission: "adminOnly" },
     { title: "Menu Items", url: "/admin/menu", icon: UtensilsCrossed, permission: "canManageMenu" },
     { title: "Categories", url: "/admin/categories", icon: FolderTree, permission: "canManageMenu" },
     { title: "Deals", url: "/admin/deals", icon: Tag, permission: "canManageMenu" },
+    { title: "Coupons", url: "/admin/coupons", icon: Ticket, permission: "canManageCoupons" },
     { title: "Inventory", url: "/admin/inventory", icon: Package, permission: "canViewInventory" },
   ],
   cms: [
     { title: "Receipts", url: "/admin/cms/receipts", icon: Printer, permission: "adminOnly" },
   ],
   people: [
-    { title: "Customers", url: "/admin/customers", icon: Contact },
+    { title: "Customers", url: "/admin/customers", icon: Contact, permission: "canManageStaff" },
     { title: "Customer Feedback", url: "/admin/reviews", icon: MessageSquareText, permission: "canManageMenu" },
     { title: "CRM Outbox", url: "/admin/outbox", icon: Megaphone, permission: "canBroadcastWhatsapp" },
+    { title: "Riders", url: "/admin/riders", icon: Bike, permission: "canManageStaff" },
     { title: "Staff", url: "/admin/staff", icon: Users, permission: "canManageStaff" },
   ],
   profile: [

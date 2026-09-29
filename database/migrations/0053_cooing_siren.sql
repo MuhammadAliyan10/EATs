@@ -1,0 +1,1 @@
+CREATE INDEX "orders_tenant_created_idx" ON "orders" USING btree ("restaurant_id","created_at");

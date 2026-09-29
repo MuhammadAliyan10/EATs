@@ -3,17 +3,16 @@
 import * as React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { usePathname } from "next/navigation";
-import { LogOut, Settings, Sun, Moon, Monitor, ChevronRight } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { LogOut, Settings, Sun, Moon, Monitor } from "lucide-react";
 import { useTheme } from "next-themes";
 import { adminNavConfig } from "@/config/admin-nav";
 import { useTenant } from "@/components/providers/tenant-provider";
-import { logoutAdmin, getCurrentSession } from "@/server/actions/auth";
+import { logoutAdmin } from "@/server/actions/auth";
 import { getLiveOrders } from "@/server/actions/live-orders";
 import { useQuery } from "@tanstack/react-query";
 import type { SessionPayload } from "@/lib/auth/session";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import {
   Sidebar,
   SidebarContent,
@@ -28,9 +27,6 @@ import {
   SidebarGroupContent,
   SidebarRail,
   SidebarTrigger,
-  SidebarMenuSub,
-  SidebarMenuSubItem,
-  SidebarMenuSubButton,
   useSidebar,
 } from "@/components/ui/sidebar";
 import {
@@ -43,6 +39,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import type { NavItem } from "@/config/admin-nav";
+
+const adminGroupLabels: Record<string, string> = {
+  operations: "Operations",
+  finance: "Finance",
+  store: "Store",
+  cms: "CMS",
+  people: "People",
+  profile: "Account",
+  system: "Administration",
+};
 
 function CmsNavItem({ item, pathname }: { item: NavItem; pathname: string }) {
   const isActive = pathname === item.url || pathname.startsWith(item.url + "/");
@@ -59,7 +65,6 @@ function CmsNavItem({ item, pathname }: { item: NavItem; pathname: string }) {
       >
         <Link href={item.url} className="flex items-center gap-2.5 w-full">
           <div className="relative flex items-center justify-center">
-            {/* @ts-ignore */}
             <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />
           </div>
           <span className="truncate">{item.title}</span>
@@ -71,6 +76,7 @@ function CmsNavItem({ item, pathname }: { item: NavItem; pathname: string }) {
 
 export function AppSidebar({ session }: { session: SessionPayload | null }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { setTheme } = useTheme();
   const { state } = useSidebar();
   const { restaurantId } = useTenant();
@@ -78,8 +84,12 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
   // Reuse the same React Query cache that KanbanBoard already maintains.
   // No extra DB query — just reads the in-memory cache.
   const { data: liveOrdersResult } = useQuery({
-    queryKey: ["live-orders"],
-    queryFn: () => getLiveOrders(Date.now()),
+    queryKey: ["live-orders", restaurantId],
+    queryFn: async () => {
+      const result = await getLiveOrders(Date.now());
+      if (!result.success) throw new Error(result.error || "Failed to load live orders.");
+      return result;
+    },
     staleTime: 15000,
     refetchIntervalInBackground: false,
   });
@@ -122,7 +132,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
             if (!session) return false;
             if (session.role === "admin") return true;
             if (item.permission) {
-              const permKey = item.permission as string;
+              const permKey = item.permission;
               if (permKey === "adminOnly") return false;
 
               // Map legacy permission strings to the new RBAC domain reads
@@ -145,7 +155,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
           return (
             <SidebarGroup key={key} className="pt-3">
               <SidebarGroupLabel className="text-[11px] font-medium text-muted-foreground/70 px-3 mb-0.5 uppercase tracking-wider">
-                {key === "Main" ? "Platform" : key}
+                {adminGroupLabels[key] ?? key}
               </SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu className="gap-0.5">
@@ -173,7 +183,6 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                         >
                           <Link href={targetUrl} className="flex items-center gap-2.5 w-full">
                             <div className="relative flex items-center justify-center">
-                              {/* @ts-ignore */}
                               <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />
                               {item.url === "/admin/orders" && pendingOrdersCount > 0 && state === "collapsed" && (
                                 <span className="absolute -top-1.5 -right-2 flex h-3.5 min-w-3.5 px-0.5 items-center justify-center rounded-full bg-primary text-[9px] font-bold text-white z-10 shadow-sm border border-sidebar">
@@ -265,7 +274,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                   className="text-destructive focus:text-destructive cursor-pointer"
                   onClick={async () => {
                     await logoutAdmin();
-                    window.location.href = "/admin/login";
+                    router.replace("/admin/login");
                   }}
                 >
                   <LogOut className="mr-2 h-4 w-4" />

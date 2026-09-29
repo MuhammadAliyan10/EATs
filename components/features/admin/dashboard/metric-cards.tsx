@@ -22,7 +22,7 @@ export function MetricCards({ data }: MetricCardsProps) {
       {/* Today's Revenue — Primary KPI */}
       <Card className="bg-primary text-primary-foreground border-none shadow-md">
         <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
-          <CardTitle className="text-sm font-semibold text-primary-foreground/80">Today&apos;s Sales</CardTitle>
+          <CardTitle className="text-sm font-semibold text-primary-foreground/80">Today&apos;s order value</CardTitle>
           <div className="w-8 h-8 bg-primary-foreground/15 flex items-center justify-center">
             <TrendingUp className="h-4 w-4" />
           </div>
@@ -35,7 +35,7 @@ export function MetricCards({ data }: MetricCardsProps) {
               isPositive ? "bg-primary-foreground/20 text-primary-foreground" : "bg-red-500/30 text-red-100"
             )}>
               {data.revenueComparison !== null && (isPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />)}
-              {data.revenueComparison === null ? (data.todayRevenue > 0 ? "New sales today" : "No sales yesterday") : `${Math.abs(data.revenueComparison).toFixed(1)}%`}
+              {data.revenueComparison === null ? (data.todayRevenue > 0 ? "Orders today" : "No orders yesterday") : `${Math.abs(data.revenueComparison).toFixed(1)}%`}
             </span>
             {data.revenueComparison !== null && <span className="text-xs text-primary-foreground/70">vs yesterday</span>}
           </div>
@@ -57,7 +57,7 @@ export function MetricCards({ data }: MetricCardsProps) {
             "text-sm font-semibold",
             data.pendingOrdersCount > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
           )}>
-            Orders waiting
+            Waiting for approval
           </CardTitle>
           <div className={cn(
             "w-8 h-8  flex items-center justify-center",
@@ -71,14 +71,15 @@ export function MetricCards({ data }: MetricCardsProps) {
         </CardHeader>
         <CardContent>
           <div className="text-3xl font-black tracking-tight">{data.pendingOrdersCount}</div>
-          {data.overduePendingCount > 0 && <p className="mt-1 text-xs font-semibold text-red-600">{data.overduePendingCount} pending over 5 minutes</p>}
-          {data.delayedOrdersCount > 0 && <p className="mt-1 text-xs font-semibold text-orange-600">{data.delayedOrdersCount} delayed order(s)</p>}
-          {data.pendingOrdersCount > 0 ? (
+          <span className="text-xs text-muted-foreground mt-2 block">New orders needing a response</span>
+          {data.overduePendingCount > 0 && <p className="mt-1 text-xs font-semibold text-red-600">{data.overduePendingCount} waiting over 5 minutes</p>}
+          {data.delayedOrdersCount > 0 && <p className="mt-1 text-xs font-semibold text-orange-600">{data.delayedOrdersCount} delayed in the kitchen</p>}
+          {data.pendingOrdersCount > 0 || data.delayedOrdersCount > 0 ? (
             <Link href="/admin/orders" className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 mt-2 hover:underline">
-              View kitchen board <ArrowRight className="h-3 w-3" />
+              Review orders <ArrowRight className="h-3 w-3" />
             </Link>
           ) : (
-            <span className="text-xs text-muted-foreground mt-2 block">Kitchen is clear</span>
+            <span className="text-xs text-muted-foreground mt-2 block">No new orders waiting</span>
           )}
         </CardContent>
       </Card>
@@ -100,14 +101,14 @@ export function MetricCards({ data }: MetricCardsProps) {
       {/* Average Ticket Size */}
       <Card className="shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
-          <CardTitle className="text-sm font-semibold text-muted-foreground">Average order</CardTitle>
+          <CardTitle className="text-sm font-semibold text-muted-foreground">Average order value</CardTitle>
           <div className="w-8 h-8 bg-muted flex items-center justify-center">
             <Receipt className="h-4 w-4 text-muted-foreground" />
           </div>
         </CardHeader>
         <CardContent>
           <div className="text-3xl font-black tracking-tight">Rs. {data.averageOrderValue.toLocaleString()}</div>
-          <span className="text-xs text-muted-foreground mt-2 block">Average spend on orders today</span>
+          <span className="text-xs text-muted-foreground mt-2 block">Based on orders placed today</span>
         </CardContent>
       </Card>
     </div>

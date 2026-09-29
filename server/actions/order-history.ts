@@ -1,19 +1,34 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, users, registerShifts, orderItems, orderStatusEnum } from "@/database/schema";
-import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
+import { orders, users, registerShifts, orderStatusHistory, orderStatusEnum, orderTypeEnum, paymentStatusEnum } from "@/database/schema";
+import { requireManagerPermission } from "@/lib/auth/session";
 import { desc, eq, or, ilike, sql, and, gte, lte } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { alias } from "drizzle-orm/pg-core";
 
-const orderHistoryFilters = z.object({
+const orderHistoryFilterFields = {
   page: z.number().int().min(1).max(100_000).default(1),
+  pageSize: z.union([z.literal(10), z.literal(25), z.literal(50)]).default(25),
   search: z.string().max(120).default(""),
   status: z.union([z.enum(orderStatusEnum.enumValues), z.literal("all")]).default("all"),
+  paymentStatus: z.union([z.enum(paymentStatusEnum.enumValues), z.literal("all")]).default("all"),
+  orderType: z.union([z.enum(orderTypeEnum.enumValues), z.literal("all")]).default("all"),
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-});
+};
+
+function isValidDateRange(dateFrom: string | undefined, dateTo: string | undefined): boolean {
+  const isRealDate = (value: string) => {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  return (!dateFrom || isRealDate(dateFrom)) && (!dateTo || isRealDate(dateTo)) && (!dateFrom || !dateTo || dateFrom <= dateTo);
+}
+
+const orderHistoryFilters = z.object(orderHistoryFilterFields)
+  .refine(({ dateFrom, dateTo }) => isValidDateRange(dateFrom, dateTo), { message: "Choose a valid date range." });
 
 export type OrderHistoryRow = Pick<typeof orders.$inferSelect,
   "id" | "customerName" | "customerPhone" | "orderType" | "status" | "paymentStatus" | "paymentMethod" | "source" | "subtotal" | "deliveryFee" | "discountAmount" | "totalAmount" | "tableId" | "tableNumber" | "deliveryAddress" | "deliveryNotes" | "createdAt" | "updatedAt" | "riderId" | "waiterId" | "waiterName" | "voidReason" | "rejectionReason" | "delayReason" | "createdById"
@@ -21,28 +36,32 @@ export type OrderHistoryRow = Pick<typeof orders.$inferSelect,
 
 export interface GetOrderHistoryParams {
   page?: number;
+  pageSize?: number;
   search?: string;
   status?: string;
+  paymentStatus?: string;
+  orderType?: string;
   dateFrom?: string;
   dateTo?: string;
 }
 
-export async function getOrderHistory({ page = 1, search = "", status = "all", dateFrom, dateTo }: GetOrderHistoryParams = {}) {
+export async function getOrderHistory({ page = 1, pageSize = 25, search = "", status = "all", paymentStatus = "all", orderType = "all", dateFrom, dateTo }: GetOrderHistoryParams = {}) {
   const session = await requireManagerPermission("orders", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
-  const parsed = orderHistoryFilters.safeParse({ page, search, status, dateFrom, dateTo });
+  const parsed = orderHistoryFilters.safeParse({ page, pageSize, search, status, paymentStatus, orderType, dateFrom, dateTo });
   if (!parsed.success) return { success: false as const, error: "Invalid order history filters." };
-  ({ page, search, status, dateFrom, dateTo } = parsed.data);
+  ({ page, pageSize, search, status, paymentStatus, orderType, dateFrom, dateTo } = parsed.data);
 
   try {
-    const limit = 10;
-    const offset = (page - 1) * limit;
+    const limit = pageSize;
 
     const conditions = [eq(orders.restaurantId, session.restaurantId)];
 
     if (parsed.data.status !== "all") {
       conditions.push(eq(orders.status, parsed.data.status));
     }
+    if (parsed.data.paymentStatus !== "all") conditions.push(eq(orders.paymentStatus, parsed.data.paymentStatus));
+    if (parsed.data.orderType !== "all") conditions.push(eq(orders.orderType, parsed.data.orderType));
 
     if (dateFrom) {
       conditions.push(gte(orders.createdAt, new Date(dateFrom)));
@@ -67,10 +86,8 @@ export async function getOrderHistory({ page = 1, search = "", status = "all", d
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const { alias } = await import("drizzle-orm/pg-core");
     const creatorAlias = alias(users, "creatorAlias");
-    const [data, totalCountResult] = await Promise.all([
-      db.select({
+    const readPage = async (pageNumber: number) => db.select({
         id: orders.id,
         customerName: orders.customerName,
         customerPhone: orders.customerPhone,
@@ -102,23 +119,25 @@ export async function getOrderHistory({ page = 1, search = "", status = "all", d
         .from(orders)
         .leftJoin(creatorAlias, eq(orders.createdById, creatorAlias.id))
         .where(whereClause)
-        .orderBy(desc(orders.createdAt))
+        .orderBy(desc(orders.createdAt), desc(orders.id))
         .limit(limit)
-        .offset(offset),
-      db.select({ count: sql<number>`count(*)` })
-        .from(orders)
-        .where(whereClause),
+        .offset((pageNumber - 1) * limit);
+    const [firstPageData, totalCountResult] = await Promise.all([
+      readPage(page),
+      db.select({ count: sql<number>`count(*)` }).from(orders).where(whereClause),
     ]);
-
-    const totalCount = Number(totalCountResult[0].count);
-    const totalPages = Math.ceil(totalCount / limit);
+    const totalCount = Number(totalCountResult[0]?.count ?? 0);
+    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+    const currentPage = Math.min(page, totalPages);
+    const data = currentPage === page ? firstPageData : await readPage(currentPage);
 
     return {
       success: true,
       data,
       totalCount,
       totalPages,
-      currentPage: page,
+      currentPage,
+      pageSize: limit,
     };
   } catch (error) {
     console.error("Failed to fetch order history:", error);
@@ -126,11 +145,13 @@ export async function getOrderHistory({ page = 1, search = "", status = "all", d
   }
 }
 
-export async function exportOrderHistoryCsv(input: { from?: string; to?: string; status?: string; search?: string }) {
+export async function exportOrderHistoryCsv(input: { from?: string; to?: string; status?: string; paymentStatus?: string; orderType?: string; search?: string }) {
   const session = await requireManagerPermission("orders", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
-  const parsed = orderHistoryFilters.pick({ dateFrom: true, dateTo: true, status: true, search: true }).safeParse({
-    dateFrom: input.from, dateTo: input.to, status: input.status ?? "all", search: input.search ?? "",
+  const exportFilters = z.object(orderHistoryFilterFields).pick({ dateFrom: true, dateTo: true, status: true, paymentStatus: true, orderType: true, search: true })
+    .refine(({ dateFrom, dateTo }) => isValidDateRange(dateFrom, dateTo), { message: "Choose a valid date range." });
+  const parsed = exportFilters.safeParse({
+    dateFrom: input.from, dateTo: input.to, status: input.status ?? "all", paymentStatus: input.paymentStatus ?? "all", orderType: input.orderType ?? "all", search: input.search ?? "",
   });
   if (!parsed.success) return { success: false as const, error: "Invalid report filters." };
 
@@ -143,6 +164,8 @@ export async function exportOrderHistoryCsv(input: { from?: string; to?: string;
 
   const conditions = [eq(orders.restaurantId, session.restaurantId), gte(orders.createdAt, from), lte(orders.createdAt, to)];
   if (parsed.data.status !== "all") conditions.push(eq(orders.status, parsed.data.status));
+  if (parsed.data.paymentStatus !== "all") conditions.push(eq(orders.paymentStatus, parsed.data.paymentStatus));
+  if (parsed.data.orderType !== "all") conditions.push(eq(orders.orderType, parsed.data.orderType));
   if (parsed.data.search) {
     const pattern = `%${parsed.data.search}%`;
     const matching = or(ilike(orders.id, pattern), ilike(orders.customerName, pattern), ilike(orders.customerPhone, pattern));
@@ -169,7 +192,7 @@ export async function exportOrderHistoryCsv(input: { from?: string; to?: string;
 }
 
 export async function getOrderDetails(orderId: string) {
-  const session = await requireAdmin();
+  const session = await requireManagerPermission("orders", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
@@ -182,7 +205,13 @@ export async function getOrderDetails(orderId: string) {
         },
         waiter: {
           columns: { name: true }
-        }
+        },
+        table: {
+          columns: { name: true, hallType: true, tableZone: true }
+        },
+        creator: {
+          columns: { name: true, role: true }
+        },
       },
     });
 
@@ -190,7 +219,22 @@ export async function getOrderDetails(orderId: string) {
       return { success: false, error: "Order not found" };
     }
 
-    return { success: true, data: order };
+    const actor = alias(users, "statusHistoryActor");
+    const statusHistory = await db.select({
+      id: orderStatusHistory.id,
+      fromStatus: orderStatusHistory.fromStatus,
+      toStatus: orderStatusHistory.toStatus,
+      source: orderStatusHistory.source,
+      createdAt: orderStatusHistory.createdAt,
+      actorName: actor.name,
+      actorRole: actor.role,
+    }).from(orderStatusHistory)
+      .innerJoin(orders, eq(orderStatusHistory.orderId, orders.id))
+      .leftJoin(actor, eq(orderStatusHistory.changedBy, actor.id))
+      .where(and(eq(orderStatusHistory.orderId, order.id), eq(orders.restaurantId, session.restaurantId)))
+      .orderBy(desc(orderStatusHistory.createdAt));
+
+    return { success: true, data: { ...order, statusHistory } };
   } catch (error) {
     console.error("Failed to fetch order details:", error);
     return { success: false, error: "Failed to fetch order details." };
@@ -213,10 +257,17 @@ export async function markOrderPaidFromHistory(orderId: string) {
     const result = await db
       .update(orders)
       .set({ paymentStatus: "paid", updatedAt: new Date() })
-      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)))
+      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId), eq(orders.paymentStatus, "unpaid")))
       .returning();
 
-    if (!result.length) return { success: false, error: "Order not found" };
+    if (!result.length) {
+      const existing = await db.query.orders.findFirst({
+        where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)),
+        columns: { paymentStatus: true },
+      });
+      if (existing?.paymentStatus === "paid") return { success: true, alreadyPaid: true };
+      return { success: false, error: existing ? "This order is not eligible to be marked as paid." : "Order not found" };
+    }
 
     revalidatePath("/admin/orders/history");
     revalidatePath(`/admin/orders/details/${orderId}`);

@@ -2,16 +2,14 @@
 
 import crypto from "crypto";
 import { db } from "@/database/db";
-import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, orderStatusHistory } from "@/database/schema";
-import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, type SQL } from "drizzle-orm";
+import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts } from "@/database/schema";
+import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, isNull, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { registerShifts } from "@/database/schema";
-import { revalidatePath, unstable_noStore as noStore } from "next/cache";
+import { unstable_noStore as noStore } from "next/cache";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
 import { writeActivityLog } from "@/server/services/activity";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { z } from "zod";
-import { randomBytes } from "crypto";
 import { canTransition } from "@/lib/orders/fsm";
 
 export type OrderStatus =
@@ -73,13 +71,55 @@ export type LiveOrderProjection = {
 
 export type LiveOrder = LiveOrderProjection;
 
+type RequestedDealSelection = NonNullable<typeof orderItems.$inferSelect.dealSelections>[number];
+
+function validateDealSnapshot(
+  slots: (typeof dealSlots.$inferSelect)[],
+  requested: RequestedDealSelection[] | null | undefined,
+  catalog: (typeof menuItems.$inferSelect)[],
+  variants: (typeof itemVariants.$inferSelect)[],
+): NonNullable<typeof orderItems.$inferInsert.dealSelections> {
+  const selections = requested ?? [];
+  if (slots.length !== selections.length) throw new Error("Choose each item in this deal before adding it.");
+  const usedSlotIds = new Set<string>();
+  return slots.map((slot, slotIndex) => {
+    const selection = selections.find(candidate => candidate.slotId === slot.id);
+    if (!selection || usedSlotIds.has(slot.id) || selection.quantity !== slot.quantity) throw new Error("Invalid deal item selection.");
+    usedSlotIds.add(slot.id);
+    if (slot.isTextOnly || (!slot.menuItemId && !slot.categoryId)) {
+      if (selection.type !== "fixed_text" || selection.name !== (slot.fallbackDisplayName || slot.slotName)) throw new Error("Invalid fixed deal item.");
+      return { slotIndex, slotId: slot.id, type: "fixed_text", name: slot.fallbackDisplayName || slot.slotName, quantity: slot.quantity };
+    }
+    if (!selection.menuItemId) throw new Error("Choose an item for each deal slot.");
+    const menuItem = catalog.find(candidate => candidate.id === selection.menuItemId && candidate.isAvailable);
+    if (!menuItem) throw new Error("The selected deal item is unavailable.");
+    const variant = selection.variantId ? variants.find(candidate => candidate.id === selection.variantId && candidate.menuItemId === menuItem.id && candidate.isAvailable) : undefined;
+    if (selection.variantId && !variant) throw new Error("The selected deal option is unavailable.");
+    if (slot.requiredVariantName && variant?.name !== slot.requiredVariantName) throw new Error(`Choose ${slot.requiredVariantName} for ${slot.slotName}.`);
+    if (!slot.requiredVariantName && selection.variantName && !variant) throw new Error("The selected deal option is invalid.");
+    if (slot.menuItemId && (selection.type !== "fixed_menu" || slot.menuItemId !== menuItem.id)) throw new Error("This deal requires a specific menu item.");
+    if (slot.categoryId && (selection.type !== "variable" || slot.categoryId !== menuItem.categoryId)) throw new Error("The selected item does not match this deal slot.");
+    const type = slot.categoryId ? "variable" : "fixed_menu";
+    return {
+      slotIndex,
+      slotId: slot.id,
+      type,
+      name: `${slot.quantity}× ${menuItem.name}${variant ? ` (${variant.name})` : ""}`,
+      menuItemId: menuItem.id,
+      ...(variant ? { variantId: variant.id, variantName: variant.name } : {}),
+      quantity: slot.quantity,
+    };
+  });
+}
+
 export async function getLiveOrders(_ts?: number) {
   const session = await requireManagerPermission("orders", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   noStore();
   try {
     const liveOrdersData = await db.query.orders.findMany({
       where: and(
-        session.restaurantId ? eq(orders.restaurantId, session.restaurantId!) : undefined,
+        eq(orders.restaurantId, session.restaurantId),
         or(
           notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
           and(
@@ -89,7 +129,6 @@ export async function getLiveOrders(_ts?: number) {
         )
       ),
       with: {
-        rider: { columns: { id: true, name: true, phone: true } },
         items: {
           columns: {
             id: true, orderId: true, itemName: true, quantity: true, status: true,
@@ -98,13 +137,23 @@ export async function getLiveOrders(_ts?: number) {
           },
         },
       },
-      orderBy: [desc(orders.createdAt)],
-      limit: 100,
+      orderBy: [sql`CASE WHEN ${orders.status} = 'delivered' THEN 1 ELSE 0 END`, desc(orders.createdAt)],
+      limit: 201,
     });
 
     if (liveOrdersData.length === 0) {
-      return { success: true, data: [] as LiveOrderProjection[] };
+      return { success: true, data: [] as LiveOrderProjection[], truncated: false };
     }
+
+    // Load rider details separately so the tenant boundary is explicit. The
+    // orders relation is keyed by user ID and cannot express this predicate.
+    const riderIds = [...new Set(liveOrdersData.flatMap((row) => row.riderId ? [row.riderId] : []))];
+    const riders = riderIds.length
+      ? await db.select({ id: users.id, name: users.name, phone: users.phone })
+          .from(users)
+          .where(and(inArray(users.id, riderIds), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider")))
+      : [];
+    const riderById = new Map(riders.map((rider) => [rider.id, rider]));
 
     const formattedOrders: LiveOrderProjection[] = liveOrdersData.map((row) => ({
       id: row.id,
@@ -133,7 +182,7 @@ export async function getLiveOrders(_ts?: number) {
       waiterName: row.waiterName || null,
       tableHallType: null,
       tableZone: null,
-      rider: row.rider?.id ? { name: row.rider.name, phone: row.rider.phone } : null,
+      rider: row.riderId ? (riderById.get(row.riderId) ?? null) : null,
       items: row.items.map((item) => ({
         id: item.id,
         orderId: item.orderId,
@@ -150,57 +199,37 @@ export async function getLiveOrders(_ts?: number) {
       })),
     }));
 
-    return { success: true, data: formattedOrders };
+    return { success: true, data: formattedOrders.slice(0, 200), truncated: formattedOrders.length > 200 };
   } catch (error) {
     console.error("Error fetching live orders:", error);
     return { success: false, error: "Failed to fetch live orders" };
   }
 }
 
-export async function updateLiveOrderStatus(
-  orderId: string,
-  currentVersion: number,
-  newStatus: OrderStatus,
-  etaMinutes?: number
-) {
+export async function updateLiveOrderStatus(orderId: string, currentVersion: number, newStatus: OrderStatus, etaMinutes?: number) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  if (!z.string().min(1).max(12).safeParse(orderId).success || !Number.isInteger(currentVersion) || currentVersion < 1 || !z.enum(orderStatusEnum.enumValues).safeParse(newStatus).success || (etaMinutes !== undefined && (!Number.isInteger(etaMinutes) || etaMinutes < 1 || etaMinutes > 720))) {
+    return { success: false, message: "Invalid order status update." };
+  }
   try {
-    const currentOrder = await db.query.orders.findFirst({ 
-      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))
+    await db.transaction(async (tx) => {
+      const [currentOrder] = await tx.select().from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)))
+        .for("update");
+      if (!currentOrder) throw new Error("Order not found");
+      if (currentOrder.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      if (currentOrder.status === newStatus) return;
+      if (!canTransition(currentOrder.status, newStatus)) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${currentOrder.status} to ${newStatus}`);
+      if (newStatus === "out_for_delivery" && currentOrder.orderType === "delivery" && !currentOrder.riderId) throw new Error("RIDER_REQUIRED: Assign a rider before dispatching this delivery order.");
+      const updatePayload: Partial<typeof orders.$inferInsert> = { status: newStatus, updatedAt: new Date() };
+      if (etaMinutes !== undefined) updatePayload.estimatedReadyAt = new Date(Date.now() + etaMinutes * 60_000);
+      const updated = await tx.update(orders).set({ ...updatePayload, orderVersion: sql<number>`${orders.orderVersion} + 1` })
+        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
+      if (!updated.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      await tx.insert(orderStatusHistory).values({ orderId, fromStatus: currentOrder.status, toStatus: newStatus, source: "admin", changedBy: session.id });
     });
-    if (!currentOrder) throw new Error("Order not found");
-
-    if (!canTransition(currentOrder.status, newStatus)) {
-      throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${currentOrder.status} to ${newStatus}`);
-    }
-
-    // Delivery orders must have a rider assigned before dispatching
-    if (newStatus === "out_for_delivery" && currentOrder.orderType === "delivery" && !currentOrder.riderId) {
-      throw new Error("RIDER_REQUIRED: Assign a rider before dispatching this delivery order.");
-    }
-
-    const updatePayload: Partial<typeof orders.$inferInsert> = {
-      status: newStatus,
-      updatedAt: new Date(),
-    };
-
-    if (etaMinutes && etaMinutes > 0) {
-      const eta = new Date();
-      eta.setMinutes(eta.getMinutes() + etaMinutes);
-      updatePayload.estimatedReadyAt = eta;
-    }
-
-    const result = await db.update(orders)
-      .set({ ...updatePayload, orderVersion: sql<number>`${orders.orderVersion} + 1` })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
-      .returning();
-      
-    if (result.length === 0) {
-      throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-    }
-    
     await writeActivityLog("Order Status Updated", "order", orderId, { newStatus, etaMinutes });
-
     return { success: true };
   } catch (error: unknown) {
     return { success: false, message: error instanceof Error ? error.message : "Failed to update order status" };
@@ -211,42 +240,42 @@ export async function archiveLiveOrder(orderId: string, currentVersion: number) 
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    // Setting updatedAt to 5 hours ago ensures it drops off the Kanban board immediately
-    const archiveDate = new Date(Date.now() - 5 * 60 * 60 * 1000); 
     const result = await db.update(orders)
-      .set({ updatedAt: archiveDate, orderVersion: sql<number>`${orders.orderVersion} + 1` })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
-      .returning();
-      
-    if (result.length === 0) {
-      throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-    }
-    
+      .set({ updatedAt: new Date(Date.now() - 5 * 60 * 60 * 1000), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId), eq(orders.status, "delivered")))
+      .returning({ id: orders.id });
+    if (!result.length) throw new Error("Order changed or is not completed; refresh and try again.");
+    await writeActivityLog("Completed Order Archived", "order", orderId, { changedBy: session.id });
     return { success: true, message: "Order archived successfully" };
   } catch (error: unknown) {
     return { success: false, message: error instanceof Error ? error.message : "Failed to archive order" };
   }
 }
 
-export async function updateOrderItemStatus(
-  itemId: string,
-  newStatus: OrderItemStatus
-) {
+export async function updateOrderItemStatus(itemId: string, newStatus: OrderItemStatus) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  if (!z.string().uuid().safeParse(itemId).success || !z.enum(orderItemStatusEnum.enumValues).safeParse(newStatus).success) return { success: false, message: "Invalid item status update." };
   try {
-    await db.update(orderItems)
-      .set({ status: newStatus })
-      .where(eq(orderItems.id, itemId));
-      
-    await writeActivityLog("Order Item Status Updated", "order_item", itemId, { newStatus });
-      
+    let parentOrderId: string | null = null;
+    await db.transaction(async (tx) => {
+      const [item] = await tx.select({ id: orderItems.id, orderId: orderItems.orderId, status: orderItems.status })
+        .from(orderItems).innerJoin(orders, eq(orderItems.orderId, orders.id))
+        .where(and(eq(orderItems.id, itemId), eq(orders.restaurantId, session.restaurantId))).for("update");
+      if (!item) throw new Error("Order item not found.");
+      const allowed: Record<OrderItemStatus, readonly OrderItemStatus[]> = { pending: ["preparing", "served"], preparing: ["served"], served: [] };
+      if (item.status !== newStatus && !allowed[item.status].includes(newStatus)) throw new Error(`Invalid item status change from ${item.status} to ${newStatus}.`);
+      if (item.status === newStatus) return;
+      parentOrderId = item.orderId;
+      await tx.update(orderItems).set({ status: newStatus }).where(and(eq(orderItems.id, itemId), eq(orderItems.orderId, item.orderId)));
+      await tx.update(orders).set({ updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+        .where(and(eq(orders.id, item.orderId), eq(orders.restaurantId, session.restaurantId)));
+    });
+    await writeActivityLog("Order Item Status Updated", "order_item", itemId, { newStatus, orderId: parentOrderId });
     return { success: true };
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error updating item status:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to update item status",
-    };
+    return { success: false, message: error instanceof Error ? error.message : "Failed to update item status" };
   }
 }
 
@@ -376,19 +405,14 @@ export async function markOrderPaid(orderId: string, currentVersion: number) {
   try {
     const result = await db.update(orders)
       .set({ paymentStatus: "paid", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
-      .returning();
-
-    if (result.length === 0) {
-      throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-    }
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId), eq(orders.paymentStatus, "unpaid"), notInArray(orders.status, ["cancelled", "rejected"])))
+      .returning({ id: orders.id });
+    if (!result.length) throw new Error("Order was already paid, cancelled, or changed. Refresh and try again.");
+    await writeActivityLog("Order Marked Paid", "order", orderId, { changedBy: session.id });
     return { success: true };
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error marking order paid:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to mark order as paid",
-    };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to mark order as paid" };
   }
 }
 
@@ -415,31 +439,27 @@ export async function getAvailableRiders() {
 export async function assignRiderToOrder(orderId: string, currentVersion: number, riderId: string) {
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  if (!Number.isInteger(currentVersion) || currentVersion < 1 || !z.string().uuid().safeParse(riderId).success) return { success: false, error: "Invalid rider assignment." };
   try {
-    // Fetch rider phone for WhatsApp link generation
-    const rider = await db.query.users.findFirst({
-      where: and(eq(users.id, riderId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider"), eq(users.isActive, true)),
+    const assignedRider = await db.transaction(async tx => {
+      const [order] = await tx.select().from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).for("update");
+      if (!order) throw new Error("Order not found");
+      if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      if (order.orderType !== "delivery" || ["delivered", "cancelled", "rejected"].includes(order.status)) throw new Error("A rider can only be assigned to an active delivery order.");
+      const [rider] = await tx.select({ id: users.id, name: users.name, phone: users.phone }).from(users)
+        .where(and(eq(users.id, riderId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider"), eq(users.isActive, true))).for("update");
+      if (!rider) throw new Error("Rider not found or inactive.");
+      const changed = await tx.update(orders).set({ riderId, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
+      if (!changed.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      return rider;
     });
-    if (!rider) return { success: false, error: "Rider not found or inactive." };
-
-    const result = await db
-      .update(orders)
-      .set({ riderId, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
-      .returning();
-
-    if (result.length === 0) {
-      throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-    }
-
-    // Return rider phone so UI can open WhatsApp link
-    return { success: true, riderPhone: rider?.phone ?? null, riderName: rider?.name ?? null };
-  } catch (error) {
+    await writeActivityLog("Delivery Rider Assigned", "order", orderId, { riderId: assignedRider.id, riderName: assignedRider.name });
+    return { success: true, riderPhone: assignedRider.phone, riderName: assignedRider.name };
+  } catch (error: unknown) {
     console.error("Error assigning rider to order:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to assign rider",
-    };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to assign rider" };
   }
 }
 
@@ -487,26 +507,33 @@ export async function getStaffWaiters() {
 
 const manualOrderSchema = z.object({
   orderType: z.enum(["delivery", "pickup", "dine_in"]),
-  customerPhone: z.string().optional(),
-  customerName: z.string().optional(),
-  deliveryAddress: z.string().optional(),
-  deliveryNotes: z.string().optional(),
-  tableNumber: z.string().optional(),
-  tableId: z.string().optional(),
-  waiterId: z.string().optional().nullable(),
-  deliveryFee: z.number().default(0),
-  discountAmount: z.number().default(0),
-  paymentMethod: z.enum(["COD", "Cash", "Card", "JazzCash", "EasyPaisa"]).default("Cash"),
+  customerPhone: z.string().trim().max(20).optional(),
+  customerName: z.string().trim().max(120).optional(),
+  deliveryAddress: z.string().trim().max(1000).optional(),
+  deliveryNotes: z.string().trim().max(1000).optional(),
+  tableNumber: z.string().trim().max(20).optional(),
+  tableId: z.string().uuid().optional(),
+  waiterId: z.string().uuid().optional().nullable(),
+  deliveryFee: z.number().int().min(0).max(10_000_000).default(0),
+  discountAmount: z.number().int().min(0).max(10_000_000).default(0),
+  idempotencyKey: z.string().uuid().optional(),
+  paymentMethod: z.enum(["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"]).default("Cash"),
   paymentStatus: z.enum(["paid", "unpaid"]).default("unpaid"),
   items: z.array(z.object({
-    menuItemId: z.string(),
-    name: z.string().optional(),
-    variantId: z.string().optional().nullable(),
-    quantity: z.number().min(1),
+    menuItemId: z.string().refine(value => value.startsWith("deal-") ? z.string().uuid().safeParse(value.slice(5)).success : z.string().uuid().safeParse(value).success, "Invalid menu item."),
+    name: z.string().max(150).optional(),
+    variantId: z.string().uuid().optional().nullable(),
+    quantity: z.number().int().min(1).max(100),
     unitPrice: z.number().optional(),
-    selectedAddOns: z.array(z.string()).optional(),
-    specialInstructions: z.string().optional(),
-  })).min(1),
+    selectedAddOns: z.array(z.string().uuid()).max(20).refine(ids => new Set(ids).size === ids.length, "An extra can only be selected once.").optional(),
+    specialInstructions: z.string().max(500).optional(),
+    dealSelections: z.array(z.object({
+      slotIndex: z.number().int().min(0).max(30), slotId: z.string().uuid().optional(),
+      type: z.enum(["fixed_text", "fixed_menu", "variable"]), name: z.string().max(150),
+      menuItemId: z.string().uuid().optional(), variantId: z.string().uuid().optional(),
+      variantName: z.string().max(100).optional(), quantity: z.number().int().min(1).max(100),
+    })).max(30).nullable().optional(),
+  })).min(1).max(100),
 }).superRefine((data, ctx) => {
   if (data.orderType === "dine_in") {
     if (!data.waiterId || data.waiterId.trim() === "") {
@@ -545,27 +572,38 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Enforce open shift for POS orders (Dine-In, Pickup, Delivery created manually)
-    const activeShift = await db.query.registerShifts.findFirst({
-      where: eq(registerShifts.status, "open"),
-    });
-    
-    if (!activeShift) {
-      throw new Error("UNAUTHORIZED: Cannot create manual order without an open cash register shift.");
+    const validated = manualOrderSchema.parse(payload);
+    if (validated.orderType !== "delivery" && validated.deliveryFee !== 0) throw new Error("Only delivery orders can have a delivery fee.");
+    if (validated.orderType !== "dine_in" && (validated.tableId || validated.waiterId)) throw new Error("Tables and waiters can only be assigned to dine-in orders.");
+    if (validated.idempotencyKey) {
+      const existing = await db.query.orders.findFirst({ where: and(
+        eq(orders.restaurantId, session.restaurantId),
+        eq(orders.idempotencyKey, validated.idempotencyKey),
+      ) });
+      if (existing) return { success: true, orderId: existing.id, duplicate: true };
     }
 
-    const validated = manualOrderSchema.parse(payload);
-    
     // Fetch live menu prices for security — scoped to items in the order only
     // Filter out deals (IDs starting with "deal-") for DB queries, as they're not real menu items
-    const orderedMenuIds = validated.items
-      .filter(i => !i.menuItemId.startsWith("deal-"))
-      .map(i => i.menuItemId);
-    
-    const [menuItemsList, variantsList, addOnsList] = await Promise.all([
-      orderedMenuIds.length > 0 ? db.select().from(menuItems).where(inArray(menuItems.id, orderedMenuIds)) : Promise.resolve([]),
-      orderedMenuIds.length > 0 ? db.select().from(itemVariants).where(inArray(itemVariants.menuItemId, orderedMenuIds)) : Promise.resolve([]),
-      orderedMenuIds.length > 0 ? db.select().from(itemAddOns).where(inArray(itemAddOns.menuItemId, orderedMenuIds)) : Promise.resolve([]),
+    const orderedMenuIds = [...new Set(validated.items.flatMap(item => [
+      ...(!item.menuItemId.startsWith("deal-") ? [item.menuItemId] : []),
+      ...(item.dealSelections ?? []).flatMap(selection => selection.menuItemId ? [selection.menuItemId] : []),
+    ]))];
+    const dealIds = [...new Set(validated.items.filter(i => i.menuItemId.startsWith("deal-")).map(i => i.menuItemId.slice(5)))];
+    const [menuItemsList, variantsList, addOnsList, dealRows] = await Promise.all([
+      orderedMenuIds.length ? db.select().from(menuItems).where(and(inArray(menuItems.id, orderedMenuIds), eq(menuItems.restaurantId, session.restaurantId), eq(menuItems.isAvailable, true))) : Promise.resolve([]),
+      orderedMenuIds.length ? db.select().from(itemVariants).where(inArray(itemVariants.menuItemId, orderedMenuIds)) : Promise.resolve([]),
+      orderedMenuIds.length ? db.select().from(itemAddOns).where(inArray(itemAddOns.menuItemId, orderedMenuIds)) : Promise.resolve([]),
+      dealIds.length ? db.select().from(deals).where(and(inArray(deals.id, dealIds), eq(deals.restaurantId, session.restaurantId), eq(deals.isActive, true), eq(deals.isArchived, false))) : Promise.resolve([]),
     ]);
+    if (menuItemsList.length !== orderedMenuIds.length) throw new Error("One or more menu items are unavailable.");
+    if (dealRows.length !== dealIds.length) throw new Error("One or more deals are unavailable.");
+    const now = new Date();
+    for (const deal of dealRows) {
+      if ((deal.validFrom && deal.validFrom > now) || (deal.validUntil && deal.validUntil < now)) throw new Error(`Deal ${deal.name} is not currently available.`);
+    }
+    const dealSlotRows = dealIds.length ? await db.select().from(dealSlots).where(inArray(dealSlots.dealId, dealIds)) : [];
+    const dealMap = new Map(dealRows.map(deal => [deal.id, deal]));
     
     let subtotal = 0;
     const orderItemsToInsert: {
@@ -577,6 +615,7 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
       unitPrice: number;
       selectedAddOns: { id: string; name: string; price: number }[] | null;
       specialInstructions: string | null;
+      dealSelections: typeof orderItems.$inferInsert.dealSelections;
       subtotal: number;
       status: "pending";
     }[] = [];
@@ -589,10 +628,15 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
       let itemName: string;
       let variantName: string | null = null;
       
+      let dealSelections: typeof orderItems.$inferInsert.dealSelections = null;
       if (isDeal) {
-        // For deals, use the item name and price as-is from the form
-        itemName = (item.name || "").replace(/^\[DEAL\]\s*/, "");
-        itemPrice = item.unitPrice || 0;
+        const dealId = item.menuItemId.slice(5);
+        const deal = dealMap.get(dealId);
+        if (!deal) throw new Error("Deal is unavailable.");
+        const slots = dealSlotRows.filter(slot => slot.dealId === dealId);
+        dealSelections = validateDealSnapshot(slots, item.dealSelections, menuItemsList, variantsList);
+        itemName = deal.name;
+        itemPrice = deal.dealPrice;
         variantName = "Deal";
       } else {
         const dbItem = menuItemsList.find(m => m.id === item.menuItemId);
@@ -602,11 +646,10 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
         itemName = dbItem.name;
         
         if (item.variantId) {
-          const dbVariant = variantsList.find(v => v.id === item.variantId);
-          if (dbVariant) {
-            itemPrice = dbVariant.price;
-            variantName = dbVariant.name;
-          }
+          const dbVariant = variantsList.find(v => v.id === item.variantId && v.menuItemId === dbItem.id && v.isAvailable);
+          if (!dbVariant) throw new Error("Selected menu option is unavailable.");
+          itemPrice = dbVariant.price;
+          variantName = dbVariant.name;
         }
       }
       
@@ -614,26 +657,29 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
       const selectedAddOnObjects: { id: string; name: string; price: number }[] = [];
       if (item.selectedAddOns && item.selectedAddOns.length > 0) {
         for (const addOnId of item.selectedAddOns) {
-          const dbAddOn = addOnsList.find(a => a.id === addOnId);
-          if (dbAddOn) {
-            addOnPriceTotal += dbAddOn.price;
-            selectedAddOnObjects.push({ id: dbAddOn.id, name: dbAddOn.name, price: dbAddOn.price });
-          }
+          const dbAddOn = addOnsList.find(a => a.id === addOnId && a.menuItemId === item.menuItemId && a.isAvailable);
+          if (!dbAddOn) throw new Error("One or more selected extras are unavailable.");
+          addOnPriceTotal += dbAddOn.price;
+          selectedAddOnObjects.push({ id: dbAddOn.id, name: dbAddOn.name, price: dbAddOn.price });
         }
       }
       
       const itemSubtotal = (itemPrice + addOnPriceTotal) * item.quantity;
       subtotal += itemSubtotal;
+      if (!Number.isSafeInteger(itemSubtotal) || itemSubtotal < 0 || itemSubtotal > 2_000_000_000 || subtotal > 2_000_000_000) {
+        throw new Error("Order total is above the supported limit.");
+      }
       
       orderItemsToInsert.push({
         menuItemId: isDeal ? null : item.menuItemId,
-        variantId: item.variantId || null,
+        variantId: isDeal ? null : item.variantId || null,
         itemName,
         variantName,
         quantity: item.quantity,
         unitPrice: itemPrice,
         selectedAddOns: selectedAddOnObjects.length > 0 ? selectedAddOnObjects : null,
         specialInstructions: item.specialInstructions || null,
+        dealSelections,
         subtotal: itemSubtotal,
         status: "pending" as const,
       });
@@ -648,42 +694,15 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
       }
     }
 
-    const totalAmount = Math.round(Math.max(0, subtotal + validated.deliveryFee - Math.round(validated.discountAmount)));
+    if (validated.discountAmount > subtotal) throw new Error("Discount cannot exceed the item subtotal.");
+    const totalAmount = subtotal + validated.deliveryFee - validated.discountAmount;
     
-    // Handle Customer
-    let customerId = null;
+    let customerId: string | null = null;
     let finalCustomerName = validated.customerName || "Walk-in Guest";
-    // Phone is optional for dine-in only; required for delivery/pickup
-    let finalCustomerPhone: string | null;
-    if (validated.customerPhone && validated.customerPhone.trim() !== "") {
-      finalCustomerPhone = validated.customerPhone;
-    } else if (validated.orderType === "dine_in") {
-      finalCustomerPhone = null; // dine-in allows no phone
-    } else {
-      finalCustomerPhone = "00000000000"; // placeholder for delivery/pickup without phone
-    }
-    
-    if (validated.customerPhone && validated.customerPhone.trim() !== "") {
-      // Use upsert (onConflictDoUpdate) to avoid TOCTOU race when two POS orders
-      // arrive simultaneously with the same phone number.
-      const [upsertedCustomer] = await db
-        .insert(users)
-        .values({
-          restaurantId: session.restaurantId,
-          name: finalCustomerName,
-          phone: validated.customerPhone,
-          role: "customer",
-        })
-        .onConflictDoUpdate({
-          target: users.phone,
-          set: { updatedAt: new Date() }, // keep existing name; just touch updatedAt
-        })
-        .returning({ id: users.id, name: users.name });
-      customerId = upsertedCustomer.id;
-      finalCustomerName = upsertedCustomer.name || finalCustomerName;
-    }
-    
-    const orderId = `ORD-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const finalCustomerPhone = validated.customerPhone?.trim() || null;
+    if (validated.orderType !== "dine_in" && !finalCustomerPhone) throw new Error("A customer phone number is required for delivery and pickup orders.");
+
+    const orderId = `ORD-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
     
     let finalWaiterId = validated.waiterId || null;
     if (!finalWaiterId && session.role === "waiter") {
@@ -691,10 +710,51 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
     }
 
     await db.transaction(async (tx) => {
+      const [activeShift] = await tx.select({ id: registerShifts.id }).from(registerShifts)
+        .where(and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId)))
+        .limit(1).for("update");
+      if (!activeShift) throw new Error("UNAUTHORIZED: Open this restaurant's cash register before creating an order.");
+
+      if (validated.tableId) {
+        if (validated.orderType !== "dine_in") throw new Error("Only dine-in orders can be assigned to a table.");
+        const [table] = await tx.select().from(restaurantTables)
+          .where(and(eq(restaurantTables.id, validated.tableId), eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)))
+          .for("update");
+        if (!table) throw new Error("Selected table is unavailable.");
+        const [occupied] = await tx.select({ id: orders.id }).from(orders)
+          .where(and(eq(orders.restaurantId, session.restaurantId), or(
+            eq(orders.tableId, table.id),
+            and(isNull(orders.tableId), eq(orders.tableNumber, table.name)),
+          ), notInArray(orders.status, ["delivered", "cancelled", "rejected"])))
+          .limit(1);
+        if (occupied) throw new Error("Selected table is already occupied.");
+      }
+
+      let finalWaiterId = validated.waiterId || (session.role === "waiter" ? session.id : null);
+      if (finalWaiterId) {
+        const [waiter] = await tx.select({ id: users.id }).from(users)
+          .where(and(eq(users.id, finalWaiterId), eq(users.restaurantId, session.restaurantId), eq(users.role, "waiter"), eq(users.isActive, true))).limit(1);
+        if (!waiter) throw new Error("Selected waiter is unavailable.");
+      }
+
+      if (finalCustomerPhone) {
+        const [existingCustomer] = await tx.select({ id: users.id, name: users.name })
+          .from(users).where(and(eq(users.phone, finalCustomerPhone), eq(users.restaurantId, session.restaurantId), eq(users.role, "customer"))).limit(1);
+        if (existingCustomer) {
+          customerId = existingCustomer.id;
+          finalCustomerName = existingCustomer.name || finalCustomerName;
+        } else {
+          const [createdCustomer] = await tx.insert(users).values({ restaurantId: session.restaurantId, name: finalCustomerName, phone: finalCustomerPhone, role: "customer" })
+            .onConflictDoNothing({ target: users.phone }).returning({ id: users.id });
+          if (createdCustomer) customerId = createdCustomer.id;
+        }
+      }
+
       await tx.insert(orders).values({
         id: orderId,
         restaurantId: session.restaurantId!,
         trackingToken: crypto.randomUUID(),
+        idempotencyKey: validated.idempotencyKey ?? null,
         customerId,
         customerName: finalCustomerName,
         customerPhone: finalCustomerPhone,
@@ -719,53 +779,58 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
       // Insert all order items atomically with the order header.
       // If any item insert fails the entire order is rolled back — no phantom headers.
       if (orderItemsToInsert.length > 0) {
-        await tx.insert(orderItems).values(
-          orderItemsToInsert.map((oi) => ({ orderId, ...oi }))
-        );
+        await tx.insert(orderItems).values(orderItemsToInsert.map((oi) => ({ orderId, ...oi })));
       }
+      await tx.insert(orderStatusHistory).values({ orderId, fromStatus: null, toStatus: "approved", source: "admin", changedBy: session.id });
     });
+
+    await writeActivityLog("Manual Order Created", "order", orderId, { source: "admin", itemCount: orderItemsToInsert.length, totalAmount });
 
     return { success: true, orderId };
     
   } catch (error) {
     console.error("Error creating manual order:", error);
+    const requestKey = z.string().uuid().safeParse(payload?.idempotencyKey);
+    if (requestKey.success) {
+      const completed = await db.query.orders.findFirst({ where: and(eq(orders.restaurantId, session.restaurantId), eq(orders.idempotencyKey, requestKey.data)) });
+      if (completed) return { success: true, orderId: completed.id, duplicate: true };
+    }
     return { success: false, error: error instanceof Error ? error.message : "Failed to create order" };
   }
 }
 
 const addItemsSchema = z.object({
-  orderId: z.string(),
-  currentVersion: z.number(),
-  customerName: z.string().optional(),
-  customerPhone: z.string().optional(),
-  deliveryAddress: z.string().optional(),
-  deliveryFee: z.number().optional(),
-  discountAmount: z.number().optional(),
+  orderId: z.string().min(1).max(12),
+  currentVersion: z.number().int().min(1),
+  deliveryAddress: z.string().trim().max(1000).optional(),
+  deliveryFee: z.number().int().min(0).max(10_000_000).optional(),
+  discountAmount: z.number().int().min(0).max(10_000_000).optional(),
   /** New items to append (can be empty if only removing). */
   items: z.array(z.object({
-    menuItemId: z.string(),
-    name: z.string().optional(),
-    variantId: z.string().optional().nullable(),
-    quantity: z.number().min(1),
-    selectedAddOns: z.array(z.string()).optional(),
-    specialInstructions: z.string().optional(),
+    menuItemId: z.string().refine(value => value.startsWith("deal-") ? z.string().uuid().safeParse(value.slice(5)).success : z.string().uuid().safeParse(value).success, "Invalid menu item."),
+    name: z.string().max(150).optional(),
+    variantId: z.string().uuid().optional().nullable(),
+    quantity: z.number().int().min(1).max(100),
+    selectedAddOns: z.array(z.string().uuid()).max(20).refine(ids => new Set(ids).size === ids.length, "An extra can only be selected once.").optional(),
+    specialInstructions: z.string().max(500).optional(),
     dealSelections: z.array(z.object({
-      slotIndex: z.number(),
-      slotId: z.string().optional(),
+      slotIndex: z.number().int().min(0).max(30),
+      slotId: z.string().uuid().optional(),
       type: z.enum(["fixed_text", "fixed_menu", "variable"]),
-      name: z.string(),
-      menuItemId: z.string().optional(),
-      variantId: z.string().optional(),
-      variantName: z.string().optional(),
-      quantity: z.number(),
-    })).optional().nullable(),
-  })),
-  /** IDs of existing order_items rows to soft-delete (quantity set to 0 & subtracted). */
-  removeItemIds: z.array(z.string()).optional().default([]),
+      name: z.string().max(150),
+      menuItemId: z.string().uuid().optional(),
+      variantId: z.string().uuid().optional(),
+      variantName: z.string().max(100).optional(),
+      quantity: z.number().int().min(1).max(100),
+    })).max(30).optional().nullable(),
+  })).max(50),
+  /** IDs of existing order items being voided with an audit event and total adjustment. */
+  removeItemIds: z.array(z.string().uuid()).max(100).optional().default([]),
 });
 
 export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchema>) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const validated = addItemsSchema.parse(data);
 
@@ -773,6 +838,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
     if (validated.items.length === 0 && (!validated.removeItemIds || validated.removeItemIds.length === 0)) {
       return { success: false, error: "Nothing to update — provide items to add or remove." };
     }
+    if (validated.items.reduce((sum, item) => sum + item.quantity, 0) > 200) throw new Error("An order can contain at most 200 new item units at a time.");
     
     const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, validated.orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
     if (existingOrderArr.length === 0) {
@@ -780,6 +846,9 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
     }
     const existingOrder = existingOrderArr[0];
     
+    if (["delivered", "cancelled", "rejected"].includes(existingOrder.status)) throw new Error("Completed or cancelled orders cannot be edited.");
+    if (existingOrder.orderType !== "delivery" && validated.deliveryFee !== undefined && validated.deliveryFee !== 0) throw new Error("Only delivery orders can have a delivery fee.");
+
     // STRICT EDIT LOCK — managers cannot remove items from late-stage orders
     if (session.role === "manager" && ["preparing", "ready_for_pickup", "out_for_delivery", "delivered"].includes(existingOrder.status)) {
       if (validated.removeItemIds && validated.removeItemIds.length > 0) {
@@ -799,25 +868,26 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
     }
 
     // ── Resolve items being ADDED ─────────────────────────────────────────────
-    const menuItemIds = validated.items
-      .map(i => i.menuItemId)
-      .filter(id => !id.startsWith("deal-"));
+    const menuItemIds = [...new Set(validated.items.flatMap(item => [
+      ...(!item.menuItemId.startsWith("deal-") ? [item.menuItemId] : []),
+      ...(item.dealSelections ?? []).flatMap(selection => selection.menuItemId ? [selection.menuItemId] : []),
+    ]))];
     
     const [dbItems, dbVariants, dbAddOns] = menuItemIds.length > 0
       ? await Promise.all([
           db.query.menuItems.findMany({
-            where: inArray(menuItems.id, menuItemIds),
+            where: and(inArray(menuItems.id, menuItemIds), eq(menuItems.restaurantId, session.restaurantId), eq(menuItems.isAvailable, true)),
             with: { category: true },
           }),
-          db.select().from(itemVariants).where(inArray(itemVariants.menuItemId, menuItemIds)),
-          db.select().from(itemAddOns).where(inArray(itemAddOns.menuItemId, menuItemIds)),
+          db.select().from(itemVariants).where(and(inArray(itemVariants.menuItemId, menuItemIds), eq(itemVariants.isAvailable, true))),
+          db.select().from(itemAddOns).where(and(inArray(itemAddOns.menuItemId, menuItemIds), eq(itemAddOns.isAvailable, true))),
         ])
       : [[], [], []];
 
     let newSubtotal = 0;
     const orderItemsToInsert: {
       orderId: string;
-      menuItemId: string;
+      menuItemId: string | null;
       variantId: string | null;
       itemName: string;
       variantName: string | null;
@@ -845,11 +915,12 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
     const dealIdsInOrder = validated.items
       .filter(i => i.menuItemId.startsWith("deal-"))
       .map(i => i.menuItemId.replace("deal-", ""));
-    const dbDealsMap = new Map(
-      dealIdsInOrder.length > 0
-        ? (await db.query.deals.findMany({ where: inArray(deals.id, dealIdsInOrder) })).map(d => [d.id, d])
-        : []
-    );
+    const [dealRecords, dealSlotRecords] = dealIdsInOrder.length > 0 ? await Promise.all([
+      db.query.deals.findMany({ where: and(inArray(deals.id, dealIdsInOrder), eq(deals.restaurantId, session.restaurantId), eq(deals.isActive, true), eq(deals.isArchived, false)) }),
+      db.select().from(dealSlots).where(inArray(dealSlots.dealId, dealIdsInOrder)),
+    ]) : [[], []];
+    const dbDealsMap = new Map(dealRecords.map(deal => [deal.id, deal]));
+    if (dbDealsMap.size !== new Set(dealIdsInOrder).size) throw new Error("One or more deals are unavailable.");
 
     for (const item of validated.items) {
       // Deal item — unit price comes straight from the cart
@@ -862,7 +933,8 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       if (isDeal) {
         const dealId = item.menuItemId.replace("deal-", "");
         const dbDeal = dbDealsMap.get(dealId);
-        if (!dbDeal) throw new Error(`Deal not found: ${dealId}`);
+        if (!dbDeal || (dbDeal.validFrom && dbDeal.validFrom > new Date()) || (dbDeal.validUntil && dbDeal.validUntil < new Date())) throw new Error("Deal is unavailable.");
+        if ((dbDeal.validFrom && dbDeal.validFrom > new Date()) || (dbDeal.validUntil && dbDeal.validUntil < new Date())) throw new Error("Deal is not currently available.");
         itemName = dbDeal.name;
         itemPrice = dbDeal.dealPrice;
         variantName = "Deal";
@@ -873,14 +945,16 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
         itemPrice = dbItem.basePrice;
 
         if (item.variantId) {
-          const dbVariant = dbVariants.find(v => v.id === item.variantId);
-          if (dbVariant) { itemPrice = dbVariant.price; variantName = dbVariant.name; }
+          const dbVariant = dbVariants.find(v => v.id === item.variantId && v.menuItemId === item.menuItemId && v.isAvailable);
+          if (!dbVariant) throw new Error("Selected menu option is unavailable.");
+          itemPrice = dbVariant.price; variantName = dbVariant.name;
         }
 
         if (item.selectedAddOns && item.selectedAddOns.length > 0) {
           for (const addOnId of item.selectedAddOns) {
-            const dbAddOn = dbAddOns.find(a => a.id === addOnId);
-            if (dbAddOn) itemPrice += dbAddOn.price;
+            const dbAddOn = dbAddOns.find(a => a.id === addOnId && a.menuItemId === item.menuItemId && a.isAvailable);
+            if (!dbAddOn) throw new Error("One or more selected extras are unavailable.");
+            itemPrice += dbAddOn.price;
           }
         }
       }
@@ -888,25 +962,29 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       const selectedAddOnObjects: { id: string; name: string; price: number }[] = [];
       if (!isDeal && item.selectedAddOns && item.selectedAddOns.length > 0) {
         for (const addOnId of item.selectedAddOns) {
-          const dbAddOn = dbAddOns.find(a => a.id === addOnId);
-          if (dbAddOn) selectedAddOnObjects.push({ id: dbAddOn.id, name: dbAddOn.name, price: dbAddOn.price });
+          const dbAddOn = dbAddOns.find(a => a.id === addOnId && a.menuItemId === item.menuItemId && a.isAvailable);
+          if (!dbAddOn) throw new Error("One or more selected extras are unavailable.");
+          selectedAddOnObjects.push({ id: dbAddOn.id, name: dbAddOn.name, price: dbAddOn.price });
         }
       }
 
       const itemSubtotal = itemPrice * item.quantity;
+      if (!Number.isSafeInteger(itemSubtotal) || itemSubtotal < 0 || itemSubtotal > 2_000_000_000 || newSubtotal + itemSubtotal > 2_000_000_000) {
+        throw new Error("Order total is above the supported limit.");
+      }
       newSubtotal += itemSubtotal;
       
       orderItemsToInsert.push({
         orderId: validated.orderId,
-        menuItemId: item.menuItemId,
-        variantId: item.variantId || null,
+        menuItemId: isDeal ? null : item.menuItemId,
+        variantId: isDeal ? null : item.variantId || null,
         itemName,
         variantName,
         quantity: item.quantity,
         unitPrice: itemPrice,
         selectedAddOns: selectedAddOnObjects.length > 0 ? selectedAddOnObjects : null,
         specialInstructions: item.specialInstructions || null,
-        dealSelections: item.dealSelections || null,
+        dealSelections: isDeal ? validateDealSnapshot(dealSlotRecords.filter(slot => slot.dealId === item.menuItemId.slice(5)), item.dealSelections, dbItems, dbVariants) : null,
         subtotal: itemSubtotal,
         status: "pending" as const,
         roundNumber: newRoundNumber,
@@ -939,29 +1017,15 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
         await tx.insert(orderItems).values(orderItemsToInsert);
       }
 
-      // ── Bump version, update totals, and maybe update status atomically ──
+      // Appending items never changes the parent order state; kitchen progress remains an explicit action.
       const netDelta = newSubtotal - removedSubtotal;
-      
-      // Determine if we added anything other than cold drinks
-      let addedSignificantItems = false;
-      if (orderItemsToInsert.length > 0) {
-        for (const inserted of orderItemsToInsert) {
-          const isDeal = inserted.menuItemId.startsWith("deal-");
-          if (isDeal) {
-            addedSignificantItems = true;
-            break;
-          } else {
-            const dbItem = dbItems.find(i => i.id === inserted.menuItemId);
-            const catName = dbItem?.category?.name?.toLowerCase() || "";
-            if (!catName.includes("cold drink") && !catName.includes("beverage") && !catName.includes("drinks") && !catName.includes("colddrink")) {
-              addedSignificantItems = true;
-              break;
-            }
-          }
-        }
+      const resultingSubtotal = existingOrder.subtotal + netDelta;
+      const resultingDiscount = validated.discountAmount ?? existingOrder.discountAmount;
+      if (resultingDiscount < 0 || resultingDiscount > resultingSubtotal) throw new Error("Discount cannot exceed the item subtotal.");
+      if (session.role === "manager") {
+        const maxDiscount = Math.round(resultingSubtotal * (session.permissions.maxDiscountPercentage ?? 0) / 100);
+        if (resultingDiscount > maxDiscount) throw new Error("Your discount limit does not allow this change.");
       }
-
-      const shouldMoveToApproved = addedSignificantItems && ["pending", "ready_for_pickup", "delayed"].includes(existingOrder.status);
 
       const updateData: Omit<Partial<typeof orders.$inferInsert>, "subtotal" | "totalAmount" | "orderVersion"> & {
         subtotal: SQL;
@@ -973,8 +1037,6 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
         updatedAt: new Date(),
       };
 
-      if (validated.customerName !== undefined) updateData.customerName = validated.customerName;
-      if (validated.customerPhone !== undefined) updateData.customerPhone = validated.customerPhone;
       if (validated.deliveryAddress !== undefined) updateData.deliveryAddress = validated.deliveryAddress;
       
       let deliveryFeeDelta = 0;
@@ -992,25 +1054,14 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       const totalAmountDelta = netDelta + deliveryFeeDelta - discountAmountDelta;
       updateData.totalAmount = sql`${orders.totalAmount} + ${totalAmountDelta}`;
 
-      if (shouldMoveToApproved) {
-        updateData.status = "approved";
-      }
-
       await tx
         .update(orders)
         .set(updateData)
         .where(and(eq(orders.id, validated.orderId), eq(orders.restaurantId, session.restaurantId!)));
 
-      // If we moved it to approved, log it in orderStatusHistory
-      if (shouldMoveToApproved) {
-        await tx.insert(orderStatusHistory).values({
-          orderId: validated.orderId,
-          toStatus: "approved",
-          fromStatus: existingOrder.status,
-          changedBy: session.id,
-        });
-      }
     });
+
+    await writeActivityLog("Order Items Updated", "order", validated.orderId, { addedCount: orderItemsToInsert.length, removedCount: itemsToRemove.length });
 
     return { success: true, orderId: validated.orderId };
     
@@ -1022,53 +1073,43 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
 
 export async function cancelLiveOrder(orderId: string, currentVersion: number, voidReason?: string, isWaste?: boolean) {
   const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  const reason = z.string().trim().min(1).max(255).safeParse(voidReason ?? "");
+  if (!reason.success || (isWaste !== undefined && typeof isWaste !== "boolean")) return { success: false, error: "A valid cancellation reason is required." };
   try {
-    const currentOrder = await db.query.orders.findFirst({ 
-      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))
+    await db.transaction(async tx => {
+      const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).for("update");
+      if (!order) throw new Error("Order not found");
+      if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      if (!canTransition(order.status, "cancelled")) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${order.status} to cancelled`);
+      const result = await tx.update(orders).set({ status: "cancelled", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`, voidReason: reason.data, isWaste: isWaste ?? false })
+        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
+      if (!result.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      await tx.insert(orderStatusHistory).values({ orderId, fromStatus: order.status, toStatus: "cancelled", source: "admin", changedBy: session.id });
     });
-    if (!currentOrder) throw new Error("Order not found");
-    if (!canTransition(currentOrder.status, "cancelled")) {
-      throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${currentOrder.status} to cancelled`);
-    }
-
-    const result = await db.update(orders)
-      .set({ 
-        status: "cancelled", 
-        updatedAt: new Date(), 
-        orderVersion: sql<number>`${orders.orderVersion} + 1`,
-        voidReason: voidReason || null,
-        isWaste: isWaste || false
-      })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
-      .returning();
-
-    if (result.length === 0) {
-      throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-    }
-    await writeActivityLog("Order Cancelled", "order", orderId);
+    await writeActivityLog("Order Cancelled", "order", orderId, { reason: reason.data, isWaste: isWaste ?? false });
     return { success: true };
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error cancelling order:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to cancel order",
-    };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to cancel order" };
   }
 }
 
 export async function updateTableNumber(orderId: string, currentVersion: number, tableNumber: string) {
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  const parsedTable = z.string().trim().min(1).max(20).safeParse(tableNumber);
+  if (!parsedTable.success || !Number.isInteger(currentVersion) || currentVersion < 1) return { success: false, error: "Enter a valid table number." };
   try {
     const result = await db.update(orders)
-      .set({ tableNumber, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
+      .set({ tableNumber: parsedTable.data, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId), eq(orders.orderType, "dine_in"), isNull(orders.tableId)))
       .returning();
       
     if (result.length === 0) {
       throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
     }
-    await writeActivityLog("Order Table Updated", "order", orderId, { tableNumber });
+    await writeActivityLog("Order Table Updated", "order", orderId, { tableNumber: parsedTable.data });
     return { success: true };
   } catch (error) {
     console.error("Error updating table number:", error);
@@ -1079,9 +1120,11 @@ export async function updateTableNumber(orderId: string, currentVersion: number,
   }
 }
 
-export async function removeOrderItem(orderId: string, currentVersion: number, itemId: string) {
+export async function removeOrderItem(orderId: string, currentVersion: number, itemId: string, reason: string, isWaste: boolean) {
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  const parsedReason = z.string().trim().min(1).max(255).safeParse(reason);
+  if (!parsedReason.success || typeof isWaste !== "boolean") return { success: false, error: "A valid void reason is required." };
   try {
     const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
     if (existingOrderArr.length === 0) throw new Error("Order not found");
@@ -1121,7 +1164,7 @@ export async function removeOrderItem(orderId: string, currentVersion: number, i
       }
     });
     
-    await writeActivityLog("Order Item Removed", "order", orderId, { itemId });
+    await writeActivityLog("Order Item Voided", "order", orderId, { itemId, reason: parsedReason.data, isWaste, changedBy: session.id });
 
     return { success: true };
   } catch (error) {
@@ -1133,35 +1176,23 @@ export async function removeOrderItem(orderId: string, currentVersion: number, i
 export async function rejectLiveOrder(orderId: string, currentVersion: number, reason: string) {
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  const parsedReason = z.string().trim().min(1).max(255).safeParse(reason);
+  if (!parsedReason.success || !Number.isInteger(currentVersion) || currentVersion < 1) return { success: false, error: "A valid rejection reason is required." };
   try {
-    const currentOrder = await db.query.orders.findFirst({ 
-      where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))
+    await db.transaction(async tx => {
+      const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).for("update");
+      if (!order) throw new Error("Order not found");
+      if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      if (!canTransition(order.status, "rejected")) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${order.status} to rejected`);
+      const changed = await tx.update(orders).set({ status: "rejected", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`, rejectionReason: parsedReason.data })
+        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
+      if (!changed.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      await tx.insert(orderStatusHistory).values({ orderId, fromStatus: order.status, toStatus: "rejected", source: "admin", changedBy: session.id });
     });
-    if (!currentOrder) throw new Error("Order not found");
-    if (!canTransition(currentOrder.status, "rejected")) {
-      throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${currentOrder.status} to rejected`);
-    }
-
-    const result = await db.update(orders)
-      .set({ 
-        status: "rejected", 
-        updatedAt: new Date(), 
-        orderVersion: sql<number>`${orders.orderVersion} + 1`,
-        rejectionReason: reason || null
-      })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId!)))
-      .returning();
-
-    if (result.length === 0) {
-      throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-    }
-    await writeActivityLog("Order Rejected", "order", orderId, { reason });
+    await writeActivityLog("Order Rejected", "order", orderId, { reason: parsedReason.data });
     return { success: true };
-  } catch (error) {
+  } catch (error: unknown) {
     console.error("Error rejecting order:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to reject order",
-    };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to reject order" };
   }
 }

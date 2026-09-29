@@ -145,6 +145,15 @@ export async function listCoupons() {
   }
 }
 
+export async function getCouponMenuItems() {
+  const session = await requireManagerPermission("coupons", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  const data = await db.select({ id: menuItems.id, name: menuItems.name }).from(menuItems)
+    .where(eq(menuItems.restaurantId, session.restaurantId))
+    .orderBy(menuItems.name);
+  return data;
+}
+
 export async function createCoupon(data: {
   code: string;
   description?: string;

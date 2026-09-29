@@ -1,6 +1,6 @@
 import { db } from "@/database/db";
 import { orders, orderItems, menuItems, categories, inventoryItems } from "@/database/schema";
-import { eq, and, gte, lt, desc, sql, notInArray } from "drizzle-orm";
+import { eq, and, gte, lt, desc, asc, sql, notInArray, inArray, isNotNull } from "drizzle-orm";
 import { addDays, subDays } from "date-fns";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { unstable_cache } from "next/cache";
@@ -8,12 +8,13 @@ import { requireAdmin } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
 import type { DashboardKPIs, WeeklyRevenuePoint, TopSellingItem, RecentOrderSummary, LowStockAlert, OrderSourceData } from "@/types/analytics";
 
-const ANALYTICS_TTL = 120;
+const HISTORICAL_ANALYTICS_TTL = 120;
+const LIVE_ANALYTICS_TTL = 15;
 
-function tenantCache<T>(key: string, restaurantId: string, load: () => Promise<T>): Promise<T> {
+function tenantCache<T>(key: string, restaurantId: string, load: () => Promise<T>, revalidate = HISTORICAL_ANALYTICS_TTL): Promise<T> {
   return unstable_cache(load, [key, restaurantId], {
     tags: [`dashboard-analytics-${restaurantId}`, `${key}-${restaurantId}`],
-    revalidate: ANALYTICS_TTL,
+    revalidate,
   })();
 }
 
@@ -38,19 +39,19 @@ export async function getDashboardKPIs(): Promise<DashboardKPIs> {
       db.select({
         revenue: sql<number>`coalesce(sum(case when ${orders.status} not in ('cancelled', 'rejected') then ${orders.totalAmount} else 0 end), 0)::int`,
         count: sql<number>`count(*) filter (where ${orders.status} not in ('cancelled', 'rejected'))::int`,
-        pendingCount: sql<number>`coalesce(sum(case when ${orders.status} in ('pending', 'approved') then 1 else 0 end), 0)::int`,
       }).from(orders).where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, todayStart), lt(orders.createdAt, todayEnd))),
       db.select({ revenue: sql<number>`coalesce(sum(case when ${orders.status} not in ('cancelled', 'rejected') then ${orders.totalAmount} else 0 end), 0)::int` })
         .from(orders).where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, yesterdayStart), lt(orders.createdAt, todayStart))),
       db.select({
+        pendingOrderCount: sql<number>`count(*) filter (where ${orders.status} = 'pending')::int`,
         overduePendingCount: sql<number>`count(case when ${orders.status} = 'pending' and ${orders.createdAt} < ${overdueCutoff} then 1 end)::int`,
         delayedOrdersCount: sql<number>`count(case when ${orders.status} = 'delayed' then 1 end)::int`,
-      }).from(orders).where(eq(orders.restaurantId, restaurantId)),
+      }).from(orders).where(and(eq(orders.restaurantId, restaurantId), inArray(orders.status, ["pending", "delayed"]))),
     ]);
     const todayRevenue = todayStatsRaw[0]?.revenue ?? 0;
     const yesterdayRevenue = yesterdayStatsRaw[0]?.revenue ?? 0;
     const todayOrdersCount = todayStatsRaw[0]?.count ?? 0;
-    const pendingOrdersCount = todayStatsRaw[0]?.pendingCount ?? 0;
+    const pendingOrdersCount = operationsStats[0]?.pendingOrderCount ?? 0;
     return {
       todayRevenue,
       revenueComparison: yesterdayRevenue > 0 ? ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100 : null,
@@ -60,7 +61,7 @@ export async function getDashboardKPIs(): Promise<DashboardKPIs> {
       delayedOrdersCount: operationsStats[0]?.delayedOrdersCount ?? 0,
       averageOrderValue: todayOrdersCount > 0 ? Math.round(todayRevenue / todayOrdersCount) : 0,
     };
-  });
+  }, LIVE_ANALYTICS_TTL);
 }
 
 export async function getWeeklyRevenueTrend(): Promise<WeeklyRevenuePoint[]> {
@@ -116,23 +117,26 @@ export async function getRecentOrders(limit = 5): Promise<RecentOrderSummary[]> 
   const restaurantId = await requireTenantPermission("orders", "read");
   if (!restaurantId) return [];
   const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 50) : 5;
-  return tenantCache(`dashboard-recent-orders-${safeLimit}`, restaurantId, async () => {
-    const result = await db.select({
+  const result = await db.select({
       id: orders.id,
       customerName: orders.customerName,
       customerPhone: orders.customerPhone,
-      itemsCount: sql<number>`count(${orderItems.id})::int`,
       totalAmount: orders.totalAmount,
       source: orders.source,
       orderType: orders.orderType,
       status: orders.status,
       orderVersion: orders.orderVersion,
       createdAt: orders.createdAt,
-    }).from(orders).leftJoin(orderItems, eq(orders.id, orderItems.orderId))
-      .where(eq(orders.restaurantId, restaurantId))
-      .groupBy(orders.id).orderBy(desc(orders.createdAt)).limit(safeLimit);
-    return result.map((row) => ({ ...row, createdAt: row.createdAt ?? new Date() }));
-  });
+  }).from(orders)
+      .where(and(eq(orders.restaurantId, restaurantId), isNotNull(orders.createdAt)))
+      .orderBy(desc(orders.createdAt)).limit(safeLimit);
+  const orderIds = result.map((row) => row.id);
+  const itemCounts = orderIds.length ? await db.select({
+    orderId: orderItems.orderId,
+    count: sql<number>`coalesce(sum(${orderItems.quantity}), 0)::int`,
+  }).from(orderItems).where(inArray(orderItems.orderId, orderIds)).groupBy(orderItems.orderId) : [];
+  const itemCountByOrderId = new Map(itemCounts.map((row) => [row.orderId, row.count]));
+  return result.map((row) => ({ ...row, itemsCount: itemCountByOrderId.get(row.id) ?? 0, createdAt: row.createdAt ?? new Date(0) }));
 }
 
 export async function getLowStockAlerts(limit = 5): Promise<LowStockAlert[]> {
@@ -146,16 +150,16 @@ export async function getLowStockAlerts(limit = 5): Promise<LowStockAlert[]> {
   return tenantCache(`dashboard-low-stock-${safeLimit}-${canReadInventory}-${canReadMenu}`, restaurantId, async () => {
     const [lowInventory, unavailableItems] = await Promise.all([
       canReadInventory ? db.select({ id: inventoryItems.id, name: inventoryItems.itemName, stockQuantity: inventoryItems.stockQuantity, unit: inventoryItems.unit, lowStockThreshold: inventoryItems.lowStockThreshold })
-        .from(inventoryItems).where(and(eq(inventoryItems.restaurantId, restaurantId), sql`${inventoryItems.stockQuantity} <= ${inventoryItems.lowStockThreshold}`)).limit(safeLimit) : Promise.resolve([]),
+        .from(inventoryItems).where(and(eq(inventoryItems.restaurantId, restaurantId), sql`${inventoryItems.stockQuantity} <= ${inventoryItems.lowStockThreshold}`)).orderBy(asc(inventoryItems.stockQuantity)).limit(safeLimit) : Promise.resolve([]),
       canReadMenu ? db.select({ id: menuItems.id, name: menuItems.name, isAvailable: menuItems.isAvailable }).from(menuItems)
-        .where(and(eq(menuItems.restaurantId, restaurantId), eq(menuItems.isAvailable, false))).limit(safeLimit) : Promise.resolve([]),
+        .where(and(eq(menuItems.restaurantId, restaurantId), eq(menuItems.isAvailable, false))).orderBy(asc(menuItems.name)).limit(safeLimit) : Promise.resolve([]),
     ]);
     const alerts: LowStockAlert[] = [
       ...lowInventory.map((item) => ({ ...item, isAvailable: true })),
       ...unavailableItems.map((item) => ({ id: item.id, name: item.name, stockQuantity: 0, unit: "N/A", lowStockThreshold: 0, isAvailable: item.isAvailable === true })),
     ];
     return alerts.slice(0, safeLimit);
-  });
+  }, 30);
 }
 
 export async function getOrderSourceDistribution(): Promise<OrderSourceData[]> {

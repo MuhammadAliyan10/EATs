@@ -43,11 +43,12 @@ function UnpaidTable({ initialOrders }: { initialOrders: UnpaidOrder[] }) {
         <div>
           <h3 className="font-bold text-base flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-rose-500" />
-            Unpaid Orders
+            Recent unpaid orders
             <Badge variant="destructive" className="text-xs font-bold">{orders.length}</Badge>
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Total outstanding: <span className="font-bold text-rose-600 dark:text-rose-400">Rs. {totalUnpaid.toLocaleString()}</span>
+            {orders.length === 50 ? "Latest 50 orders · " : `${orders.length} orders · `}
+            Shown total: <span className="font-bold text-rose-600 dark:text-rose-400">Rs. {totalUnpaid.toLocaleString()}</span>
           </p>
         </div>
       </div>
@@ -120,11 +121,12 @@ function LostTable({ orders }: { orders: LostOrder[] }) {
         <div>
           <h3 className="font-bold text-base flex items-center gap-2">
             <XCircle className="w-4 h-4 text-amber-500" />
-            Lost Revenue
+            Cancelled and rejected orders
             <Badge className="text-xs font-bold bg-amber-500 text-white border-0">{orders.length}</Badge>
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Total lost: <span className="font-bold text-amber-600 dark:text-amber-400">Rs. {totalLost.toLocaleString()}</span>
+            {orders.length === 25 ? "Latest 25 orders · " : `${orders.length} orders · `}
+            Shown order value: <span className="font-bold text-amber-600 dark:text-amber-400">Rs. {totalLost.toLocaleString()}</span>
           </p>
         </div>
       </div>

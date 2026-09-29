@@ -2,14 +2,15 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, orderItems, users } from "@/database/schema";
-import { and, gte, lte, eq, sql, desc, inArray, isNotNull, isNull } from "drizzle-orm";
+import { orders, users } from "@/database/schema";
+import { and, gte, lte, eq, ne, notInArray, or, sql, desc, inArray, isNotNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { startOfDay, endOfDay, startOfWeek, endOfWeek, subWeeks, format } from "date-fns";
+import { startOfDay, endOfDay, addDays, differenceInCalendarDays, format, isValid, parseISO } from "date-fns";
 import { registerShifts } from "@/database/schema";
 
 export interface FinancialStats {
+  orderValue: number;
   grossSales: number;
   totalDiscounts: number;
   totalDeliveryFees: number;
@@ -24,31 +25,22 @@ export interface FinancialStats {
   dineInRevenue: number;
   unpaidAmount: number;
   paidAmount: number;
+  cashWithRiders: number;
 }
 
 export interface DailyRevenue {
   date: string;
-  revenue: number;
+  orderValue: number;
+  netSales: number;
+  deliveryFees: number;
   orders: number;
   discounts: number;
-}
-
-export interface WeekComparison {
-  day: string;
-  currentWeek: number;
-  lastWeek: number;
-}
-
-export interface TopItem {
-  itemName: string;
-  totalQuantity: number;
-  totalRevenue: number;
 }
 
 export interface PaymentBreakdown {
   method: string;
   count: number;
-  revenue: number;
+  collected: number;
 }
 
 export interface LostOrder {
@@ -79,7 +71,7 @@ export interface UnpaidOrder {
 
 // ── New: Register Close / Cash Collection ─────────────────────────────────────
 
-/** Cash held by a single rider that has not been collected yet */
+/** Customer cash collected by a rider but not yet handed to the restaurant */
 export interface RiderCashEntry {
   riderId: string;
   riderName: string;
@@ -114,7 +106,7 @@ export interface RegisterCloseData {
   totalCashPaid: number;
   /** Total digital payments confirmed paid (JazzCash, EasyPaisa, Card, Bank) */
   totalDigitalPaid: number;
-  /** Cash currently out with riders (COD paid status = collected_by_rider OR unpaid delivery) */
+  /** Customer cash collected by riders but not yet handed to the restaurant */
   cashWithRiders: number;
   /** Cash taken by waiters at counter (dine-in / pickup, paid = Cash) */
   cashWithWaiters: number;
@@ -133,8 +125,6 @@ export interface RegisterCloseData {
 export interface FinancialSummaryResult {
   stats: FinancialStats;
   dailyRevenue: DailyRevenue[];
-  weekComparison: WeekComparison[];
-  topItems: TopItem[];
   paymentBreakdown: PaymentBreakdown[];
   unpaidOrders: UnpaidOrder[];
   lostOrders: LostOrder[];
@@ -142,7 +132,7 @@ export interface FinancialSummaryResult {
   registerClose: RegisterCloseData;
 }
 
-const ACTIVE_STATUSES = ["pending", "approved", "preparing", "ready_for_pickup", "out_for_delivery", "delivered"] as const;
+const ACTIVE_STATUSES = ["pending", "approved", "preparing", "ready_for_pickup", "delayed", "out_for_delivery", "delivered"] as const;
 const LOST_STATUSES = ["cancelled", "rejected"] as const;
 
 export async function getFinancialSummary(params: {
@@ -154,10 +144,22 @@ export async function getFinancialSummary(params: {
 
   try {
     const now = new Date();
-    const fromDate = params.from
-      ? startOfDay(new Date(params.from))
-      : startOfDay(new Date(now.getFullYear(), now.getMonth(), 1));
-    const toDate = params.to ? endOfDay(new Date(params.to)) : endOfDay(now);
+    const defaultFrom = format(new Date(now.getFullYear(), now.getMonth(), 1), "yyyy-MM-dd");
+    const defaultTo = format(now, "yyyy-MM-dd");
+    const fromValue = params.from ?? defaultFrom;
+    const toValue = params.to ?? defaultTo;
+    const isDateOnly = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && isValid(parseISO(value)) && format(parseISO(value), "yyyy-MM-dd") === value;
+    if (!isDateOnly(fromValue) || !isDateOnly(toValue)) {
+      return { success: false, error: "Choose valid start and end dates." };
+    }
+    const parsedFrom = parseISO(fromValue);
+    const parsedTo = parseISO(toValue);
+    if (parsedFrom > parsedTo) return { success: false, error: "The start date must be on or before the end date." };
+    if (differenceInCalendarDays(parsedTo, parsedFrom) > 365) {
+      return { success: false, error: "Choose a date range of 366 days or less." };
+    }
+    const fromDate = startOfDay(parsedFrom);
+    const toDate = endOfDay(parsedTo);
 
     const rangeCondition = and(
       eq(orders.restaurantId, session.restaurantId),
@@ -167,12 +169,14 @@ export async function getFinancialSummary(params: {
 
     const activeCondition = and(
       rangeCondition,
-      inArray(orders.status, [...ACTIVE_STATUSES])
+      inArray(orders.status, [...ACTIVE_STATUSES]),
+      ne(orders.paymentStatus, "refunded")
     );
 
     // ── Core KPI aggregations (DB does all math) ──────────────────────────────
     const [statsRow] = await db
       .select({
+        orderValue:       sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
         grossSales:       sql<number>`COALESCE(SUM(${orders.subtotal}), 0)`,
         totalDiscounts:   sql<number>`COALESCE(SUM(${orders.discountAmount}), 0)`,
         totalDeliveryFees:sql<number>`COALESCE(SUM(${orders.deliveryFee}), 0)`,
@@ -187,6 +191,7 @@ export async function getFinancialSummary(params: {
         dineInRevenue:    sql<number>`COALESCE(SUM(CASE WHEN ${orders.orderType} = 'dine_in' THEN ${orders.totalAmount} ELSE 0 END), 0)`,
         unpaidAmount:     sql<number>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} = 'unpaid' THEN ${orders.totalAmount} ELSE 0 END), 0)`,
         paidAmount:       sql<number>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} = 'paid' THEN ${orders.totalAmount} ELSE 0 END), 0)`,
+        cashWithRiders:   sql<number>`COALESCE(SUM(CASE WHEN ${orders.paymentStatus} = 'collected_by_rider' AND ${orders.orderType} = 'delivery' AND ${orders.riderId} IS NOT NULL AND ${orders.paymentMethod} IN ('Cash', 'COD') THEN ${orders.totalAmount} ELSE 0 END), 0)`,
       })
       .from(orders)
       .where(activeCondition);
@@ -201,7 +206,9 @@ export async function getFinancialSummary(params: {
     const dailyRevenue = await db
       .select({
         date:      sql<string>`DATE(${orders.createdAt})`,
-        revenue:   sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
+        orderValue:sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
+        netSales:  sql<number>`COALESCE(SUM(${orders.subtotal} - ${orders.discountAmount}), 0)`,
+        deliveryFees:sql<number>`COALESCE(SUM(${orders.deliveryFee}), 0)`,
         orders:    sql<number>`COUNT(${orders.id})`,
         discounts: sql<number>`COALESCE(SUM(${orders.discountAmount}), 0)`,
       })
@@ -210,65 +217,32 @@ export async function getFinancialSummary(params: {
       .groupBy(sql`DATE(${orders.createdAt})`)
       .orderBy(sql`DATE(${orders.createdAt})`);
 
-    // ── Week-over-week comparison (always current 7 days vs prior 7 days) ─────
-    // Uses EXTRACT(ISODOW …) — locale-independent ISO day-of-week (1=Mon … 7=Sun)
-    const currentWeekStart = startOfWeek(now, { weekStartsOn: 1 });
-    const currentWeekEnd   = endOfWeek(now, { weekStartsOn: 1 });
-    const lastWeekStart    = startOfWeek(subWeeks(now, 1), { weekStartsOn: 1 });
-    const lastWeekEnd      = endOfWeek(subWeeks(now, 1), { weekStartsOn: 1 });
-
-    const [currentWeekRows, lastWeekRows] = await Promise.all([
-      db.select({
-        dow:     sql<number>`EXTRACT(ISODOW FROM ${orders.createdAt})`,
-        revenue: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
-      })
-        .from(orders)
-        .where(and(eq(orders.restaurantId, session.restaurantId), gte(orders.createdAt, currentWeekStart), lte(orders.createdAt, currentWeekEnd), inArray(orders.status, [...ACTIVE_STATUSES])))
-        .groupBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`)
-        .orderBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`),
-      db.select({
-        dow:     sql<number>`EXTRACT(ISODOW FROM ${orders.createdAt})`,
-        revenue: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
-      })
-        .from(orders)
-        .where(and(eq(orders.restaurantId, session.restaurantId), gte(orders.createdAt, lastWeekStart), lte(orders.createdAt, lastWeekEnd), inArray(orders.status, [...ACTIVE_STATUSES])))
-        .groupBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`)
-        .orderBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`),
-    ]);
-
-    const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    // ISODOW: 1=Mon … 7=Sun → index = dow - 1
-    const currentMap = new Map(currentWeekRows.map(r => [Number(r.dow), Number(r.revenue)]));
-    const lastMap    = new Map(lastWeekRows.map(r => [Number(r.dow), Number(r.revenue)]));
-    const weekComparison: WeekComparison[] = DAY_LABELS.map((day, i) => ({
-      day,
-      currentWeek: currentMap.get(i + 1) ?? 0,
-      lastWeek:    lastMap.get(i + 1)    ?? 0,
-    }));
-
-    // ── Top selling items ──────────────────────────────────────────────────────
-    const topItems = await db
-      .select({
-        itemName:      orderItems.itemName,
-        totalQuantity: sql<number>`SUM(${orderItems.quantity})`,
-        totalRevenue:  sql<number>`SUM(${orderItems.subtotal})`,
-      })
-      .from(orderItems)
-      .innerJoin(orders, eq(orderItems.orderId, orders.id))
-      .where(and(rangeCondition, inArray(orders.status, [...ACTIVE_STATUSES])))
-      .groupBy(orderItems.itemName)
-      .orderBy(desc(sql`SUM(${orderItems.quantity})`))
-      .limit(8);
+    const dailyMap = new Map(dailyRevenue.map((row) => [String(row.date), row]));
+    const completeDailyRevenue: DailyRevenue[] = Array.from(
+      { length: differenceInCalendarDays(parsedTo, parsedFrom) + 1 },
+      (_, index) => {
+        const date = format(addDays(parsedFrom, index), "yyyy-MM-dd");
+        const row = dailyMap.get(date);
+        return {
+          date,
+          orderValue: Number(row?.orderValue ?? 0),
+          netSales: Number(row?.netSales ?? 0),
+          deliveryFees: Number(row?.deliveryFees ?? 0),
+          orders: Number(row?.orders ?? 0),
+          discounts: Number(row?.discounts ?? 0),
+        };
+      }
+    );
 
     // ── Payment method breakdown ───────────────────────────────────────────────
     const paymentBreakdown = await db
       .select({
         method:  orders.paymentMethod,
         count:   sql<number>`COUNT(${orders.id})`,
-        revenue: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
+        collected: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
       })
       .from(orders)
-      .where(activeCondition)
+      .where(and(activeCondition, eq(orders.paymentStatus, "paid")))
       .groupBy(orders.paymentMethod);
 
     // ── Unpaid orders ──────────────────────────────────────────────────────────
@@ -293,7 +267,7 @@ export async function getFinancialSummary(params: {
       .from(orders)
       .leftJoin(ridersAlias,  eq(orders.riderId,  ridersAlias.id))
       .leftJoin(waitersAlias, eq(orders.waiterId, waitersAlias.id))
-      .where(and(eq(orders.restaurantId, session.restaurantId), eq(orders.paymentStatus, "unpaid"), inArray(orders.status, [...ACTIVE_STATUSES])))
+      .where(and(rangeCondition, eq(orders.paymentStatus, "unpaid"), inArray(orders.status, [...ACTIVE_STATUSES])))
       .orderBy(desc(orders.createdAt))
       .limit(50);
 
@@ -348,7 +322,7 @@ export async function getFinancialSummary(params: {
 
     const totalPaidSales = paymentMethodTotals.reduce((s, r) => s + r.paid, 0);
 
-    // Cash out with riders (COD delivery orders that are unpaid or collected_by_rider)
+    // Cash collected by a rider but not yet handed in.
     const riderCashOrders = alias(users, "riderCashAlias");
     const riderCashRows = await db
       .select({
@@ -366,7 +340,7 @@ export async function getFinancialSummary(params: {
         isNotNull(orders.riderId),
         eq(orders.orderType, "delivery"),
         inArray(orders.paymentMethod, [...CASH_METHODS]),
-        eq(orders.paymentStatus, "unpaid")          // rider has not handed cash in yet
+        eq(orders.paymentStatus, "collected_by_rider")
       ))
       .orderBy(orders.riderId);
 
@@ -437,12 +411,16 @@ export async function getFinancialSummary(params: {
     const waiterCash = [...waiterMap.values()];
     const cashWithWaiters = waiterCash.reduce((s, w) => s + w.totalCash, 0);
 
-    // Credit (unpaid, non-cash) — customers who said "will pay tomorrow"
-    const unpaidCreditOrders = (unpaidOrders as UnpaidOrder[]).filter(
-      o => !( (CASH_METHODS as readonly string[]).includes(o.paymentMethod) )
-        || o.orderType === "dine_in"   // dine-in COD tabs are credit
-    );
-    const totalUnpaidCredit = unpaidCreditOrders.reduce((s, o) => s + o.totalAmount, 0);
+    // Outstanding credit is unpaid non-cash orders, plus dine-in tabs.
+    const [unpaidCreditRow] = await db
+      .select({ total: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)` })
+      .from(orders)
+      .where(and(
+        activeCondition,
+        eq(orders.paymentStatus, "unpaid"),
+        or(notInArray(orders.paymentMethod, [...CASH_METHODS]), eq(orders.orderType, "dine_in"))
+      ));
+    const totalUnpaidCredit = Number(unpaidCreditRow?.total ?? 0);
 
     // ── Lost orders ────────────────────────────────────────────────────────────
     const lostOrders = await db
@@ -465,6 +443,7 @@ export async function getFinancialSummary(params: {
       success: true,
       data: {
         stats: {
+          orderValue:        Number(statsRow.orderValue),
           grossSales:        Number(statsRow.grossSales),
           totalDiscounts:    Number(statsRow.totalDiscounts),
           totalDeliveryFees: Number(statsRow.totalDeliveryFees),
@@ -479,23 +458,13 @@ export async function getFinancialSummary(params: {
           dineInRevenue:     Number(statsRow.dineInRevenue),
           unpaidAmount:      Number(statsRow.unpaidAmount),
           paidAmount:        Number(statsRow.paidAmount),
+          cashWithRiders:    Number(statsRow.cashWithRiders),
         },
-        dailyRevenue: dailyRevenue.map(r => ({
-          date:      String(r.date),
-          revenue:   Number(r.revenue),
-          orders:    Number(r.orders),
-          discounts: Number(r.discounts),
-        })),
-        weekComparison,
-        topItems: topItems.map(r => ({
-          itemName:      String(r.itemName),
-          totalQuantity: Number(r.totalQuantity),
-          totalRevenue:  Number(r.totalRevenue),
-        })),
+        dailyRevenue: completeDailyRevenue,
         paymentBreakdown: paymentBreakdown.map(r => ({
           method:  String(r.method),
           count:   Number(r.count),
-          revenue: Number(r.revenue),
+          collected: Number(r.collected),
         })),
         unpaidOrders:  unpaidOrders  as UnpaidOrder[],
         lostOrders:    lostOrders    as LostOrder[],
@@ -509,7 +478,7 @@ export async function getFinancialSummary(params: {
           riderCash,
           waiterCash,
           totalPaidSales,
-          totalUnpaidCredit: Number(statsRow?.unpaidAmount || 0),
+          totalUnpaidCredit,
         },
       },
     };
@@ -656,7 +625,7 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
         .where(and(paidCondition, eq(orders.paymentStatus, "paid")))
         .groupBy(orders.paymentMethod),
 
-      // 2. Cash out with riders (delivery COD not yet collected)
+      // 2. Cash collected by riders, awaiting handover to the restaurant.
       db.select({
         riderId:       orders.riderId,
         riderName:     riderCashAlias.name,
@@ -672,7 +641,7 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
           isNotNull(orders.riderId),
           eq(orders.orderType, "delivery"),
           inArray(orders.paymentMethod, [...CASH_METHODS]),
-          eq(orders.paymentStatus, "unpaid")
+          eq(orders.paymentStatus, "collected_by_rider")
         ))
         .orderBy(orders.riderId),
 

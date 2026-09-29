@@ -1,5 +1,3 @@
-"use client";
-
 import { AlertTriangle, PackageOpen } from "lucide-react";
 import {
   Card,
@@ -13,26 +11,27 @@ import type { LowStockAlert } from "@/types/analytics";
 
 interface LowStockWidgetProps {
   data: LowStockAlert[];
+  emptyMessage: string;
 }
 
-export function LowStockWidget({ data }: LowStockWidgetProps) {
+export function LowStockWidget({ data, emptyMessage }: LowStockWidgetProps) {
   return (
     <Card className="h-full flex flex-col shadow-sm border-border">
       <CardHeader className="pb-4">
         <CardTitle className="text-base font-semibold flex items-center gap-2">
           <AlertTriangle className="h-4 w-4 text-amber-500" />
-          Inventory Alerts
+          Needs attention
         </CardTitle>
         <CardDescription className="text-xs">
-          Low stock & unavailable items
+          Low supplies and unavailable menu items
         </CardDescription>
       </CardHeader>
       <CardContent className="flex-1 overflow-auto">
         {data.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-center">
             <PackageOpen className="h-8 w-8 text-muted-foreground/40 mb-3" />
-            <p className="text-sm font-medium text-muted-foreground">Inventory is healthy</p>
-            <p className="text-xs text-muted-foreground/70 mt-1">No items are running low.</p>
+            <p className="text-sm font-medium text-muted-foreground">No alerts</p>
+            <p className="mt-1 text-xs text-muted-foreground/70">{emptyMessage}</p>
           </div>
         ) : (
           <div className="space-y-4">
@@ -50,7 +49,7 @@ export function LowStockWidget({ data }: LowStockWidgetProps) {
                     variant={is86d ? "destructive" : "outline"}
                     className={!is86d ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/30 dark:text-amber-400 dark:border-amber-800" : ""}
                   >
-                    {is86d ? "86'd (Disabled)" : "Low Stock"}
+                    {is86d ? "Unavailable" : "Low stock"}
                   </Badge>
                 </div>
               );

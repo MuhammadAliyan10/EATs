@@ -80,7 +80,7 @@ export async function toggleStoreStatus(isOpen: boolean) {
 export async function pauseStoreFor(minutes: number) {
   const session = await requireRole(["admin"]);
   if (!session.restaurantId) return { success: false, error: "No restaurant context." };
-  if (![15, 30, 60, 120].includes(minutes)) return { success: false, error: "Choose a supported pause duration." };
+  if (![10, 30].includes(minutes)) return { success: false, error: "Choose a 10 or 30 minute pause." };
   try {
     const until = new Date(Date.now() + minutes * 60_000).toISOString();
     await db.insert(tenantSettings).values({

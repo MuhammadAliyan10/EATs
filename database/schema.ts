@@ -562,6 +562,7 @@ export const orders = pgTable(
   },
   (table) => ({
     tenantIdx:        index("orders_tenant_idx").on(table.restaurantId),
+    tenantCreatedIdx: index("orders_tenant_created_idx").on(table.restaurantId, table.createdAt),
     tenantStatusCreatedIdx: index("orders_tenant_status_created_idx").on(table.restaurantId, table.status, table.createdAt),
     statusIdx:        index("orders_status_idx").on(table.status),
     orderTypeIdx:     index("orders_order_type_idx").on(table.orderType),
@@ -766,6 +767,7 @@ export const tenantBillingLedgerRelations = relations(tenantBillingLedger, ({ on
 
 export const usersRelations = relations(users, ({ many, one }) => ({
   customerOrders:      many(orders, { relationName: "customerOrders" }),
+  createdOrders:       many(orders, { relationName: "orderCreators" }),
   assignedDeliveries:  many(orders, { relationName: "riderDeliveries" }),
   waitedOrders:        many(orders, { relationName: "waiterOrders" }),
   riderProfile:        one(riderProfiles, { fields: [users.id], references: [riderProfiles.userId] }),
@@ -832,6 +834,7 @@ export const itemAddOnsRelations = relations(itemAddOns, ({ one }) => ({
 export const ordersRelations = relations(orders, ({ one, many }) => ({
   restaurant: one(restaurants, { fields: [orders.restaurantId], references: [restaurants.id] }),
   customer:   one(users, { fields: [orders.customerId], references: [users.id], relationName: "customerOrders" }),
+  creator:    one(users, { fields: [orders.createdById], references: [users.id], relationName: "orderCreators" }),
   rider:      one(users, { fields: [orders.riderId],    references: [users.id], relationName: "riderDeliveries" }),
   waiter:     one(users, { fields: [orders.waiterId],   references: [users.id], relationName: "waiterOrders" }),
   table:      one(restaurantTables, { fields: [orders.tableId], references: [restaurantTables.id] }),

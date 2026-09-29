@@ -15,13 +15,7 @@ import { createManualOrder, getStaffWaiters, addItemsToExistingOrder, LiveOrder 
 import { getTablesWithStatus } from "@/server/actions/tables";
 import { buildAndPrintKOTFromData } from "@/components/features/admin/orders/print-invoice-button";
 import { Trash2 } from "lucide-react";
-import {
-  deals as dealsTable,
-  dealSlots as dealSlotsTable,
-  menuItems as menuItemsTable,
-  itemVariants as itemVariantsTable,
-  categories as categoriesTable,
-} from "@/database/schema";
+import { itemVariants as itemVariantsTable, menuItems as menuItemsTable } from "@/database/schema";
 import type { InferSelectModel } from "drizzle-orm";
 import Image from "next/image";
 import { z } from "zod";
@@ -34,37 +28,23 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
 
-// ── Strictly typed POS deal shapes (built from Drizzle $inferSelect) ─────────────
-// Variant row (item_variants table)
-type PosSlotVariant = Pick<InferSelectModel<typeof itemVariantsTable>, "id" | "name" | "price" | "isAvailable">;
+// Derive the POS deal shapes from the server action's typed Drizzle result.
+type PublicDealsResult = Awaited<ReturnType<typeof getPublicDeals>>;
+type PosPublicDeal = Extract<PublicDealsResult, { data: unknown }>["data"][number];
+type PosDealSlot = PosPublicDeal["slots"][number];
+type PosSlotVariant = InferSelectModel<typeof itemVariantsTable>;
+type PosSlotMenuItem = NonNullable<NonNullable<PosDealSlot["category"]>["menuItems"]>[number];
 
-// A menu item inside a category for a dynamic deal slot
-type PosSlotMenuItem = Pick<InferSelectModel<typeof menuItemsTable>, "id" | "name" | "basePrice" | "imageUrl"> & {
-  variants?: PosSlotVariant[] | null;
-};
+type PosMenuItem = InferSelectModel<typeof menuItemsTable>;
+const MANUAL_ORDER_TYPES = ["delivery", "pickup", "dine_in"] as const;
+const PAYMENT_METHODS = ["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"] as const;
+type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+const isManualOrderType = (value: string): value is ManualOrderFormValues["orderType"] => MANUAL_ORDER_TYPES.some(option => option === value);
+const isPaymentMethod = (value: string): value is PaymentMethod => PAYMENT_METHODS.some(option => option === value);
 
-// A deal slot row with its eager-loaded relations
-type PosDealSlot = Pick<
-  InferSelectModel<typeof dealSlotsTable>,
-  | "id" | "slotName" | "quantity" | "menuItemId" | "categoryId"
-  | "requiredVariantName" | "isTextOnly" | "fallbackDisplayName" | "fallbackUnitPrice"
-> & {
-  menuItem?: (Pick<InferSelectModel<typeof menuItemsTable>, "id" | "name" | "basePrice" | "imageUrl"> & {
-    variants?: PosSlotVariant[] | null;
-  }) | null;
-  category?: (Pick<InferSelectModel<typeof categoriesTable>, "id" | "name"> & {
-    menuItems?: PosSlotMenuItem[] | null;
-  }) | null;
-};
-
-// A full deal row with its slot relations
-type PosPublicDeal = Pick<
-  InferSelectModel<typeof dealsTable>,
-  | "id" | "name" | "description" | "imageUrl" | "dealType" | "eventLabel"
-  | "originalPrice" | "dealPrice" | "validFrom" | "validUntil" | "isActive"
-> & {
-  slots: PosDealSlot[];
-};
+function hasAddOnName(value: unknown): value is { name: string } {
+  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string";
+}
 
 const manualOrderSchema = z.object({
   orderType: z.enum(["delivery", "pickup", "dine_in"]),
@@ -72,21 +52,21 @@ const manualOrderSchema = z.object({
     (val) => !val || val.trim() === "" || /^(03|923|\+923)[0-9]{9}$/.test(val.trim().replace(/\s+/g, '')),
     { message: "Phone must be in format 03XXXXXXXXX or 923XXXXXXXXX" }
   ),
-  customerName: z.string().optional(),
-  deliveryAddress: z.string().optional(),
-  deliveryNotes: z.string().optional(),
-  tableNumber: z.string().optional(),
-  tableId: z.string().optional(),
-  waiterId: z.string().optional().nullable(),
-  deliveryFee: z.number().default(0),
-  discountAmount: z.number().default(0),
-  paymentMethod: z.enum(["COD", "Cash", "Card", "JazzCash", "EasyPaisa"]).default("Cash"),
+  customerName: z.string().trim().max(120).optional(),
+  deliveryAddress: z.string().trim().max(1000).optional(),
+  deliveryNotes: z.string().trim().max(1000).optional(),
+  tableNumber: z.string().trim().max(20).optional(),
+  tableId: z.string().uuid().optional(),
+  waiterId: z.string().uuid().optional().nullable(),
+  deliveryFee: z.number().int().min(0).max(10_000_000).default(0),
+  discountAmount: z.number().int().min(0).max(10_000_000).default(0),
+  paymentMethod: z.enum(["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"]).default("Cash"),
   paymentStatus: z.enum(["paid", "unpaid"]).default("unpaid"),
   items: z.array(z.object({
     menuItemId: z.string(),
-    variantId: z.string().optional().nullable(),
-    quantity: z.number().min(1),
-    selectedAddOns: z.array(z.string()).optional(),
+    variantId: z.string().uuid().optional().nullable(),
+    quantity: z.number().int().min(1).max(100),
+    selectedAddOns: z.array(z.string().uuid()).max(20).refine(ids => new Set(ids).size === ids.length, "An extra can only be selected once.").optional(),
     specialInstructions: z.string().optional(),
     dealSelections: z.array(z.object({
       slotIndex: z.number(),
@@ -97,7 +77,7 @@ const manualOrderSchema = z.object({
       variantId: z.string().optional(),
       variantName: z.string().optional(),
       quantity: z.number(),
-    })).optional().nullable(),
+    })).max(30).optional().nullable(),
     name: z.string().optional(),
     imageUrl: z.string().optional().nullable(),
     variantName: z.string().optional(),
@@ -149,6 +129,7 @@ const generateItemHash = (menuItemId: string, variantId?: string | null, addOns:
 
 export function ManualOrderDialog({ children, existingOrder, defaultTableId, defaultTableNumber }: { children: React.ReactNode; existingOrder?: LiveOrder; defaultTableId?: string; defaultTableNumber?: string }) {
   const [isOpen, setIsOpen] = useState(false);
+  const createIdempotencyKey = useRef<string | null>(null);
   const queryClient = useQueryClient();
   const session = useSession();
   const isManagerEditingLateStage = !!(
@@ -209,13 +190,13 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     : (session?.permissions?.maxDiscountPercentage ?? 0);
   
   // Item Config Modal State
-  const [configItem, setConfigItem] = useState<any | null>(null);
+  const [configItem, setConfigItem] = useState<PosMenuItem | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<string | null>(null);
   const [selectedAddOns, setSelectedAddOns] = useState<Set<string>>(new Set());
   const [itemSpecialInstructions, setItemSpecialInstructions] = useState("");
 
   // Deal Config State
-  const [configDeal, setConfigDeal] = useState<any | null>(null);
+  const [configDeal, setConfigDeal] = useState<PosPublicDeal | null>(null);
   // Cash tendered calculator state
   const [cashTendered, setCashTendered] = useState<string>("");
   const [dealSlotSelections, setDealSlotSelections] = useState<Record<string, { menuItemId: string; name: string; variantId: string | null; variantName: string | null }>>({});
@@ -292,7 +273,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       }
 
       form.reset({
-        orderType: (existingOrder.orderType as any) || "dine_in",
+        orderType: isManualOrderType(existingOrder.orderType) ? existingOrder.orderType : "dine_in",
         customerName: existingOrder.customerName || "",
         customerPhone: formattedPhone,
         deliveryAddress: existingOrder.deliveryAddress || "",
@@ -301,10 +282,11 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         waiterId: existingOrder.waiterId || "",
         deliveryFee: existingOrder.deliveryFee ?? 50,
         discountAmount: existingOrder.discountAmount ?? 0,
-        paymentMethod: "Cash",
-        paymentStatus: "unpaid",
+        paymentMethod: isPaymentMethod(existingOrder.paymentMethod) ? existingOrder.paymentMethod : "Cash",
+        paymentStatus: existingOrder.paymentStatus === "paid" ? "paid" : "unpaid",
         items: [],
       });
+      setDiscountType("flat");
       setItemsToRemove(new Set());
     } else {
       form.reset({
@@ -327,47 +309,54 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
 
   // Data Fetching
   const { data: menuData, isLoading: isMenuLoading } = useQuery({
-    queryKey: ["pos-menu"],
+    queryKey: ["pos-menu", session?.restaurantId],
     queryFn: async () => {
       const res = await getPOSMenuData();
       if (!res.success) throw new Error(res.error);
       return res.data;
     },
+    enabled: isOpen,
     staleTime: 5 * 60 * 1000,
   });
 
   const { data: dealsData, isLoading: isDealsLoading } = useQuery({
-    queryKey: ["pos-deals"],
+    queryKey: ["pos-deals", session?.restaurantId],
     queryFn: async () => {
       const res = await getPublicDeals();
-      if (!res.success) throw new Error(res.error);
-      return (res as any).data as any[];
+      if (!res.success || !("data" in res)) throw new Error("error" in res ? res.error : "Failed to load deals");
+      return res.data;
     },
+    enabled: isOpen,
     staleTime: 1000 * 60 * 5,
   });
 
   const { data: staffWaiters, isLoading: isStaffLoading } = useQuery({
-    queryKey: ["pos-staff"],
+    queryKey: ["pos-staff", session?.restaurantId],
     queryFn: async () => {
       const res = await getStaffWaiters();
       if (!res.success) throw new Error(res.error);
       return res.data;
     },
+    enabled: isOpen,
     staleTime: 1000 * 60 * 5,
   });
 
   const { data: tablesData, isLoading: isTablesLoading } = useQuery({
-    queryKey: ["pos-tables"],
+    queryKey: ["pos-tables", session?.restaurantId],
     queryFn: async () => {
       const res = await getTablesWithStatus();
       if (!res.success) throw new Error(res.error);
       return res.data;
     },
+    enabled: isOpen,
     staleTime: 1000 * 60 * 5,
   });
 
   // Derived Values
   const deferredSearchQuery = useDeferredValue(searchQuery);
+
+  const getAvailableVariants = (menuItemId: string): PosSlotVariant[] =>
+    menuData?.variants.filter(variant => variant.menuItemId === menuItemId) ?? [];
 
   const filteredItems = useMemo(() => {
     if (!menuData) return [];
@@ -387,7 +376,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
 
   const items = form.watch("items");
   const newItemsSubtotal = items.reduce((acc, item) => acc + (item.totalPrice || 0), 0);
-  const existingItemsSubtotal = existingOrder ? (existingOrder.items || []).reduce((acc: number, item: any) => itemsToRemove.has(item.id) ? acc : acc + (item.subtotal || 0), 0) : 0;
+  const existingItemsSubtotal = existingOrder ? existingOrder.items.reduce((acc, item) => itemsToRemove.has(item.id) ? acc : acc + item.subtotal, 0) : 0;
   const subtotal = newItemsSubtotal + existingItemsSubtotal;
   
   const calculatedDiscount = discountType === "percent" ? Math.round((subtotal * Math.min(discountAmount || 0, 100)) / 100) : Math.round(discountAmount || 0);
@@ -426,7 +415,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   };
 
   // Handlers
-  const openItemConfig = (item: any) => {
+  const openItemConfig = (item: PosMenuItem) => {
     const itemVariants = menuData?.variants.filter(v => v.menuItemId === item.id) || [];
     setConfigItem(item);
     setSelectedVariant(itemVariants.length > 0 ? itemVariants[0].id : null);
@@ -447,7 +436,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       // Fixed menu item slot
       if (slot.menuItemId && !slot.categoryId && slot.menuItem) {
         const required = slot.requiredVariantName?.trim().toLowerCase();
-        const allVariants: PosSlotVariant[] = slot.menuItem.variants ?? [];
+        const allVariants: PosSlotVariant[] = getAvailableVariants(slot.menuItem.id);
         const filteredVariants = required
           ? allVariants.filter((v) => v.name.trim().toLowerCase() === required)
           : allVariants;
@@ -478,7 +467,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         const categoryItems: PosSlotMenuItem[] = slot.category?.menuItems ?? [];
         const dynamicItems = categoryItems.filter((mi) => {
           if (!required) return true;
-          return (mi.variants ?? []).some(
+          return getAvailableVariants(mi.id).some(
             (v) => v.name.toLowerCase() === required
           );
         });
@@ -486,7 +475,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         if (dynamicItems.length === 1) {
           const item = dynamicItems[0];
           const matchedVariant = required
-            ? (item.variants ?? []).find((v) => v.name.trim().toLowerCase() === required)
+            ? getAvailableVariants(item.id).find((v) => v.name.trim().toLowerCase() === required)
             : undefined;
           autoSelections[slot.id] = {
             menuItemId: item.id,
@@ -501,9 +490,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     setDealQuantity(1);
   };
 
-  const addDealToCart = (deal: any) => {
+  const addDealToCart = (deal: PosPublicDeal) => {
     // Build dealSelections JSONB array
-    const dealSelectionsArray = deal.slots.map((slot: any, slotIndex: number) => {
+    const dealSelectionsArray = deal.slots.map((slot, slotIndex) => {
       const sel = dealSlotSelections[slot.id];
       
       // Fixed Text slots - auto-included without user selection
@@ -553,7 +542,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       }
     });
 
-    const slotSummary = deal.slots.map((slot: any) => {
+    const slotSummary = deal.slots.map((slot) => {
       // Fixed Text slots are auto-included
       if (slot.isTextOnly || (!slot.menuItemId && !slot.categoryId)) {
         return `${slot.quantity}x ${slot.fallbackDisplayName || slot.slotName}`;
@@ -681,11 +670,15 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         return;
       }
       
+      let wasDuplicate = false;
       try {
         if (existingOrder) {
           const payload = {
             orderId: existingOrder.id,
             currentVersion: existingOrder.orderVersion,
+            deliveryAddress: data.deliveryAddress,
+            deliveryFee: appliedDeliveryFee,
+            discountAmount: calculatedDiscount,
             items: data.items.map(c => ({
               menuItemId: c.menuItemId,
               name: c.name,
@@ -703,6 +696,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         } else {
           const payload = {
             ...data,
+            idempotencyKey: createIdempotencyKey.current ?? (createIdempotencyKey.current = crypto.randomUUID()),
             deliveryFee: appliedDeliveryFee,
             discountAmount: calculatedDiscount,
             items: data.items.map(c => ({
@@ -720,9 +714,10 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
           
           const res = await createManualOrder(payload);
           if (!res.success) throw new Error(res.error);
+          wasDuplicate = res.duplicate === true;
 
           // Build minimal order object for printing
-          if (res.orderId) {
+          if (res.orderId && !wasDuplicate) {
             const printOrder = {
               id: res.orderId,
               orderType: payload.orderType,
@@ -739,7 +734,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
               items: payload.items.map(i => ({
                 quantity: i.quantity,
                 itemName: i.name || "Item",
-                variantName: (i as any).variantName,
+                variantName: i.variantName,
                 subtotal: (i.unitPrice||0)*i.quantity,
                 specialInstructions: i.specialInstructions,
                 selectedAddOns: (i.selectedAddOns || []).map(id => {
@@ -756,10 +751,11 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         }
         
         setIsOpen(false);
+        createIdempotencyKey.current = null;
         form.reset();
         setCashTendered("");
         setItemsToRemove(new Set());
-        queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+        queryClient.invalidateQueries({ queryKey: ["live-orders", session?.restaurantId] });
 
         const added = data.items.length;
         const removed = itemsToRemove.size;
@@ -768,11 +764,11 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
               added > 0 && `${added} item${added !== 1 ? "s" : ""} added`,
               removed > 0 && `${removed} item${removed !== 1 ? "s" : ""} removed`,
             ].filter(Boolean).join(", ") + " — Order Updated"
-          : "Order Placed Successfully";
+          : wasDuplicate ? "This order was already placed" : "Order Placed Successfully";
 
         toast.success(msg, { duration: 5000 });
-      } catch (err: any) {
-        toast.error(err.message || "Failed to update order");
+      } catch (err: unknown) {
+        toast.error(err instanceof Error ? err.message : "Failed to update order");
       }
   };
 
@@ -834,7 +830,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
               <form onSubmit={form.handleSubmit(onSubmit)} className="h-full flex flex-col">
                 <div className="flex-1 p-3 overflow-y-auto">
                 <div className="mb-2">
-                  <Tabs value={orderType} onValueChange={(v) => form.setValue("orderType", v as any)}>
+                  <Tabs value={orderType} onValueChange={(value) => { if (isManualOrderType(value)) form.setValue("orderType", value); }}>
                     <TabsList className="w-full justify-start h-auto p-0 bg-transparent rounded-none border-b">
                       {existingOrder ? (
                         // For existing orders: show the actual order type label but don't allow switching
@@ -1069,8 +1065,8 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                             <div className="flex-1">
                               <div className="font-bold text-sm">{item.itemName}</div>
                               {item.variantName && <div className="text-xs text-muted-foreground">{item.variantName}</div>}
-                              {Array.isArray(item.selectedAddOns) && item.selectedAddOns.map((a: any, i) => (
-                                <div key={i} className="text-xs text-muted-foreground">+ {a.name || ""}</div>
+                              {Array.isArray(item.selectedAddOns) && item.selectedAddOns.filter(hasAddOnName).map((addOn, index) => (
+                                <div key={index} className="text-xs text-muted-foreground">+ {addOn.name}</div>
                               ))}
                               {item.specialInstructions && !item.specialInstructions.startsWith("[DEAL:") && (
                                 <div className="text-[11px] text-amber-600 font-semibold mt-0.5">⚠️ {item.specialInstructions}</div>
@@ -1299,9 +1295,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                       <Label className="text-xs">Payment Method</Label>
                       <Select 
                         value={paymentMethod} 
-                        onValueChange={(val: any) => form.setValue("paymentMethod", val)}
+                        onValueChange={(value) => { if (isPaymentMethod(value)) form.setValue("paymentMethod", value); }}
                       >
-                        <SelectTrigger className="h-10 w-full bg-background shadow-none">
+                        <SelectTrigger disabled={!!existingOrder} className="h-10 w-full bg-background shadow-none">
                           <SelectValue placeholder="Payment Method" />
                         </SelectTrigger>
                         <SelectContent>
@@ -1310,14 +1306,15 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                           <SelectItem value="JazzCash">JazzCash</SelectItem>
                           <SelectItem value="EasyPaisa">EasyPaisa</SelectItem>
                           {orderType === "delivery" && <SelectItem value="COD">COD</SelectItem>}
+                          <SelectItem value="Bank">Bank</SelectItem>
                         </SelectContent>
                       </Select>
                    </div>
                    <div className="space-y-1">
                       <Label className="text-xs">Status</Label>
                       <div className="flex gap-1 h-9 bg-muted p-1">
-                         <Button type="button" variant={paymentStatus === "unpaid" ? "destructive" : "ghost"} className="flex-1 h-full text-xs" onClick={() => form.setValue("paymentStatus", "unpaid")}>Unpaid</Button>
-                         <Button type="button" variant={paymentStatus === "paid" ? "default" : "ghost"} className="flex-1 h-full text-xs" onClick={() => form.setValue("paymentStatus", "paid")}>Paid</Button>
+                         <Button type="button" disabled={!!existingOrder} variant={paymentStatus === "unpaid" ? "destructive" : "ghost"} className="flex-1 h-full text-xs" onClick={() => form.setValue("paymentStatus", "unpaid")}>Unpaid</Button>
+                         <Button type="button" disabled={!!existingOrder} variant={paymentStatus === "paid" ? "default" : "ghost"} className="flex-1 h-full text-xs" onClick={() => form.setValue("paymentStatus", "paid")}>Paid</Button>
                       </div>
                    </div>
                 </div>
@@ -1499,7 +1496,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                 {/* Deal list or deal slot builder */}
                 {!isDealsLoading && dealsData && dealsData.length > 0 && !configDeal && (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-20">
-                    {dealsData.map((deal: any) => (
+                    {dealsData.map((deal) => (
                       <button
                         key={deal.id}
                         type="button"
@@ -1553,18 +1550,19 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                       </div>
                     </div>
 
-                    {configDeal.slots.map((slot: any, slotIdx: number) => {
+                    {configDeal.slots.map((slot, slotIdx) => {
                       const isFixed = !!slot.menuItemId && !slot.categoryId;
                       const isDynamic = !!slot.categoryId;
                       const isFixedText = slot.isTextOnly || (!slot.menuItemId && !slot.categoryId);
 
                       // For dynamic slots, filter available items using exact matching
+                      const requiredVariantName = slot.requiredVariantName;
+                      const fixedMenuItem = slot.menuItem;
+                      const fixedMenuVariants = fixedMenuItem ? getAvailableVariants(fixedMenuItem.id) : [];
                       const dynamicItems = isDynamic
-                        ? (slot.category?.menuItems || []).filter((mi: any) => {
-                            if (!slot.requiredVariantName) return true;
-                            return (mi.variants || []).some((v: any) =>
-                              v.name.toLowerCase() === slot.requiredVariantName.toLowerCase()
-                            );
+                        ? (slot.category?.menuItems || []).filter((mi) => {
+                            if (!requiredVariantName) return true;
+                            return getAvailableVariants(mi.id).some(variant => variant.name.toLowerCase() === requiredVariantName.toLowerCase());
                           })
                         : [];
 
@@ -1610,45 +1608,45 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                             </Label>
                           </div>
 
-                          {isFixed && slot.menuItem && (
+                          {isFixed && fixedMenuItem && (
                             <div
-                              className={`flex flex-col border transition-all rounded-none ${currentSelection?.menuItemId === slot.menuItem.id && (!slot.menuItem.variants?.length || currentSelection?.variantId) ? "border-primary bg-primary/5" : "border-border"}`}
+                              className={`flex flex-col border transition-all rounded-none ${currentSelection?.menuItemId === fixedMenuItem.id && (!fixedMenuVariants.length || currentSelection?.variantId) ? "border-primary bg-primary/5" : "border-border"}`}
                             >
                               <div 
                                 className="flex items-center gap-3 p-3 cursor-pointer"
                                 onClick={() => {
-                                  if (!slot.menuItem.variants?.length) {
+                                  if (!fixedMenuVariants.length) {
                                     setDealSlotSelections(prev => ({
                                       ...prev,
-                                      [slot.id]: { menuItemId: slot.menuItem.id, name: slot.menuItem.name, variantId: null, variantName: null }
+                                      [slot.id]: { menuItemId: fixedMenuItem.id, name: fixedMenuItem.name, variantId: null, variantName: null }
                                     }));
                                   }
                                 }}
                               >
-                                {slot.menuItem.imageUrl && (
+                                {fixedMenuItem.imageUrl && (
                                   <div className="w-12 h-12 relative shrink-0">
-                                    <Image src={slot.menuItem.imageUrl as string} alt={slot.menuItem.name} fill className="object-cover rounded" sizes="48px" />
+                                    <Image src={fixedMenuItem.imageUrl as string} alt={fixedMenuItem.name} fill className="object-cover rounded" sizes="48px" />
                                   </div>
                                 )}
                                 <div className="flex-1">
-                                  <p className="font-semibold text-sm">{slot.menuItem.name}</p>
-                                  {(!slot.menuItem.variants || slot.menuItem.variants.length === 0) && (
+                                  <p className="font-semibold text-sm">{fixedMenuItem.name}</p>
+                                  {(fixedMenuVariants.length === 0) && (
                                     <p className="text-xs text-muted-foreground mt-1">Included in deal</p>
                                   )}
                                 </div>
-                                {currentSelection?.menuItemId === slot.menuItem.id && (!slot.menuItem.variants?.length || currentSelection?.variantId) && (
+                                {currentSelection?.menuItemId === fixedMenuItem.id && (!fixedMenuVariants.length || currentSelection?.variantId) && (
                                   <Check className="w-4 h-4 text-primary shrink-0" />
                                 )}
-                                {currentSelection?.menuItemId === slot.menuItem.id && slot.menuItem.variants?.length > 0 && !currentSelection?.variantId && (
+                                {currentSelection?.menuItemId === fixedMenuItem.id && (fixedMenuVariants.length ?? 0) > 0 && !currentSelection?.variantId && (
                                   <span className="text-[10px] font-bold text-amber-500 uppercase tracking-wider shrink-0">Pick flavor</span>
                                 )}
                               </div>
                               
-                              {slot.menuItem.variants && slot.menuItem.variants.length > 0 && (() => {
+                              {fixedMenuVariants.length > 0 && (() => {
                                 const requiredFilter = slot.requiredVariantName?.trim().toLowerCase();
                                 const displayVariants = requiredFilter
-                                  ? (slot.menuItem.variants ?? []).filter((v: PosSlotVariant) => v.name.trim().toLowerCase() === requiredFilter)
-                                  : (slot.menuItem.variants ?? []);
+                                  ? fixedMenuVariants.filter((v: PosSlotVariant) => v.name.trim().toLowerCase() === requiredFilter)
+                                  : fixedMenuVariants;
                                 if (displayVariants.length === 0) return null;
                                 return (
                                   <div className="px-3 pb-3 pt-1 border-t border-border/50 flex flex-wrap gap-1.5 bg-background">
@@ -1663,7 +1661,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                                           type="button"
                                           onClick={() => setDealSlotSelections(prev => ({
                                             ...prev,
-                                            [slot.id]: { menuItemId: slot.menuItem.id, name: slot.menuItem.name, variantId: v.id, variantName: v.name }
+                                            [slot.id]: { menuItemId: fixedMenuItem.id, name: fixedMenuItem.name, variantId: v.id, variantName: v.name }
                                           }))}
                                           className={`text-xs px-3 py-1.5 border font-bold transition-all rounded-none ${variantActive ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:border-primary hover:text-foreground"}`}
                                         >
@@ -1682,16 +1680,15 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                               {dynamicItems.length === 0 && (
                                 <p className="col-span-2 text-xs text-muted-foreground py-3">No matching items found for this slot.</p>
                               )}
-                              {dynamicItems.map((mi: any) => {
-                                const matchingVariants = slot.requiredVariantName
-                                  ? (mi.variants || []).filter((v: any) =>
-                                      v.name.toLowerCase() === slot.requiredVariantName.toLowerCase()
-                                    )
-                                  : mi.variants || [];
+                              {dynamicItems.map((mi) => {
+                                const requiredVariantName = slot.requiredVariantName;
+                                const matchingVariants = requiredVariantName
+                                  ? getAvailableVariants(mi.id).filter(variant => variant.name.toLowerCase() === requiredVariantName.toLowerCase())
+                                  : getAvailableVariants(mi.id);
 
                                 const isSelected = currentSelection?.menuItemId === mi.id;
                                 // All variants to show as buttons (filtered by requiredVariantName only if set)
-                                const allVariants: any[] = mi.variants || [];
+                                const allVariants: PosSlotVariant[] = getAvailableVariants(mi.id);
                                 const displayVariants = slot.requiredVariantName
                                   ? matchingVariants
                                   : allVariants;
@@ -1730,7 +1727,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
 
                                       {displayVariants.length > 0 ? (
                                         <div className="flex flex-wrap gap-1 mt-auto">
-                                          {displayVariants.map((v: any) => {
+                                          {displayVariants.map((v) => {
                                             const variantActive = currentSelection?.menuItemId === mi.id && currentSelection?.variantId === v.id;
                                             return (
                                               <button
@@ -1784,11 +1781,11 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                           if (s.categoryId) {
                             const categoryItems: PosSlotMenuItem[] = s.category?.menuItems ?? [];
                             const resolvedItem = categoryItems.find((item) => item.id === sel.menuItemId);
-                            needsVariant = (resolvedItem?.variants?.length ?? 0) > 0;
+                            needsVariant = !!resolvedItem && getAvailableVariants(resolvedItem.id).length > 0;
                           } else if (s.menuItem) {
                             // For fixed slots, check the FILTERED variant count
                             const reqFilter = s.requiredVariantName?.trim().toLowerCase();
-                            const allVars: PosSlotVariant[] = s.menuItem.variants ?? [];
+                            const allVars = getAvailableVariants(s.menuItem.id);
                             const filtered = reqFilter
                               ? allVars.filter((v) => v.name.trim().toLowerCase() === reqFilter)
                               : allVars;
@@ -1900,7 +1897,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
             </div>
           </div>
           <DialogFooter>
-            <Button onClick={() => addToCart(configItem.id, configItem.name, configItem.basePrice, selectedVariant, Array.from(selectedAddOns), itemSpecialInstructions, configItem.imageUrl)} className="w-full h-12 text-lg rounded-none">
+            <Button onClick={() => { if (configItem) addToCart(configItem.id, configItem.name, configItem.basePrice, selectedVariant, Array.from(selectedAddOns), itemSpecialInstructions, configItem.imageUrl); }} className="w-full h-12 text-lg rounded-none">
               Add to Order
             </Button>
           </DialogFooter>

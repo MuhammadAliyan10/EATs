@@ -1,21 +1,15 @@
-import Link from "next/link";
+import { connection } from "next/server";
 import { Footer } from "@/components/storefront/layout/Footer";
 import { LocationSearchCard } from "@/components/storefront/LocationSearchCard";
 import { TrendingItems } from "@/components/storefront/home/TrendingItems";
 import { CityGrid } from "@/components/storefront/home/CityGrid";
 import { PartnerBanner } from "@/components/storefront/home/PartnerBanner";
 import { Button } from "@/components/ui/button";
-import { MapPin, Sparkles } from "lucide-react";
 import Aurora from "@/components/ui/Aurora";
 import { HoverBorderGradient } from "@/components/ui/hover-border-gradient";
 
 export default async function GlobalLandingPage() {
-  // Mock array for now as requested
-  const activeCities = [
-    { name: "Sillanwali", slug: "sillanwalieats" },
-    { name: "Sargodha", slug: "sargodha" },
-    { name: "Lahore", slug: "lahore" },
-  ];
+  await connection();
 
   return (
     <div className="min-h-screen bg-zinc-50 flex flex-col font-sans selection:bg-primary/30">

@@ -1,13 +1,14 @@
-// components/features/admin/finance/finance-date-filter.tsx
 "use client";
 
-import { useRouter, usePathname } from "next/navigation";
 import { useState, useTransition } from "react";
-import { format } from "date-fns";
-import { CalendarDays, Printer, ChevronRight } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
+import type { DateRange } from "react-day-picker";
+import { CalendarDays, Printer } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
 interface FinanceDateFilterProps {
@@ -16,105 +17,93 @@ interface FinanceDateFilterProps {
 }
 
 const PRESETS = [
-  { key: "today",   label: "Today"   },
-  { key: "week",    label: "7 Days"  },
-  { key: "month",   label: "Month"   },
-  { key: "quarter", label: "Quarter" },
+  { label: "Today", days: 0 },
+  { label: "7 days", days: 6 },
+  { label: "30 days", days: 29 },
+  { label: "This month", days: -1 },
 ] as const;
 
-type PresetKey = typeof PRESETS[number]["key"];
-
 export function FinanceDateFilter({ from, to }: FinanceDateFilterProps) {
-  const router   = useRouter();
+  const router = useRouter();
   const pathname = usePathname();
   const [isPending, startTransition] = useTransition();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [range, setRange] = useState<DateRange | undefined>(() => ({
+    from: from ? parseISO(from) : new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+    to: to ? parseISO(to) : new Date(),
+  }));
 
-  const [dateFrom, setDateFrom] = useState(from ?? "");
-  const [dateTo,   setDateTo  ] = useState(to   ?? "");
-
-  const push = (f: string, t: string) => {
-    const params = new URLSearchParams();
-    if (f) params.set("from", f);
-    if (t) params.set("to",   t);
-    startTransition(() => router.push(`${pathname}?${params.toString()}`));
-  };
-
-  const applyCustom = () => {
-    if (dateFrom && dateTo) push(dateFrom, dateTo);
-  };
-
-  const applyPreset = (preset: PresetKey) => {
-    const now = new Date();
-    const t   = format(now, "yyyy-MM-dd");
-    let   f   = t;
-
-    if (preset === "week") {
-      const d = new Date(now); d.setDate(now.getDate() - 6);
-      f = format(d, "yyyy-MM-dd");
-    } else if (preset === "month") {
-      f = format(new Date(now.getFullYear(), now.getMonth(), 1), "yyyy-MM-dd");
-    } else if (preset === "quarter") {
-      f = format(new Date(now.getFullYear(), now.getMonth() - 2, 1), "yyyy-MM-dd");
+  const pushRange = (start: Date, end: Date) => {
+    if (end < start) {
+      toast.error("The end date must be on or after the start date.");
+      return;
     }
-
-    setDateFrom(f); setDateTo(t);
-    push(f, t);
+    if (differenceInCalendarDays(end, start) > 365) {
+      toast.error("Choose a date range of 366 days or less.");
+      return false;
+    }
+    const query = new URLSearchParams({ from: format(start, "yyyy-MM-dd"), to: format(end, "yyyy-MM-dd") });
+    startTransition(() => router.push(`${pathname}?${query.toString()}`));
+    return true;
   };
+
+  const applyPreset = (days: number) => {
+    const end = new Date();
+    const start = days === -1
+      ? new Date(end.getFullYear(), end.getMonth(), 1)
+      : addDays(end, -days);
+    setRange({ from: start, to: end });
+    pushRange(start, end);
+  };
+
+  const displayRange = range?.from
+    ? range.to
+      ? `${format(range.from, "MMM d")} – ${format(range.to, "MMM d, yyyy")}`
+      : format(range.from, "MMM d, yyyy")
+    : "Choose dates";
 
   return (
-    <div className="flex items-center gap-1.5 bg-muted/40 border border-border/60 px-2 py-1.5">
-      {/* Preset chips */}
-      {PRESETS.map(p => (
-        <Button
-          key={p.key}
-          variant="ghost"
-          size="sm"
-          disabled={isPending}
-          onClick={() => applyPreset(p.key)}
-          className="h-7 px-3 text-xs font-semibold hover:bg-background hover:shadow-sm transition-all"
-        >
-          {p.label}
-        </Button>
-      ))}
-
-      <Separator orientation="vertical" className="h-5 mx-1" />
-
-      {/* Date range inputs */}
-      <div className="flex items-center gap-1.5">
-        <Input
-          type="date"
-          value={dateFrom}
-          onChange={e => setDateFrom(e.target.value)}
-          className="h-7 text-xs w-[120px] border-0 bg-background shadow-sm px-2"
-        />
-        <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-        <Input
-          type="date"
-          value={dateTo}
-          onChange={e => setDateTo(e.target.value)}
-          className="h-7 text-xs w-[120px] border-0 bg-background shadow-sm px-2"
-        />
-        <Button
-          size="sm"
-          disabled={isPending || !dateFrom || !dateTo}
-          onClick={applyCustom}
-          className="h-7 px-3 text-xs gap-1.5"
-        >
-          <CalendarDays className="w-3 h-3" />
-          Apply
-        </Button>
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1 rounded-lg border bg-muted/30 p-1">
+        {PRESETS.map((preset) => (
+          <Button
+            key={preset.label}
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={isPending}
+            onClick={() => applyPreset(preset.days)}
+            className="h-7 px-2.5 text-xs"
+          >
+            {preset.label}
+          </Button>
+        ))}
       </div>
-
-      <Separator orientation="vertical" className="h-5 mx-1" />
-
-      {/* Print */}
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => window.print()}
-        className="h-7 px-3 text-xs gap-1.5 hover:bg-background hover:shadow-sm transition-all"
-      >
-        <Printer className="w-3 h-3" />
+      <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="outline" size="sm" className="h-9 max-w-[260px] justify-start gap-2 px-3 font-medium" disabled={isPending}>
+            <CalendarDays className="h-4 w-4 shrink-0 text-primary" />
+            <span className="truncate">{displayRange}</span>
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="w-auto p-0">
+          <Calendar
+            mode="range"
+            selected={range}
+            onSelect={(nextRange) => {
+              setRange(nextRange);
+              if (nextRange?.from && nextRange.to) {
+                if (pushRange(nextRange.from, nextRange.to)) setPickerOpen(false);
+              }
+            }}
+            disabled={{ after: new Date() }}
+            numberOfMonths={2}
+            autoFocus
+          />
+        </PopoverContent>
+      </Popover>
+      <Button type="button" variant="ghost" size="sm" onClick={() => window.print()} className={cn("h-9 gap-2 px-3", isPending && "opacity-60")}>
+        <Printer className="h-4 w-4" />
         Print
       </Button>
     </div>

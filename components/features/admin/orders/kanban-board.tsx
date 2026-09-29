@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient, focusManager } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
   DragOverlay,
@@ -70,32 +70,39 @@ function KanbanSkeleton({ columns }: { columns: OrderStatus[] }) {
 
 interface LiveOrdersBoardProps {
   role: "admin" | "manager" | "kitchen" | "cashier";
+  restaurantId: string;
 }
 
-const KITCHEN_COLUMNS: OrderStatus[] = ["approved", "preparing", "ready_for_pickup"];
+type LiveOrdersCache = { success: boolean; data?: LiveOrderProjection[]; truncated?: boolean };
+
+const KITCHEN_COLUMNS: OrderStatus[] = ["approved", "preparing", "ready_for_pickup", "delayed"];
 const ADMIN_COLUMNS: OrderStatus[] = [
   "pending",
   "approved",
   "preparing",
   "ready_for_pickup",
   "out_for_delivery",
+  "delayed",
   "delivered",
 ];
 
-export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
+export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
   const isKitchen = role === "kitchen";
   const columns = isKitchen ? KITCHEN_COLUMNS : ADMIN_COLUMNS;
   
   const queryClient = useQueryClient();
   const [activeOrder, setActiveOrder] = useState<LiveOrderProjection | null>(null);
-  const [isMuted, setIsMuted] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    return localStorage.getItem("orders-alerts-muted") === "true";
-  });
+  const [isMuted, setIsMuted] = useState(false);
+  const mutePreferenceLoaded = useRef(false);
 
   // Persist muted preference
   useEffect(() => {
-    localStorage.setItem("orders-alerts-muted", String(isMuted));
+    try { setIsMuted(localStorage.getItem("orders-alerts-muted") === "true"); } catch { /* Storage may be unavailable. */ }
+    mutePreferenceLoaded.current = true;
+  }, []);
+  useEffect(() => {
+    if (!mutePreferenceLoaded.current) return;
+    try { localStorage.setItem("orders-alerts-muted", String(isMuted)); } catch { /* Storage may be unavailable. */ }
   }, [isMuted]);
   const [etaDialog, setEtaDialog] = useState<{ isOpen: boolean; orderId: string | null; newStatus: OrderStatus | null; minutes: string }>({
     isOpen: false,
@@ -109,15 +116,24 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
   const searchParams = useSearchParams();
 
   const searchQuery = searchParams.get("search") || "";
-  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const [searchInput, setSearchInput] = useState(searchQuery);
+  const deferredSearchQuery = useDeferredValue(searchInput);
   const typeFilter = searchParams.get("type") || "all";
+  const searchParamsValue = searchParams.toString();
 
-  const setSearchQuery = (val: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (val) params.set("search", val);
-    else params.delete("search");
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
-  };
+  const setSearchQuery = (val: string) => setSearchInput(val);
+
+  useEffect(() => setSearchInput(searchQuery), [searchQuery]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams(searchParamsValue);
+      if (searchInput) params.set("search", searchInput);
+      else params.delete("search");
+      const next = params.toString();
+      if (next !== searchParamsValue) router.replace(`${pathname}${next ? `?${next}` : ""}`, { scroll: false });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, pathname, searchParamsValue, router]);
 
   const setTypeFilter = (val: string) => {
     const params = new URLSearchParams(searchParams.toString());
@@ -127,28 +143,21 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
   };
 
   // Fetch orders with polling
-  const { data: result, isLoading } = useQuery({
-    queryKey: ["live-orders"],
-    queryFn: () => getLiveOrders(Date.now()),
+  const { data: result, isLoading, isError, error, refetch } = useQuery({
+    queryKey: ["live-orders", restaurantId],
+    queryFn: async () => {
+      const response = await getLiveOrders(Date.now());
+      if (!response.success) throw new Error(response.error || "Failed to load orders.");
+      return response;
+    },
     staleTime: 15000,
     refetchInterval: (query) => {
       const data = query.state.data as { data?: LiveOrderProjection[] } | undefined;
-      const hasActive = data?.data?.some(o => o.status === 'pending' || o.status === 'approved');
+      const hasActive = data?.data?.some(order => !["delivered", "cancelled", "rejected"].includes(order.status));
       return hasActive ? 15000 : 60000; // 15s when active, 60s when idle
     },
     refetchIntervalInBackground: false, // stop polling when tab is hidden
   });
-
-  // Pause polling when tab is hidden to save DB connections
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      focusManager.setFocused(document.visibilityState === 'visible');
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
-  }, []);
 
   const orders = result?.data || [];
 
@@ -172,21 +181,24 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
   }, [orders, deferredSearchQuery, typeFilter]);
 
   // Audio Alert for New Orders
-  const previousAlertCount = useRef(0);
+  const previousAlertIds = useRef<Set<string>>(new Set());
   const hasInitialized = useRef(false);
   
   useEffect(() => {
-    const alertStatus = isKitchen ? "preparing" : "pending";
-    const currentCount = orders.filter(o => o.status === alertStatus).length;
-    
-    if (hasInitialized.current && currentCount > previousAlertCount.current && !isMuted) {
+    if (!result?.success) return;
+    const currentIds = new Set(orders.filter(o => isKitchen ? o.status === "approved" : o.status === "pending").map(o => o.id));
+    if (!hasInitialized.current) {
+      previousAlertIds.current = currentIds;
+      hasInitialized.current = true;
+      return;
+    }
+    const hasNewOrder = [...currentIds].some(id => !previousAlertIds.current.has(id));
+    if (hasNewOrder && !isMuted) {
       const audio = new Audio("/sounds/new-order-bell.mp3");
       audio.play().catch(err => console.warn("Audio play blocked by browser:", err));
     }
-    
-    previousAlertCount.current = currentCount;
-    hasInitialized.current = true;
-  }, [orders, isKitchen, isMuted]);
+    previousAlertIds.current = currentIds;
+  }, [orders, isKitchen, isMuted, result]);
 
   // Optimistic UI mutation
   const updateStatusMutation = useMutation({
@@ -196,22 +208,30 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
       return res;
     },
     onMutate: async (newOrder) => {
-      await queryClient.cancelQueries({ queryKey: ["live-orders"] });
-      const previous = queryClient.getQueryData(["live-orders"]);
+      await queryClient.cancelQueries({ queryKey: ["live-orders", restaurantId] });
+      const previousOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(order => order.id === newOrder.id);
       
-      queryClient.setQueryData(["live-orders"], (old: any) => {
+      queryClient.setQueryData<LiveOrdersCache>(["live-orders", restaurantId], old => {
         if (!old?.data) return old;
         return {
           ...old,
-          data: old.data.map((o: LiveOrderProjection) =>
+          data: old.data.map(o =>
             o.id === newOrder.id ? { ...o, status: newOrder.status, orderVersion: o.orderVersion + 1 } : o
           ),
         };
       });
-      return { previous };
+      return { previousOrder };
     },
-    onError: (err: any, newOrder, context) => {
-      queryClient.setQueryData(["live-orders"], context?.previous);
+    onError: (err: Error, newOrder, context) => {
+      if (context?.previousOrder) {
+        queryClient.setQueryData<LiveOrdersCache>(["live-orders", restaurantId], current => {
+          if (!current?.data) return { success: true, data: [context.previousOrder!], truncated: false };
+          const exists = current.data.some(order => order.id === newOrder.id);
+          return { ...current, data: exists
+            ? current.data.map(order => order.id === newOrder.id ? context.previousOrder! : order)
+            : [...current.data, context.previousOrder!] };
+        });
+      }
       
       const errorMessage = err.message || "";
       
@@ -224,10 +244,10 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
       } else {
         toast.error(errorMessage || "Failed to update status");
       }
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
     },
   });
 
@@ -244,7 +264,7 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
       // stale/mutated version; the cache always reflects the last server-confirmed
       // value, preventing a self-inflicted false CONCURRENCY_CONFLICT.
       const cached = queryClient.getQueryData<{ success: boolean; data: LiveOrderProjection[] }>(
-        ["live-orders"]
+        ["live-orders", restaurantId]
       );
       const order = cached?.data?.find((o) => o.id === orderId);
       if (!order) return;
@@ -263,7 +283,7 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
     },
     // queryClient is stable; updateStatusMutation identity changes only when the
     // mutation state changes — neither triggers a stale orderVersion read.
-    [queryClient, updateStatusMutation]
+    [queryClient, updateStatusMutation, restaurantId]
   );
 
   const submitEtaDialog = () => {
@@ -272,7 +292,7 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
 
     // ── P2-3: Same cache-read pattern — bypass optimistic state ──────────
     const cached = queryClient.getQueryData<{ success: boolean; data: LiveOrderProjection[] }>(
-      ["live-orders"]
+      ["live-orders", restaurantId]
     );
     const order = cached?.data?.find((o) => o.id === etaDialog.orderId);
     if (!order) return;
@@ -372,6 +392,16 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
     );
   }
 
+  if (isError) {
+    return (
+      <div role="alert" className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border bg-card p-6 text-center">
+        <h2 className="text-lg font-semibold">Orders couldn’t load</h2>
+        <p className="max-w-md text-sm text-muted-foreground">{error instanceof Error ? error.message : "Check your connection and try again."}</p>
+        <Button onClick={() => void refetch()} variant="outline">Try again</Button>
+      </div>
+    );
+  }
+
   return (
     <>
       <div className="flex-none pb-4 pt-2 w-full">
@@ -439,6 +469,11 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
             </ToggleGroup>
           </div>
         )}
+        {result?.truncated && (
+          <div role="status" className="mt-3 rounded-md border border-amber-400/50 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+            Showing the 200 most recent active orders. Use Order History to find older orders or complete these to bring other active orders into view.
+          </div>
+        )}
       </div>
 
       <div className="flex-1 relative">
@@ -462,6 +497,7 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
                   key={colStatus}
                   status={colStatus}
                   orders={filteredOrders.filter((o) => o.status === colStatus)}
+                  restaurantId={restaurantId}
                   role={role}
                   onStatusChange={handleStatusChange}
                 />
@@ -469,7 +505,7 @@ export function LiveOrdersBoard({ role }: LiveOrdersBoardProps) {
             </div>
             <DragOverlay>
               {activeOrder ? (
-                <KanbanCard order={activeOrder} role={role as any} isOverlay />
+                <KanbanCard order={activeOrder} restaurantId={restaurantId} role={role} isOverlay />
               ) : null}
             </DragOverlay>
           </DndContext>

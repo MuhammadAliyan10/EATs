@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { format } from "date-fns";
-import { Search, History, Download, MoreHorizontal, Eye, FileText } from "lucide-react";
+import { format, parseISO } from "date-fns";
+import { Search, History, Download, MoreHorizontal, Eye, CalendarDays, X } from "lucide-react";
 import { useDebounce } from "use-debounce";
+import type { DateRange } from "react-day-picker";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import {
@@ -21,7 +22,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -36,12 +36,15 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { exportOrderHistoryCsv, type OrderHistoryRow } from "@/server/actions/order-history";
 import { toast } from "sonner";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface OrderHistoryTableProps {
   orders: OrderHistoryRow[];
   totalCount: number;
   totalPages: number;
   currentPage: number;
+  pageSize: number;
 }
 
 const statusConfig: Record<string, { label: string; className: string }> = {
@@ -56,7 +59,7 @@ const statusConfig: Record<string, { label: string; className: string }> = {
   ready_for_pickup: { label: "Ready for Pickup",className: "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/30 dark:text-teal-400" },
 };
 
-export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage }: OrderHistoryTableProps) {
+export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage, pageSize }: OrderHistoryTableProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -65,8 +68,11 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
   const [searchTerm, setSearchTerm] = useState(searchParams.get("search") || "");
   const [debouncedSearch] = useDebounce(searchTerm, 500);
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "all");
+  const [paymentFilter, setPaymentFilter] = useState(searchParams.get("payment") || "all");
+  const [typeFilter, setTypeFilter] = useState(searchParams.get("type") || "all");
   const [dateFrom, setDateFrom] = useState(searchParams.get("from") || "");
   const [dateTo, setDateTo] = useState(searchParams.get("to") || "");
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
   const [isExporting, setIsExporting] = useState(false);
 
@@ -79,8 +85,11 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
     if (
       debouncedSearch === currentSearch && 
       statusFilter === currentStatus &&
+      paymentFilter === (searchParams.get("payment") || "all") &&
+      typeFilter === (searchParams.get("type") || "all") &&
       dateFrom === currentFrom &&
-      dateTo === currentTo
+      dateTo === currentTo &&
+      pageSize === Number(searchParams.get("pageSize") || 25)
     ) return;
 
     const params = new URLSearchParams(searchParams.toString());
@@ -91,6 +100,12 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
     if (statusFilter && statusFilter !== "all") params.set("status", statusFilter);
     else params.delete("status");
 
+    if (paymentFilter !== "all") params.set("payment", paymentFilter);
+    else params.delete("payment");
+
+    if (typeFilter !== "all") params.set("type", typeFilter);
+    else params.delete("type");
+
     if (dateFrom) params.set("from", dateFrom);
     else params.delete("from");
 
@@ -99,14 +114,14 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
 
     params.set("page", "1"); 
 
-    startTransition(() => {
-      router.push(`${pathname}?${params.toString()}`);
-    });
-  }, [debouncedSearch, statusFilter, dateFrom, dateTo, pathname, router, searchParams]);
+    params.set("pageSize", String(pageSize));
+    startTransition(() => router.push(`${pathname}?${params.toString()}`));
+  }, [debouncedSearch, statusFilter, paymentFilter, typeFilter, dateFrom, dateTo, pageSize, pathname, router, searchParams]);
 
   const handlePageChange = (newPage: number) => {
     const params = new URLSearchParams(searchParams.toString());
     params.set("page", newPage.toString());
+    setSelectedOrders([]);
     startTransition(() => {
       router.push(`${pathname}?${params.toString()}`);
     });
@@ -116,7 +131,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
     const selectedData = orders.filter(o => selectedOrders.includes(o.id));
     if (selectedData.length === 0) return;
 
-    const headers = ["Date", "Time", "Order ID", "Type", "Customer Name", "Customer Phone", "Status", "Payment", "Total"];
+    const headers = ["Date", "Time", "Order ID", "Type", "Customer Name", "Customer Phone", "Status", "Payment Status", "Payment Method", "Source", "Subtotal", "Delivery Fee", "Discount", "Total"];
     const rows = selectedData.map(o => [
       o.createdAt ? format(new Date(o.createdAt), "yyyy-MM-dd") : "",
       o.createdAt ? format(new Date(o.createdAt), "HH:mm:ss") : "",
@@ -126,6 +141,11 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
       o.customerPhone || "",
       o.status,
       o.paymentStatus,
+      o.paymentMethod,
+      o.source,
+      o.subtotal,
+      o.deliveryFee,
+      o.discountAmount,
       o.totalAmount
     ]);
 
@@ -152,7 +172,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
   const exportFilteredReport = async () => {
     setIsExporting(true);
     try {
-      const result = await exportOrderHistoryCsv({ from: dateFrom || undefined, to: dateTo || undefined, status: statusFilter, search: debouncedSearch });
+      const result = await exportOrderHistoryCsv({ from: dateFrom || undefined, to: dateTo || undefined, status: statusFilter, paymentStatus: paymentFilter, orderType: typeFilter, search: debouncedSearch });
       if (!result.success) {
         toast.error(result.error);
         return;
@@ -171,59 +191,99 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
     }
   };
 
+  const selectedOnPage = orders.filter((order) => selectedOrders.includes(order.id));
+  const selectedDateRange: DateRange | undefined = dateFrom || dateTo
+    ? { from: dateFrom ? parseISO(dateFrom) : undefined, to: dateTo ? parseISO(dateTo) : undefined }
+    : undefined;
+  const formattedDateRange = dateFrom && dateTo
+    ? `${format(parseISO(dateFrom), "MMM d, yyyy")} – ${format(parseISO(dateTo), "MMM d, yyyy")}`
+    : dateFrom
+      ? `From ${format(parseISO(dateFrom), "MMM d, yyyy")}`
+      : dateTo
+        ? `Until ${format(parseISO(dateTo), "MMM d, yyyy")}`
+        : "All dates";
+  const hasFilters = Boolean(searchTerm || statusFilter !== "all" || paymentFilter !== "all" || typeFilter !== "all" || dateFrom || dateTo);
+  const clearFilters = () => {
+    setSearchTerm(""); setStatusFilter("all"); setPaymentFilter("all"); setTypeFilter("all"); setDateFrom(""); setDateTo("");
+  };
+
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row gap-3 items-end sm:items-center justify-between">
-        <div className="flex flex-1 w-full sm:w-auto items-center gap-2 flex-wrap">
-          <div className="relative flex-1 min-w-[200px] sm:max-w-xs">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search ID, name, or phone..."
-              className="pl-8 h-9"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-            />
+      {/* Compact, consistently sized filter toolbar */}
+      <div className="space-y-3 rounded-lg border bg-card p-3">
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-[minmax(220px,1.8fr)_repeat(3,minmax(140px,1fr))]">
+          <div className="relative min-w-0">
+            <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input placeholder="Search order ID, customer, or phone" className="h-9 pl-9" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} />
           </div>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
-            <SelectTrigger className="w-[150px] h-9">
-              <SelectValue placeholder="All Statuses" />
-            </SelectTrigger>
+            <SelectTrigger className="h-9 w-full"><SelectValue placeholder="All statuses" /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Statuses</SelectItem>
-              <SelectItem value="delivered">Delivered</SelectItem>
-              <SelectItem value="cancelled">Cancelled</SelectItem>
-              <SelectItem value="rejected">Rejected</SelectItem>
-              <SelectItem value="pending">Pending</SelectItem>
-              <SelectItem value="preparing">Preparing</SelectItem>
-              <SelectItem value="out_for_delivery">Out for Delivery</SelectItem>
+              <SelectItem value="all">All statuses</SelectItem><SelectItem value="pending">Pending</SelectItem>
+              <SelectItem value="approved">Approved</SelectItem><SelectItem value="preparing">Preparing</SelectItem>
+              <SelectItem value="ready_for_pickup">Ready for pickup</SelectItem><SelectItem value="delayed">Delayed</SelectItem>
+              <SelectItem value="out_for_delivery">Out for delivery</SelectItem><SelectItem value="delivered">Delivered</SelectItem>
+              <SelectItem value="rejected">Rejected</SelectItem><SelectItem value="cancelled">Cancelled</SelectItem>
             </SelectContent>
           </Select>
-          <div className="flex items-center gap-2">
-            <Input
-              type="date"
-              className="h-9 w-[130px] text-xs"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-            />
-            <span className="text-muted-foreground text-xs font-semibold">to</span>
-            <Input
-              type="date"
-              className="h-9 w-[130px] text-xs"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-            />
-          </div>
+          <Select value={paymentFilter} onValueChange={setPaymentFilter}>
+            <SelectTrigger className="h-9 w-full"><SelectValue placeholder="All payments" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All payments</SelectItem><SelectItem value="paid">Paid</SelectItem>
+              <SelectItem value="unpaid">Unpaid</SelectItem><SelectItem value="refunded">Refunded</SelectItem>
+              <SelectItem value="collected_by_rider">With rider</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={typeFilter} onValueChange={setTypeFilter}>
+            <SelectTrigger className="h-9 w-full"><SelectValue placeholder="All types" /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All types</SelectItem><SelectItem value="delivery">Delivery</SelectItem>
+              <SelectItem value="pickup">Pickup</SelectItem><SelectItem value="dine_in">Dine in</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={exportFilteredReport} disabled={isExporting} className="shrink-0">
-          <Download className="mr-2 h-4 w-4" />{isExporting ? "Preparing…" : "Export filtered report"}
-        </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="outline" className="h-9 w-[240px] justify-start text-left font-normal">
+                  <CalendarDays className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{formattedDateRange}</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-auto p-0">
+                <Calendar mode="range" selected={selectedDateRange} numberOfMonths={2} onSelect={(range) => {
+                  setDateFrom(range?.from ? format(range.from, "yyyy-MM-dd") : "");
+                  setDateTo(range?.to ? format(range.to, "yyyy-MM-dd") : "");
+                  if (range?.from && range?.to) setDatePickerOpen(false);
+                }} />
+                {(dateFrom || dateTo) && <div className="flex justify-end border-t p-2"><Button type="button" variant="ghost" size="sm" onClick={() => { setDateFrom(""); setDateTo(""); }}>Clear dates</Button></div>}
+              </PopoverContent>
+            </Popover>
+            <div className="flex h-9 items-center gap-2 text-xs text-muted-foreground">
+              <span>Rows</span>
+              <Select value={String(pageSize)} onValueChange={(value) => {
+                const params = new URLSearchParams(searchParams.toString());
+                params.set("pageSize", value); params.set("page", "1"); setSelectedOrders([]);
+                startTransition(() => router.push(`${pathname}?${params.toString()}`));
+              }}>
+                <SelectTrigger className="h-9 w-[72px]"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value="10">10</SelectItem><SelectItem value="25">25</SelectItem><SelectItem value="50">50</SelectItem></SelectContent>
+              </Select>
+              <span>per page</span>
+            </div>
+            {hasFilters && <Button type="button" variant="ghost" className="h-9 px-2 text-muted-foreground" onClick={clearFilters}><X className="mr-1 h-4 w-4" />Clear</Button>}
+          </div>
+          <Button type="button" variant="outline" size="sm" onClick={exportFilteredReport} disabled={isExporting} className="h-9">
+            <Download className="mr-2 h-4 w-4" />{isExporting ? "Preparing…" : "Export filtered report"}
+          </Button>
+        </div>
       </div>
 
-      {selectedOrders.length > 0 && (
+      {selectedOnPage.length > 0 && (
         <div className="bg-primary/5 border border-primary/20 p-3 flex items-center justify-between animate-in fade-in slide-in-from-top-2">
           <span className="text-sm font-semibold text-primary">
-            {selectedOrders.length} order(s) selected
+            {selectedOnPage.length} order(s) selected on this page
           </span>
           <Button size="sm" onClick={exportToCSV} className="gap-2 h-8">
             <Download className="w-4 h-4" /> Export CSV
@@ -258,7 +318,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
             <TableBody>
               {orders.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="text-center py-16 text-muted-foreground">
+                      <TableCell colSpan={8} className="text-center py-16 text-muted-foreground">
                     <div className="flex flex-col items-center gap-3">
                       <History className="w-10 h-10 text-muted-foreground/30" />
                       {searchTerm || statusFilter !== "all" ? (
@@ -302,7 +362,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                         <div className="text-xs text-muted-foreground">{order.createdAt ? format(new Date(order.createdAt), "h:mm a") : "—"}</div>
                       </TableCell>
                       <TableCell>
-                        <span className="font-mono text-sm font-bold text-foreground/80">#{order.id.slice(-6).toUpperCase()}</span>
+                        <span className="font-mono text-sm font-bold text-foreground/80">#{order.id.toUpperCase()}</span>
                       </TableCell>
                       <TableCell>
                         <div className="font-semibold text-sm">{order.customerName || "Walk-in"}</div>
@@ -320,6 +380,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                             )}>
                               {order.paymentStatus}
                             </Badge>
+                            <span className="text-[10px] text-muted-foreground">{order.paymentMethod}</span>
                           </div>
                           <span className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">
                             {order.source === 'admin' || order.source === 'system'
@@ -348,12 +409,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                             <DropdownMenuLabel>Actions</DropdownMenuLabel>
                             <DropdownMenuItem onClick={() => router.push(`/admin/orders/details/${order.id}`)}>
                               <Eye className="mr-2 h-4 w-4" />
-                              View Details
-                            </DropdownMenuItem>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem onClick={() => window.print()}>
-                              <FileText className="mr-2 h-4 w-4" />
-                              Download Receipt
+                              Details & print receipt
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -368,18 +424,18 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
       </div>
 
       {/* Pagination */}
-      {totalPages > 1 && (
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
-            Showing {((currentPage - 1) * 10) + 1}–{Math.min(currentPage * 10, totalCount)} of {totalCount} orders
+            {totalCount === 0 ? "No orders to show" : `Showing ${((currentPage - 1) * pageSize) + 1}–${Math.min(currentPage * pageSize, totalCount)} of ${totalCount.toLocaleString()} orders`}
           </p>
           <div className="flex items-center gap-2">
+            <Button variant="outline" size="sm" disabled={currentPage === 1 || isPending} onClick={() => handlePageChange(1)}>First</Button>
             <Button variant="outline" size="sm" disabled={currentPage === 1 || isPending} onClick={() => handlePageChange(currentPage - 1)}>Previous</Button>
             <span className="text-xs font-medium text-muted-foreground px-2">Page {currentPage} of {totalPages}</span>
             <Button variant="outline" size="sm" disabled={currentPage === totalPages || isPending} onClick={() => handlePageChange(currentPage + 1)}>Next</Button>
+            <Button variant="outline" size="sm" disabled={currentPage === totalPages || isPending} onClick={() => handlePageChange(totalPages)}>Last</Button>
           </div>
         </div>
-      )}
     </div>
   );
 }

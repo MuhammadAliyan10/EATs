@@ -4,412 +4,217 @@ import Link from "next/link";
 import { format, formatDistanceToNow } from "date-fns";
 import {
   ArrowLeft,
-  MapPin,
-  Phone,
-  User,
-  Clock,
-  AlertCircle,
-  MapPinned,
-  UtensilsCrossed,
-  UserCircle2,
   Bike,
-  Receipt,
-  Info,
-  Ban
+  CheckCircle2,
+  MapPin,
+  PackageCheck,
+  Phone,
+  ReceiptText,
+  Store,
+  UserRound,
+  Utensils,
 } from "lucide-react";
 
 import { getOrderDetails } from "@/server/actions/order-history";
+import { getReceiptSettings } from "@/server/actions/cms";
+import { ReceiptLayout } from "@/components/features/admin/orders/receipt-layout";
+import { PrintInvoiceButton, MarkOrderPaidButton } from "@/components/features/admin/orders/print-invoice-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { PrintInvoiceButton, MarkOrderPaidButton } from "@/components/features/admin/orders/print-invoice-button";
 
-export const metadata: Metadata = {
-  title: "Order Details",
-};
-
+export const metadata: Metadata = { title: "Order Details" };
 export const dynamic = "force-dynamic";
 
-export default async function OrderDetailsPage({
-  params,
-}: {
-  params: Promise<{ orderId: string }>;
-}) {
-  const resolvedParams = await params;
-  const { orderId } = resolvedParams;
+const statusStyles: Record<string, string> = {
+  pending: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300",
+  approved: "border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300",
+  preparing: "border-yellow-200 bg-yellow-50 text-yellow-800 dark:border-yellow-900 dark:bg-yellow-950/40 dark:text-yellow-300",
+  ready_for_pickup: "border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300",
+  out_for_delivery: "border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300",
+  delivered: "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300",
+  delayed: "border-orange-200 bg-orange-50 text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300",
+  cancelled: "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300",
+  rejected: "border-red-200 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300",
+};
 
-  const result = await getOrderDetails(orderId);
+function money(amount: number): string {
+  return `Rs. ${amount.toLocaleString()}`;
+}
 
-  if (!result.success || !result.data) {
-    return notFound();
-  }
+function addOnNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((addOn) =>
+    typeof addOn === "object" && addOn !== null && "name" in addOn && typeof addOn.name === "string"
+      ? [addOn.name]
+      : [],
+  );
+}
 
-  const order = result.data;
-
-  const statusConfig: Record<string, { label: string; className: string }> = {
-    pending: { label: "Pending", className: "bg-amber-50 text-amber-700 border-amber-200" },
-    approved: { label: "Approved", className: "bg-blue-50 text-blue-700 border-blue-200" },
-    preparing: { label: "Preparing", className: "bg-yellow-50 text-yellow-700 border-yellow-200" },
-    out_for_delivery: { label: "Out for Delivery", className: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-    delivered: { label: "Delivered", className: "bg-green-50 text-green-700 border-green-200" },
-    cancelled: { label: "Cancelled", className: "bg-red-50 text-red-700 border-red-200" },
-    rejected: { label: "Rejected", className: "bg-red-50 text-red-700 border-red-200" },
-    delayed: { label: "Delayed", className: "bg-orange-50 text-orange-700 border-orange-200" },
-  };
-
-  const config = statusConfig[order.status] || { label: order.status, className: "bg-muted text-muted-foreground" };
-  const isDineIn = order.orderType === "dine_in";
-
+function DetailLine({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-6 max-w-7xl mx-auto print:m-0 print:p-0 print:space-y-0 print:w-full print:max-w-full">
-      {/* ── Header ── */}
-      <div className="sticky top-0 z-10 bg-background/95 backdrop-blur border-b border-border/60 pb-4 mb-6 pt-4 flex flex-col md:flex-row md:items-center justify-between gap-4 print:hidden">
-        <div className="flex items-center gap-4">
-          <Button variant="outline" size="icon" asChild className="rounded-none shrink-0 border-border/80 hover:bg-muted/50">
-            <Link href="/admin/orders/history">
-              <ArrowLeft className="w-4 h-4" />
-            </Link>
-          </Button>
-          <div>
-            <h1 className="text-2xl font-black uppercase tracking-tight">
-              Order #{order.id.slice(-6)}
-            </h1>
-            <div className="flex items-center gap-2 mt-1 text-xs text-muted-foreground font-semibold uppercase tracking-wider">
-              <span>{order.createdAt ? format(new Date(order.createdAt), "MMM d, yyyy h:mm a") : "Unknown Date"}</span>
-              <span>•</span>
-              <span className="text-foreground">Source: {order.source}</span>
-              {order.orderVersion > 1 && (
-                <>
-                  <span>•</span>
-                  <span className="text-blue-600">v{order.orderVersion} (Modified)</span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-        <div className="flex gap-2 items-center">
-          <MarkOrderPaidButton orderId={order.id} paymentStatus={order.paymentStatus} />
-          <PrintInvoiceButton order={order} />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 print:block print:w-full">
-        {/* ── Left Column (70%) ── */}
-        <div className="lg:col-span-8 space-y-6 print:w-full">
-          
-          {/* Print Only Header (Preserved functionality) */}
-          <div className="hidden print:block mb-6 text-center">
-            <h2 className="text-2xl font-black">ORDER #{order.id.slice(-6).toUpperCase()}</h2>
-            <p className="text-sm">{order.createdAt ? format(new Date(order.createdAt), "MMM d, yyyy h:mm a") : ""}</p>
-            <p className="text-sm mt-1">{order.orderType?.replace("_", " ").toUpperCase()}</p>
-          </div>
-
-          {/* Order Items Table */}
-          <Card className="rounded-none shadow-sm print:shadow-none print:border-none print:p-0 print:m-0">
-            <CardHeader className="pb-3 border-b border-border/40 print:hidden">
-              <CardTitle className="text-lg flex items-center gap-2 uppercase tracking-tight font-black">
-                <Receipt className="w-5 h-5 text-muted-foreground" />
-                Order Items
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-0 print:p-0">
-              <Table className="rounded-none">
-                <TableHeader className="bg-muted/30 print:hidden">
-                  <TableRow className="border-border/40 hover:bg-muted/30">
-                    <TableHead className="w-[60%] font-bold text-xs uppercase tracking-wider text-muted-foreground">Item</TableHead>
-                    <TableHead className="text-center font-bold text-xs uppercase tracking-wider text-muted-foreground">Qty</TableHead>
-                    <TableHead className="text-right font-bold text-xs uppercase tracking-wider text-muted-foreground">Price</TableHead>
-                    <TableHead className="text-right font-bold text-xs uppercase tracking-wider text-muted-foreground">Total</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {order.items.map((item: any) => {
-                    const isDeal = item.itemName.includes("[DEAL]");
-                    const dealName = isDeal ? item.itemName.replace(/^\[DEAL\]\s*/, "") : null;
-                    const dealSelections = isDeal && item.dealSelections ? item.dealSelections : null;
-
-                    return (
-                      <TableRow key={item.id} className="border-border/40 hover:bg-transparent print:border-black/20">
-                        <TableCell className="py-4 align-top">
-                          <div className="font-bold text-sm text-foreground print:text-black flex items-center gap-2">
-                            {isDeal ? dealName : item.itemName}
-                            {isDeal && <Badge variant="secondary" className="rounded-none text-[9px] uppercase tracking-wider px-1.5 py-0 h-4 bg-primary/10 text-primary hover:bg-primary/20 border-0">Deal</Badge>}
-                          </div>
-                          {item.variantName && item.variantName !== "Deal" && item.variantName !== "Combo Deal" && (
-                            <div className="text-xs text-muted-foreground font-medium mt-1">
-                              {item.variantName}
-                            </div>
-                          )}
-                          
-                          {/* Deal selections properly mapped if available in array */}
-                          {isDeal && dealSelections && dealSelections.length > 0 && (
-                            <div className="text-xs font-semibold mt-2 space-y-1">
-                              {dealSelections.map((sel: any, idx: any) => (
-                                <div key={idx} className="text-amber-800 bg-amber-50/80 border border-amber-100 px-2 py-1 rounded-none">
-                                  <span className="font-bold uppercase tracking-wider text-[10px] text-amber-900/60 mr-1.5">Slot {idx + 1}</span> {sel.name}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {/* Deal selections from string fallback */}
-                          {isDeal && !dealSelections && item.specialInstructions && (
-                            <div className="text-xs font-semibold mt-2 space-y-1">
-                              {item.specialInstructions.split(" • ").map((itemLine: string, idx: number) => (
-                                <div key={idx} className="text-amber-800 bg-amber-50/80 border border-amber-100 px-2 py-1 rounded-none">
-                                  {itemLine.trim()}
-                                </div>
-                              ))}
-                            </div>
-                          )}
-
-                          {!isDeal && item.selectedAddOns && item.selectedAddOns.length > 0 && (
-                            <div className="text-xs text-muted-foreground mt-1 font-medium">
-                              + {item.selectedAddOns.map((addon: any) => addon.name).join(", ")}
-                            </div>
-                          )}
-
-                          {!isDeal && item.specialInstructions && !item.specialInstructions.startsWith("[DEAL:") && (
-                            <div className="text-xs text-amber-700 bg-amber-50/50 p-2 mt-2 border border-amber-100 font-medium italic flex items-start gap-1.5">
-                                <span>Note: {item.specialInstructions}</span>
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-center font-bold text-sm align-top py-4 print:text-black">
-                          {item.quantity}x
-                        </TableCell>
-                        <TableCell className="text-right text-sm text-muted-foreground font-semibold align-top py-4 print:text-black">
-                          Rs. {Math.round(item.subtotal / item.quantity).toLocaleString()}
-                        </TableCell>
-                        <TableCell className="text-right font-bold text-sm align-top py-4 print:text-black">
-                          Rs. {item.subtotal.toLocaleString()}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-
-          {/* Financial Summary */}
-          <Card className="rounded-none shadow-sm print:shadow-none print:border-none print:p-0 print:m-0">
-            <CardContent className="p-6">
-              <div className="space-y-3">
-                <div className="flex justify-between text-sm text-muted-foreground">
-                  <span className="font-medium">Subtotal</span>
-                  <span className="font-semibold text-foreground">Rs. {order.subtotal.toLocaleString()}</span>
-                </div>
-                <div className="flex justify-between text-sm text-muted-foreground">
-                  <span className="font-medium">Delivery Fee</span>
-                  <span className="font-semibold text-foreground">Rs. {order.deliveryFee.toLocaleString()}</span>
-                </div>
-                {order.discountAmount > 0 && (
-                  <div className="flex justify-between text-sm text-green-600">
-                    <span className="font-bold flex items-center gap-2">
-                      Discount 
-                      {order.couponCode && (
-                        <Badge variant="outline" className="rounded-none text-[10px] text-green-700 border-green-200 bg-green-50 px-1.5 py-0 uppercase tracking-wider">
-                          {order.couponCode}
-                        </Badge>
-                      )}
-                    </span>
-                    <span className="font-bold">- Rs. {order.discountAmount.toLocaleString()}</span>
-                  </div>
-                )}
-                <Separator className="my-4 border-border/40" />
-                <div className="flex justify-between items-center">
-                  <span className="font-black uppercase tracking-wider text-sm">Total Amount</span>
-                  <span className="font-black text-2xl tracking-tight">Rs. {order.totalAmount.toLocaleString()}</span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <div className="hidden print:block mt-8 text-center text-sm font-semibold">
-            Thank you for your order!
-          </div>
-        </div>
-
-        {/* ── Right Column (30%) ── */}
-        <div className="lg:col-span-4 space-y-6 print:hidden">
-
-          {/* Alerts */}
-          {(order.isWaste || order.voidReason) && (
-            <Alert variant="destructive" className="rounded-none border-2">
-              <Ban className="h-4 w-4" />
-              <AlertTitle className="font-black uppercase text-xs tracking-wider">Order Voided / Waste</AlertTitle>
-              <AlertDescription className="text-xs mt-1 font-medium">
-                {order.voidReason || "Marked as waste"}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {(order.delayReason || order.rejectionReason) && (
-            <Alert variant="destructive" className="rounded-none bg-red-50 text-red-900 border-red-200">
-              <AlertCircle className="h-4 w-4" />
-              <AlertTitle className="font-bold text-xs uppercase tracking-wider">
-                {order.rejectionReason ? "Order Rejected" : "Order Delayed"}
-              </AlertTitle>
-              <AlertDescription className="text-xs mt-1 font-medium">
-                {order.rejectionReason || order.delayReason}
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {/* Status & Payment */}
-          <Card className="rounded-none shadow-sm">
-            <CardHeader className="pb-3 border-b border-border/40 bg-muted/10">
-              <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-widest">
-                Status & Payment
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-5 space-y-5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Order Status</span>
-                <Badge variant="outline" className={`rounded-none px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm ${config.className}`}>
-                  {config.label}
-                </Badge>
-              </div>
-              <Separator />
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Payment</span>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold uppercase text-muted-foreground tracking-wider">
-                    {order.paymentMethod}
-                  </span>
-                  <Badge className={
-                    order.paymentStatus === "paid" 
-                      ? "rounded-none px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-500 text-white shadow-sm hover:bg-emerald-600" 
-                      : "rounded-none px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-rose-500 text-white shadow-sm hover:bg-rose-600"
-                  }>
-                    {order.paymentStatus === "paid" ? "Paid" : "Unpaid"}
-                  </Badge>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Customer Context */}
-          <Card className="rounded-none shadow-sm">
-            <CardHeader className="pb-3 border-b border-border/40 bg-muted/10">
-              <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-2">
-                <UserCircle2 className="w-4 h-4" /> Customer Details
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="p-5 space-y-4 text-sm">
-                <div className="flex items-center gap-3">
-                  <div className="bg-muted p-2 rounded-none"><User className="w-4 h-4 text-muted-foreground" /></div>
-                  <div className="font-bold text-base">{order.customerName || "Walk-in Guest"}</div>
-                </div>
-                {order.customerPhone && (
-                  <div className="flex items-center gap-3">
-                    <div className="bg-muted p-2 rounded-none"><Phone className="w-4 h-4 text-muted-foreground" /></div>
-                    <div className="font-medium text-muted-foreground">{order.customerPhone}</div>
-                  </div>
-                )}
-                
-                {order.orderType === "delivery" && order.deliveryAddress && (
-                  <>
-                    <Separator />
-                    <div className="flex items-start gap-3">
-                      <div className="bg-blue-50 border border-blue-100 p-2 rounded-none shrink-0">
-                        <MapPinned className="w-4 h-4 text-blue-600" />
-                      </div>
-                      <div className="leading-relaxed pt-0.5">
-                        <span className="block font-bold text-xs uppercase tracking-wider text-muted-foreground mb-1">
-                          Delivery Address
-                        </span>
-                        <span className="font-semibold text-sm">{order.deliveryAddress}</span>
-                        {(order.latitude && order.longitude) && (
-                          <div className="mt-1.5 flex items-center gap-1 text-[10px] text-muted-foreground uppercase tracking-wider font-semibold">
-                            <MapPin className="w-3 h-3" /> Coordinates saved
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
-                )}
-                
-                {order.deliveryNotes && (
-                  <div className="bg-amber-50/50 border border-amber-100 p-3 text-xs font-medium italic text-amber-800 shadow-sm">
-                    "{order.deliveryNotes}"
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Fulfillment Context */}
-          <Card className="rounded-none shadow-sm">
-            <CardHeader className="pb-3 border-b border-border/40 bg-muted/10">
-              <CardTitle className="text-xs font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-2">
-                <Info className="w-4 h-4" /> Fulfillment
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-5 space-y-4 text-sm">
-              <div className="flex items-start gap-3">
-                <Clock className="w-4 h-4 mt-0.5 text-muted-foreground" />
-                <div>
-                  <span className="block font-bold text-xs uppercase tracking-wider text-muted-foreground mb-0.5">Order Placed</span>
-                  <span className="font-semibold">{order.createdAt ? format(new Date(order.createdAt), "MMM d, yyyy h:mm a") : "Unknown"}</span>
-                  {order.createdAt && <div className="text-[10px] uppercase font-semibold text-muted-foreground mt-1">{formatDistanceToNow(new Date(order.createdAt))} ago</div>}
-                </div>
-              </div>
-
-              {order.estimatedReadyAt && (
-                <div className="flex items-start gap-3">
-                  <Clock className="w-4 h-4 mt-0.5 text-primary" />
-                  <div>
-                    <span className="block font-bold text-xs uppercase tracking-wider text-muted-foreground mb-0.5">Estimated Ready</span>
-                    <span className="font-bold text-primary">{format(new Date(order.estimatedReadyAt), "h:mm a")}</span>
-                  </div>
-                </div>
-              )}
-
-              {isDineIn ? (
-                <>
-                  <Separator />
-                  <div className="flex items-center gap-3 bg-primary/5 p-3 border border-primary/20">
-                    <UtensilsCrossed className="w-5 h-5 text-primary shrink-0" />
-                    <div>
-                      <div className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">Dine-In Table</div>
-                      <div className="font-black text-lg text-primary">Table {order.tableNumber || "N/A"}</div>
-                    </div>
-                  </div>
-                  {(order.waiterName || order.waiter?.name) && (
-                    <div className="flex items-center gap-3 mt-2">
-                      <UserCircle2 className="w-4 h-4 text-muted-foreground" />
-                      <div className="font-medium text-sm text-muted-foreground">Waiter: <span className="font-bold text-foreground">{order.waiterName || order.waiter?.name}</span></div>
-                    </div>
-                  )}
-                </>
-              ) : order.orderType === "delivery" ? (
-                <>
-                  <Separator />
-                  <div className="flex items-center gap-3 bg-indigo-50/50 p-3 border border-indigo-100">
-                    <Bike className="w-4 h-4 text-indigo-600 shrink-0" />
-                    <div>
-                      <div className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider mb-0.5">Rider Assignment</div>
-                      <div className="font-semibold text-sm">
-                        {order.riderId 
-                          ? (order.rider?.name || "Rider Assigned") 
-                          : "No Rider Assigned"}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              ) : null}
-            </CardContent>
-          </Card>
-
-        </div>
-      </div>
+    <div className="flex items-start justify-between gap-4 text-sm">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className="text-right font-medium">{children}</span>
     </div>
   );
 }
 
+export default async function OrderDetailsPage({ params }: { params: Promise<{ orderId: string }> }) {
+  const { orderId } = await params;
+  const [result, receipt] = await Promise.all([getOrderDetails(orderId), getReceiptSettings()]);
+  if (!result.success || !result.data) {
+    if (result.error === "Order not found") notFound();
+    return <main className="mx-auto max-w-3xl rounded-xl border bg-card p-8 text-center shadow-sm"><h1 className="text-lg font-semibold">Couldn’t load this order</h1><p className="mt-2 text-sm text-muted-foreground">The order details are temporarily unavailable. Try again, or return to order history.</p><div className="mt-5 flex justify-center gap-2"><Button variant="outline" asChild><Link href="/admin/orders/history">Back to order history</Link></Button><Button asChild><Link href={`/admin/orders/details/${encodeURIComponent(orderId)}`}>Try again</Link></Button></div></main>;
+  }
+
+  const order = result.data;
+  const isDineIn = order.orderType === "dine_in";
+  const isDelivery = order.orderType === "delivery";
+  const totalQuantity = order.items.reduce((total, item) => total + item.quantity, 0);
+  const createdDate = order.createdAt ? new Date(order.createdAt) : null;
+  const latitude = order.deliveryLatitude ?? (order.latitude === null ? null : String(order.latitude));
+  const longitude = order.deliveryLongitude ?? (order.longitude === null ? null : String(order.longitude));
+  const mapUrl = latitude && longitude ? `https://maps.google.com/?q=${latitude},${longitude}` : null;
+
+  return (
+    <main className="mx-auto max-w-7xl space-y-6 pb-10">
+      <header className="flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-start gap-3">
+          <Button variant="outline" size="icon" asChild className="mt-0.5 shrink-0 rounded-lg">
+            <Link href="/admin/orders/history" aria-label="Back to order history"><ArrowLeft className="h-4 w-4" /></Link>
+          </Button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight">Order #{order.id.toUpperCase()}</h1>
+              <Badge variant="outline" className={statusStyles[order.status] ?? ""}>{order.status.replace(/_/g, " ")}</Badge>
+              <Badge className={order.paymentStatus === "paid" ? "bg-emerald-600 text-white hover:bg-emerald-600" : "bg-amber-600 text-white hover:bg-amber-600"}>
+                {order.paymentStatus.replace(/_/g, " ")}
+              </Badge>
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {createdDate ? `${format(createdDate, "EEEE, MMM d, yyyy · h:mm a")} · ${formatDistanceToNow(createdDate, { addSuffix: true })}` : "Order date unavailable"}
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 sm:justify-end">
+          <MarkOrderPaidButton orderId={order.id} paymentStatus={order.paymentStatus} />
+          <PrintInvoiceButton />
+        </div>
+      </header>
+
+      {(order.isWaste || order.voidReason || order.rejectionReason || order.delayReason) && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {(order.isWaste || order.voidReason) && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"><p className="font-semibold">Voided or marked as waste</p><p className="mt-1">{order.voidReason || "This order was marked as waste."}</p></div>}
+          {(order.rejectionReason || order.delayReason) && <div className="rounded-lg border border-orange-200 bg-orange-50 px-4 py-3 text-sm text-orange-950 dark:border-orange-900 dark:bg-orange-950/30 dark:text-orange-200"><p className="font-semibold">{order.rejectionReason ? "Order rejected" : "Order delayed"}</p><p className="mt-1">{order.rejectionReason || order.delayReason}</p></div>}
+        </div>
+      )}
+
+      <section aria-label="Order summary" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Card className="rounded-xl shadow-sm"><CardContent className="flex items-center justify-between p-4"><div><p className="text-xs font-medium text-muted-foreground">Order total</p><p className="mt-1 text-2xl font-bold tracking-tight">{money(order.totalAmount)}</p></div><span className="rounded-lg bg-primary/10 p-2.5 text-primary"><ReceiptText className="h-5 w-5" /></span></CardContent></Card>
+        <Card className="rounded-xl shadow-sm"><CardContent className="flex items-center justify-between p-4"><div><p className="text-xs font-medium text-muted-foreground">Items</p><p className="mt-1 text-2xl font-bold tracking-tight">{totalQuantity}<span className="ml-1.5 text-sm font-medium text-muted-foreground">across {order.items.length} lines</span></p></div><span className="rounded-lg bg-blue-500/10 p-2.5 text-blue-600"><PackageCheck className="h-5 w-5" /></span></CardContent></Card>
+        <Card className="rounded-xl shadow-sm"><CardContent className="flex items-center justify-between p-4"><div><p className="text-xs font-medium text-muted-foreground">Order type</p><p className="mt-1 text-lg font-semibold capitalize">{order.orderType.replace(/_/g, " ")}</p></div><span className="rounded-lg bg-violet-500/10 p-2.5 text-violet-600">{isDineIn ? <Utensils className="h-5 w-5" /> : isDelivery ? <Bike className="h-5 w-5" /> : <Store className="h-5 w-5" />}</span></CardContent></Card>
+        <Card className="rounded-xl shadow-sm"><CardContent className="flex items-center justify-between p-4"><div><p className="text-xs font-medium text-muted-foreground">Payment method</p><p className="mt-1 text-lg font-semibold">{order.paymentMethod}</p></div><span className="rounded-lg bg-emerald-500/10 p-2.5 text-emerald-600"><CheckCircle2 className="h-5 w-5" /></span></CardContent></Card>
+      </section>
+
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(320px,1fr)]">
+        <div className="space-y-5">
+          <Card className="overflow-hidden rounded-xl shadow-sm">
+            <CardHeader className="border-b bg-muted/20 px-5 py-4">
+              <div className="flex items-center justify-between gap-3">
+                <div><CardTitle className="text-base">Items in this order</CardTitle><CardDescription className="mt-1">{order.items.length} item lines · {totalQuantity} items total</CardDescription></div>
+                <span className="text-xs font-medium text-muted-foreground">{order.orderVersion > 1 ? `Updated ${order.orderVersion - 1} ${order.orderVersion === 2 ? "time" : "times"}` : "Original order"}</span>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="hidden grid-cols-[minmax(0,1fr)_64px_100px_110px] gap-3 border-b bg-muted/10 px-5 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground sm:grid">
+                <span>Item</span><span className="text-center">Qty</span><span className="text-right">Each</span><span className="text-right">Total</span>
+              </div>
+              <div className="divide-y">
+                {order.items.map((item) => {
+                  const isDeal = item.itemName.startsWith("[DEAL]");
+                  const itemName = isDeal ? item.itemName.replace(/^\[DEAL\]\s*/, "") : item.itemName;
+                  const addons = addOnNames(item.selectedAddOns);
+                  const unitPrice = item.quantity > 0 ? Math.round(item.subtotal / item.quantity) : item.unitPrice;
+                  return <article key={item.id} className="grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_64px_100px_110px] sm:items-start">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{itemName}</h3>{isDeal && <Badge variant="secondary" className="text-[10px]">Deal</Badge>}</div>
+                      {item.variantName && !["Deal", "Combo Deal"].includes(item.variantName) && <p className="mt-1 text-xs text-muted-foreground">Option: {item.variantName}</p>}
+                      {addons.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Add-ons: {addons.join(", ")}</p>}
+                      {item.dealSelections?.map((selection, index) => <p key={`${item.id}-deal-${index}`} className="mt-1 text-xs text-muted-foreground">• {selection.name}{selection.quantity > 1 ? ` × ${selection.quantity}` : ""}</p>)}
+                      {item.specialInstructions && <p className="mt-2 rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">Kitchen note: {item.specialInstructions}</p>}
+                    </div>
+                    <div className="flex justify-between text-sm sm:block sm:text-center"><span className="text-muted-foreground sm:hidden">Quantity</span><span className="font-medium">{item.quantity}</span></div>
+                    <div className="flex justify-between text-sm sm:block sm:text-right"><span className="text-muted-foreground sm:hidden">Each</span><span>{money(unitPrice)}</span></div>
+                    <div className="flex justify-between text-sm sm:block sm:text-right"><span className="text-muted-foreground sm:hidden">Line total</span><span className="font-semibold">{money(item.subtotal)}</span></div>
+                  </article>;
+                })}
+                {order.items.length === 0 && <p className="px-5 py-10 text-center text-sm text-muted-foreground">No item details were saved for this order.</p>}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-xl shadow-sm">
+            <CardHeader className="pb-3"><CardTitle className="text-base">Payment breakdown</CardTitle></CardHeader>
+            <CardContent className="space-y-3 px-5 pb-5">
+              <DetailLine label="Items subtotal">{money(order.subtotal)}</DetailLine>
+              {order.deliveryFee > 0 && <DetailLine label="Delivery fee">{money(order.deliveryFee)}</DetailLine>}
+              {order.discountAmount > 0 && <DetailLine label={order.couponCode ? `Discount · ${order.couponCode}` : "Discount"}><span className="text-emerald-700 dark:text-emerald-400">− {money(order.discountAmount)}</span></DetailLine>}
+              <Separator />
+              <DetailLine label="Total charged"><span className="text-lg font-bold text-foreground">{money(order.totalAmount)}</span></DetailLine>
+              <DetailLine label="Payment status"><span className="capitalize">{order.paymentStatus.replace(/_/g, " ")}</span></DetailLine>
+            </CardContent>
+          </Card>
+        </div>
+
+        <aside className="space-y-5">
+          <Card className="rounded-xl shadow-sm">
+            <CardHeader className="pb-3"><CardTitle className="text-base">Customer</CardTitle></CardHeader>
+            <CardContent className="space-y-4 px-5 pb-5">
+              <div className="flex items-center gap-3"><span className="rounded-lg bg-muted p-2"><UserRound className="h-4 w-4 text-muted-foreground" /></span><div className="min-w-0"><p className="truncate font-semibold">{order.customerName || "Walk-in guest"}</p><p className="text-xs text-muted-foreground">Customer</p></div></div>
+              {order.customerPhone && <a href={`tel:${order.customerPhone}`} className="flex items-center gap-3 text-sm hover:text-primary"><span className="rounded-lg bg-muted p-2"><Phone className="h-4 w-4 text-muted-foreground" /></span>{order.customerPhone}</a>}
+              {isDelivery && order.deliveryAddress && <div className="flex items-start gap-3"><span className="rounded-lg bg-blue-500/10 p-2"><MapPin className="h-4 w-4 text-blue-600" /></span><div className="min-w-0"><p className="text-xs font-medium text-muted-foreground">Delivery address</p><p className="mt-1 text-sm leading-relaxed">{order.deliveryAddress}</p>{mapUrl && <a href={mapUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs font-medium text-primary hover:underline">Open map</a>}</div></div>}
+              {order.deliveryNotes && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"><span className="font-semibold">Delivery note: </span>{order.deliveryNotes}</div>}
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-xl shadow-sm">
+            <CardHeader className="pb-3"><CardTitle className="text-base">Fulfillment</CardTitle></CardHeader>
+            <CardContent className="space-y-4 px-5 pb-5">
+              {createdDate && <DetailLine label="Placed">{format(createdDate, "MMM d, yyyy · h:mm a")}</DetailLine>}
+              {order.estimatedReadyAt && <DetailLine label="Estimated ready">{format(new Date(order.estimatedReadyAt), "MMM d, h:mm a")}</DetailLine>}
+              {isDineIn && <><DetailLine label="Table">{order.table?.name || order.tableNumber || "Not assigned"}{order.table?.tableZone && order.table.tableZone !== "general" ? ` · ${order.table.tableZone}` : ""}</DetailLine><DetailLine label="Waiter">{order.waiterName || order.waiter?.name || "Not assigned"}</DetailLine></>}
+              {isDelivery && <DetailLine label="Rider">{order.rider?.name || (order.riderId ? "Assigned" : "Not assigned")}</DetailLine>}
+              <DetailLine label="Source">{order.source.replace(/_/g, " ")}</DetailLine>
+              {order.creator && <DetailLine label="Entered by">{order.creator.name || order.creator.role}</DetailLine>}
+              {order.updatedAt && <DetailLine label="Last updated">{format(new Date(order.updatedAt), "MMM d, yyyy · h:mm a")}</DetailLine>}
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-xl shadow-sm">
+            <CardHeader className="pb-3"><CardTitle className="text-base">Status history</CardTitle><CardDescription>Recorded order updates, newest first</CardDescription></CardHeader>
+            <CardContent className="px-5 pb-5">
+              {order.statusHistory.length ? <ol className="space-y-4">{order.statusHistory.map((entry) => <li key={entry.id} className="relative border-l border-border pl-4 last:border-l-transparent"><span className="absolute -left-1 top-1 h-2 w-2 rounded-full bg-primary" /><p className="text-sm font-medium capitalize">{entry.fromStatus ? `${entry.fromStatus.replace(/_/g, " ")} → ` : "Created as "}{entry.toStatus.replace(/_/g, " ")}</p><p className="mt-1 text-xs text-muted-foreground">{format(new Date(entry.createdAt), "MMM d, yyyy · h:mm a")} · {entry.actorName || "System"}{entry.actorRole ? ` (${entry.actorRole})` : ""}</p><Badge variant="outline" className="mt-1 text-[10px] capitalize">{entry.source.replace(/_/g, " ")}</Badge></li>)}</ol> : <p className="text-sm text-muted-foreground">No status updates were recorded for this order.</p>}
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-xl shadow-sm">
+            <CardHeader className="pb-3"><CardTitle className="text-base">Order reference</CardTitle></CardHeader>
+            <CardContent className="space-y-3 px-5 pb-5">
+              <DetailLine label="Order ID"><span className="font-mono text-xs">{order.id}</span></DetailLine>
+              <DetailLine label="Version">{order.orderVersion}</DetailLine>
+              {order.couponCode && <DetailLine label="Coupon">{order.couponCode}</DetailLine>}
+              {order.voidReason && <DetailLine label="Void reason">{order.voidReason}</DetailLine>}
+            </CardContent>
+          </Card>
+        </aside>
+      </div>
+
+      <style>{`@media print { @page { size: 80mm auto; margin: 0; } body * { visibility: hidden !important; } .print-receipt-container, .print-receipt-container * { visibility: visible !important; } .print-receipt-container { display: block !important; position: absolute !important; left: 0 !important; top: 0 !important; width: 80mm !important; margin: 0 !important; padding: 0 !important; } }`}</style>
+      <div className="print-receipt-container hidden print:block w-[80mm] bg-white text-black">
+        <ReceiptLayout order={order} settings={receipt.data} restaurant={receipt.restaurant} />
+      </div>
+    </main>
+  );
+}

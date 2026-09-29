@@ -39,6 +39,7 @@ import { buildAndPrintFromData, buildAndPrintKOTFromData } from "./print-invoice
 
 interface KanbanCardProps {
   order: LiveOrderProjection;
+  restaurantId: string;
   role: "admin" | "manager" | "kitchen" | "cashier";
   isOverlay?: boolean;
   borderColor?: string;
@@ -57,6 +58,50 @@ const getOrderTypeColor = (type: string) => {
   }
 };
 
+type LiveOrdersCache = { success: boolean; data?: LiveOrderProjection[]; truncated?: boolean };
+type OrderDealSelection = NonNullable<LiveOrderProjection["items"][number]["dealSelections"]>[number];
+
+function getSelectedAddOns(value: unknown): { name: string; price?: number }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(addOn => {
+    if (typeof addOn !== "object" || addOn === null || !("name" in addOn) || typeof addOn.name !== "string") return [];
+    const price = "price" in addOn && typeof addOn.price === "number" ? addOn.price : undefined;
+    return [{ name: addOn.name, ...(price !== undefined ? { price } : {}) }];
+  });
+}
+
+function updateOrderInCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  restaurantId: string,
+  orderId: string,
+  update: (current: LiveOrderProjection) => LiveOrderProjection | null,
+) {
+  queryClient.setQueryData<LiveOrdersCache>(["live-orders", restaurantId], current => {
+    if (!current?.data) return current;
+    return { ...current, data: current.data.flatMap(order => {
+      if (order.id !== orderId) return [order];
+      const next = update(order);
+      return next ? [next] : [];
+    }) };
+  });
+}
+
+function restoreOrderInCache(
+  queryClient: ReturnType<typeof useQueryClient>,
+  restaurantId: string,
+  previousOrder: LiveOrderProjection | undefined,
+) {
+  if (!previousOrder) return;
+  queryClient.setQueryData<LiveOrdersCache>(["live-orders", restaurantId], current => {
+    if (!current?.data) return { success: true, data: [previousOrder], truncated: false };
+    const exists = current.data.some(order => order.id === previousOrder.id);
+    const restored = exists
+      ? current.data.map(order => order.id === previousOrder.id ? previousOrder : order)
+      : [...current.data, previousOrder].sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0));
+    return { ...current, data: restored };
+  });
+}
+
 function formatPhone(phone: string | null) {
   if (!phone) return "";
   let clean = phone.replace(/\D/g, "");
@@ -68,7 +113,7 @@ function formatPhone(phone: string | null) {
 // ─── Print receipt helper removed (now imported from print-invoice-button.tsx) ───
 
 export const KanbanCard = React.memo(function KanbanCard({
-  order, role, isOverlay, borderColor = "border-border", onStatusChange,
+  order, restaurantId, role, isOverlay, borderColor = "border-border", onStatusChange,
 }: KanbanCardProps) {
   const [isSheetOpen, setIsSheetOpen]           = useState(false);
   const [isTableEditing, setIsTableEditing]     = useState(false);
@@ -84,7 +129,7 @@ export const KanbanCard = React.memo(function KanbanCard({
 
   // ── Queries ──────────────────────────────────────────────────────────────────
   const { data: tablesData } = useQuery({
-    queryKey: ["pos-tables"],
+    queryKey: ["pos-tables", restaurantId],
     queryFn: async () => {
       const res = await getTablesWithStatus();
       if (!res.success) throw new Error(res.error);
@@ -95,7 +140,7 @@ export const KanbanCard = React.memo(function KanbanCard({
   });
 
   const { data: ridersData } = useQuery({
-    queryKey: ["available-riders"],
+    queryKey: ["available-riders", restaurantId],
     queryFn: async () => {
       const res = await getAvailableRiders();
       if (!res.success) throw new Error(res.error);
@@ -108,108 +153,102 @@ export const KanbanCard = React.memo(function KanbanCard({
   // ── Mutations ─────────────────────────────────────────────────────────────────
   const cancelMutation = useMutation({
     mutationFn: ({ id, reason, isWaste }: { id: string; reason: string; isWaste: boolean }) => {
-      const cached = queryClient.getQueryData<{ data: LiveOrderProjection[] }>(["live-orders"]);
-      const activeOrder = cached?.data?.find(o => o.id === id);
-      return cancelLiveOrder(id, activeOrder?.orderVersion ?? order.orderVersion, reason, isWaste);
+      const activeOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === id);
+      return cancelLiveOrder(id, activeOrder?.orderVersion ?? order.orderVersion, reason, isWaste).then(result => {
+        if (!result.success) throw new Error(result.error || "Failed to cancel order");
+        return result;
+      });
     },
     onMutate: async ({ id }) => {
-      await queryClient.cancelQueries({ queryKey: ["live-orders"] });
-      const prev = queryClient.getQueryData(["live-orders"]);
-      queryClient.setQueryData(["live-orders"], (old: any) =>
-        old?.data ? { ...old, data: old.data.filter((o: any) => o.id !== id) } : old
-      );
-      return { prev };
+      await queryClient.cancelQueries({ queryKey: ["live-orders", restaurantId] });
+      const previousOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === id);
+      updateOrderInCache(queryClient, restaurantId, id, () => null);
+      return { previousOrder };
     },
-    onError: (err: any, _vars, ctx) => {
-      queryClient.setQueryData(["live-orders"], ctx?.prev);
-      toast.error(err.message?.includes("CONCURRENCY_CONFLICT")
-        ? "Order was modified by someone else. Refreshing..."
-        : "Failed to cancel order");
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+    onError: (error: Error, _variables, context) => {
+      restoreOrderInCache(queryClient, restaurantId, context?.previousOrder);
+      toast.error(error.message || "Failed to cancel order");
     },
-    onSettled: () => { queryClient.invalidateQueries({ queryKey: ["live-orders"] }); setIsSheetOpen(false); },
+    onSuccess: () => { toast.success("Order cancelled"); setIsVoidDialogOpen(false); setIsSheetOpen(false); },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
   });
 
   const markPaidMutation = useMutation({
     mutationFn: (id: string) => {
-      const cached = queryClient.getQueryData<{ data: LiveOrderProjection[] }>(["live-orders"]);
-      const activeOrder = cached?.data?.find(o => o.id === id);
-      return markOrderPaid(id, activeOrder?.orderVersion ?? order.orderVersion);
+      return markOrderPaid(id, order.orderVersion).then(result => {
+        if (!result.success) throw new Error(result.error || "Failed to mark order paid");
+        return result;
+      });
     },
-    onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: ["live-orders"] });
-      const prev = queryClient.getQueryData(["live-orders"]);
-      queryClient.setQueryData(["live-orders"], (old: any) =>
-        old?.data ? { ...old, data: old.data.map((o: any) => o.id === id ? { ...o, paymentStatus: "paid" } : o) } : old
-      );
-      return { prev };
+    onMutate: async id => {
+      await queryClient.cancelQueries({ queryKey: ["live-orders", restaurantId] });
+      const previousOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === id);
+      updateOrderInCache(queryClient, restaurantId, id, current => ({ ...current, paymentStatus: "paid", orderVersion: current.orderVersion + 1 }));
+      return { previousOrder };
     },
-    onError: (err: any, _id, ctx) => {
-      queryClient.setQueryData(["live-orders"], ctx?.prev);
-      toast.error(err.message?.includes("CONCURRENCY_CONFLICT") ? "Order modified by someone else." : "Failed to mark paid");
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+    onError: (error: Error, _id, context) => {
+      restoreOrderInCache(queryClient, restaurantId, context?.previousOrder);
+      toast.error(error.message || "Failed to mark paid");
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders"] }),
+    onSuccess: () => toast.success("Payment marked as received"),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
   });
 
   const voidItemMutation = useMutation({
-    mutationFn: ({ orderId, itemId }: { orderId: string; itemId: string; reason: string; isWaste: boolean }) =>
-      removeOrderItem(orderId, order.orderVersion, itemId),
+    mutationFn: ({ orderId, itemId, reason, isWaste }: { orderId: string; itemId: string; reason: string; isWaste: boolean }) =>
+      removeOrderItem(orderId, order.orderVersion, itemId, reason, isWaste).then(result => {
+        if (!result.success) throw new Error(result.error || "Failed to void item");
+        return result;
+      }),
     onMutate: async ({ orderId, itemId }) => {
-      await queryClient.cancelQueries({ queryKey: ["live-orders"] });
-      const prev = queryClient.getQueryData(["live-orders"]);
-      queryClient.setQueryData(["live-orders"], (old: any) => {
-        if (!old?.data) return old;
-        return {
-          ...old,
-          data: old.data.map((o: any) => {
-            if (o.id !== orderId) return o;
-            const remaining = o.items.filter((i: any) => i.id !== itemId);
-            const removed = o.items.find((i: any) => i.id === itemId)?.subtotal || 0;
-            const newSub = Math.max(0, o.subtotal - removed);
-            return { ...o, items: remaining, subtotal: newSub, totalAmount: Math.max(0, newSub + (o.deliveryFee || 0) - (o.discountAmount || 0)) };
-          }),
-        };
+      await queryClient.cancelQueries({ queryKey: ["live-orders", restaurantId] });
+      const previousOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === orderId);
+      updateOrderInCache(queryClient, restaurantId, orderId, current => {
+        const removed = current.items.find(item => item.id === itemId)?.subtotal ?? 0;
+        const subtotal = Math.max(0, current.subtotal - removed);
+        return { ...current, items: current.items.filter(item => item.id !== itemId), subtotal, totalAmount: Math.max(0, subtotal + current.deliveryFee - current.discountAmount), orderVersion: current.orderVersion + 1 };
       });
-      return { prev };
+      return { previousOrder };
     },
-    onError: (err: any, _vars, ctx) => {
-      queryClient.setQueryData(["live-orders"], ctx?.prev);
-      toast.error(err.message?.includes("CONCURRENCY_CONFLICT") ? "Order modified by someone else." : "Failed to void item");
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+    onError: (error: Error, _variables, context) => {
+      restoreOrderInCache(queryClient, restaurantId, context?.previousOrder);
+      toast.error(error.message || "Failed to void item");
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders"] }),
+    onSuccess: () => { toast.success("Item voided"); setIsVoidDialogOpen(false); },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
   });
 
   const updateTableMutation = useMutation({
     mutationFn: ({ orderId, tableNumber }: { orderId: string; tableNumber: string }) =>
-      updateTableNumber(orderId, order.orderVersion, tableNumber),
+      updateTableNumber(orderId, order.orderVersion, tableNumber).then(result => {
+        if (!result.success) throw new Error(result.error || "Failed to update table");
+        return result;
+      }),
     onMutate: async ({ orderId, tableNumber }) => {
-      await queryClient.cancelQueries({ queryKey: ["live-orders"] });
-      const prev = queryClient.getQueryData(["live-orders"]);
-      queryClient.setQueryData(["live-orders"], (old: any) =>
-        old?.data ? { ...old, data: old.data.map((o: any) => o.id === orderId ? { ...o, tableNumber } : o) } : old
-      );
-      return { prev };
+      await queryClient.cancelQueries({ queryKey: ["live-orders", restaurantId] });
+      const previousOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === orderId);
+      updateOrderInCache(queryClient, restaurantId, orderId, current => ({ ...current, tableNumber, orderVersion: current.orderVersion + 1 }));
+      return { previousOrder };
     },
-    onError: (_err, _vars, ctx) => {
-      queryClient.setQueryData(["live-orders"], ctx?.prev);
-      toast.error("Failed to update table");
+    onError: (error: Error, _variables, context) => {
+      restoreOrderInCache(queryClient, restaurantId, context?.previousOrder);
+      toast.error(error.message || "Failed to update table");
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders"] }),
+    onSuccess: () => { setIsTableEditing(false); toast.success("Table number updated"); },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
   });
 
   const transferMutation = useMutation({
     mutationFn: ({ orderId, newTableId }: { orderId: string; newTableId: string }) =>
-      transferTable(orderId, newTableId),
+      transferTable(orderId, order.orderVersion, newTableId).then(res => { if (!res.success) throw new Error(res.error || "Failed to transfer table"); return res; }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
-      queryClient.invalidateQueries({ queryKey: ["pos-tables"] });
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
+      queryClient.invalidateQueries({ queryKey: ["pos-tables", restaurantId] });
       setIsTransferModalOpen(false);
       setIsSheetOpen(false);
       toast.success("Table transferred successfully");
     },
-    onError: (err: any) => toast.error(err.message || "Failed to transfer table"),
+    onError: (error: Error) => toast.error(error.message || "Failed to transfer table"),
   });
 
   const assignRiderMutation = useMutation({
@@ -217,30 +256,28 @@ export const KanbanCard = React.memo(function KanbanCard({
     onSuccess: (res) => {
       if (!res.success) { toast.error(res.error || "Failed to assign rider"); return; }
       toast.success(`Rider ${res.riderName || ""} assigned`);
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
     },
     onError: () => toast.error("Failed to assign rider"),
   });
 
   const archiveMutation = useMutation({
-    mutationFn: () => archiveLiveOrder(order.id, order.orderVersion),
+    mutationFn: () => archiveLiveOrder(order.id, order.orderVersion).then(result => {
+      if (!result.success) throw new Error(result.message || "Failed to archive order");
+      return result;
+    }),
     onMutate: async () => {
-      await queryClient.cancelQueries({ queryKey: ["live-orders"] });
-      const prev = queryClient.getQueryData(["live-orders"]);
-      queryClient.setQueryData(["live-orders"], (old: any) =>
-        old?.data ? { ...old, data: old.data.filter((o: any) => o.id !== order.id) } : old
-      );
-      return { prev };
+      await queryClient.cancelQueries({ queryKey: ["live-orders", restaurantId] });
+      const previousOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === order.id);
+      updateOrderInCache(queryClient, restaurantId, order.id, () => null);
+      return { previousOrder };
     },
-    onError: (err: any, _vars, ctx) => {
-      queryClient.setQueryData(["live-orders"], ctx?.prev);
-      toast.error(err.message?.includes("CONCURRENCY_CONFLICT") ? "Order modified by someone else." : "Failed to archive order");
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+    onError: (error: Error, _variables, context) => {
+      restoreOrderInCache(queryClient, restaurantId, context?.previousOrder);
+      toast.error(error.message || "Failed to archive order");
     },
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
-      setIsSheetOpen(false);
-    }
+    onSuccess: () => { toast.success("Completed order cleared from the board"); setIsSheetOpen(false); },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
   });
 
   // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -270,26 +307,24 @@ export const KanbanCard = React.memo(function KanbanCard({
 
   const rejectMutation = useMutation({
     mutationFn: (reason: string) => {
-      const cached = queryClient.getQueryData<{ data: LiveOrderProjection[] }>(["live-orders"]);
-      const activeOrder = cached?.data?.find(o => o.id === order.id);
-      return rejectLiveOrder(order.id, activeOrder?.orderVersion ?? order.orderVersion, reason);
+      const activeOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === order.id);
+      return rejectLiveOrder(order.id, activeOrder?.orderVersion ?? order.orderVersion, reason).then(result => {
+        if (!result.success) throw new Error(result.error || "Failed to reject order");
+        return result;
+      });
     },
     onMutate: async () => {
-      await queryClient.cancelQueries({ queryKey: ["live-orders"] });
-      const prev = queryClient.getQueryData(["live-orders"]);
-      queryClient.setQueryData(["live-orders"], (old: any) =>
-        old?.data ? { ...old, data: old.data.filter((o: any) => o.id !== order.id) } : old
-      );
-      return { prev };
+      await queryClient.cancelQueries({ queryKey: ["live-orders", restaurantId] });
+      const previousOrder = queryClient.getQueryData<LiveOrdersCache>(["live-orders", restaurantId])?.data?.find(candidate => candidate.id === order.id);
+      updateOrderInCache(queryClient, restaurantId, order.id, () => null);
+      return { previousOrder };
     },
-    onError: (err: any, _vars, ctx) => {
-      queryClient.setQueryData(["live-orders"], ctx?.prev);
-      toast.error(err.message?.includes("CONCURRENCY_CONFLICT")
-        ? "Order was modified by someone else. Refreshing..."
-        : "Failed to reject order");
-      queryClient.invalidateQueries({ queryKey: ["live-orders"] });
+    onError: (error: Error, _reason, context) => {
+      restoreOrderInCache(queryClient, restaurantId, context?.previousOrder);
+      toast.error(error.message || "Failed to reject order");
     },
-    onSettled: () => { queryClient.invalidateQueries({ queryKey: ["live-orders"] }); },
+    onSuccess: () => { toast.success("Order rejected"); setIsSheetOpen(false); },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
   });
 
   const getNextStatus = (current: OrderStatus): { label: string; status: OrderStatus } | null => {
@@ -518,8 +553,8 @@ export const KanbanCard = React.memo(function KanbanCard({
                         ) : (
                           <div className="flex items-center gap-2 flex-wrap">
                             <span
-                              className={cn("font-bold text-base text-foreground", !isKitchen && "cursor-pointer hover:underline decoration-dashed decoration-primary/50 underline-offset-4")}
-                              onClick={() => !isKitchen && setIsTableEditing(true)}
+                              className={cn("font-bold text-base text-foreground", !isKitchen && !order.tableId && "cursor-pointer hover:underline decoration-dashed decoration-primary/50 underline-offset-4")}
+                              onClick={() => !isKitchen && !order.tableId && setIsTableEditing(true)}
                             >
                               {order.tableNumber || "N/A"}
                             </span>
@@ -688,9 +723,7 @@ export const KanbanCard = React.memo(function KanbanCard({
                           )}
                           <div className="flex flex-col gap-3">
                             {roundItems.map((item) => {
-                              const addOns = Array.isArray(item.selectedAddOns)
-                                ? (item.selectedAddOns as { name: string; price?: number }[])
-                                : [];
+                              const addOns = getSelectedAddOns(item.selectedAddOns);
                               const canVoid = !isKitchen && !["preparing", "ready_for_pickup", "out_for_delivery", "delivered"].includes(order.status);
                               const isDeal = item.itemName.includes("[DEAL]");
                               const dealName = isDeal ? item.itemName.replace(/^\[DEAL\]\s*/, "") : null;
@@ -713,7 +746,7 @@ export const KanbanCard = React.memo(function KanbanCard({
                                       </span>
                                       {isDeal && dealSelections && dealSelections.length > 0 && (
                                         <div className="text-xs font-semibold mt-2 space-y-1">
-                                          {dealSelections.map((sel: any, idx: any) => (
+                                          {dealSelections.map((sel: OrderDealSelection, idx: number) => (
                                             <div key={idx} className="text-amber-700 bg-amber-50/60 px-2 py-1 rounded">
                                               <span className="font-bold">Slot {idx + 1}:</span> {sel.name}
                                             </div>
