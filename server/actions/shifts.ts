@@ -11,7 +11,10 @@ export async function getCurrentShift() {
   const session = await requireManagerPermission("orders", "update");
   
   const activeShift = await db.query.registerShifts.findFirst({
-    where: eq(registerShifts.status, "open"),
+    where: and(
+      eq(registerShifts.restaurantId, session.restaurantId!),
+      eq(registerShifts.status, "open"),
+    ),
     orderBy: [desc(registerShifts.openedAt)],
     with: {
       openedBy: {
@@ -54,19 +57,26 @@ export async function openShift(startingFloat: number) {
   const session = await requireManagerPermission("orders", "update");
 
   try {
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const existing = await db.query.registerShifts.findFirst({
-      where: eq(registerShifts.status, "open")
+      where: and(
+        eq(registerShifts.restaurantId, session.restaurantId),
+        eq(registerShifts.status, "open"),
+      )
     });
 
     if (existing) {
       throw new Error("A shift is already open. Close it first.");
     }
 
+    if (!session.restaurantId) throw new Error("No restaurant context");
+
     const [newShift] = await db.insert(registerShifts).values({
-      restaurantId:  STORE_CONSTANTS.RESTAURANT_ID,
+      restaurantId:  session.restaurantId,
       openedById:    session.id,
       startingFloat: startingFloat,
-      expectedCash:  startingFloat, // Will update dynamically or at close
+      expectedCash:  startingFloat,
       status: "open"
     }).returning();
 
@@ -125,6 +135,7 @@ export async function closeShift(shiftId: string, actualCash: number, notes?: st
     // Fetch Void & Waste stats during this shift for Z-Report
     const voidOrders = await db.query.orders.findMany({
       where: and(
+        eq(orders.restaurantId, session.restaurantId),
         eq(orders.status, "cancelled"),
         sql`${orders.createdAt} >= ${shift.openedAt}`
       ),

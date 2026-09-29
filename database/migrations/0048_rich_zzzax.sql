@@ -1,0 +1,1 @@
+ALTER TABLE "restaurants" ALTER COLUMN "receipt_settings" SET DEFAULT '{"showLogo":true,"showAddress":true,"showCustomerDetails":true,"showQrCode":true,"showFooterText":true,"customFooterText":"Thank you!","layoutOrder":["header","orderInfo","customerInfo","items","totals","footer"]}'::jsonb;

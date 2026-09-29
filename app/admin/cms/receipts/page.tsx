@@ -8,8 +8,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 export const metadata = { title: "Receipt Builder | CMS" };
 
 async function ReceiptBuilderPage() {
-  const { data } = await getReceiptSettings();
-  return <ReceiptBuilderClient initialSettings={data} />;
+  const { data, restaurant } = await getReceiptSettings();
+  return <ReceiptBuilderClient initialSettings={data} restaurant={restaurant} />;
 }
 
 export default function Page() {

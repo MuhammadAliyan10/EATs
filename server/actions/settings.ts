@@ -4,7 +4,7 @@ import { db } from "@/database/db";
 import { storeSettings, restaurants, users } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath, updateTag, unstable_cache } from "next/cache";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireAdmin, getSession } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
 
 const _getStoreStatus = unstable_cache(
@@ -29,6 +29,8 @@ export async function getStoreStatus() {
 }
 
 export async function toggleStoreStatus(isOpen: boolean) {
+  const session = await getSession();
+  if (!session?.restaurantId) return { success: false, error: "Unauthorized" };
   try {
     const existing = await db.query.storeSettings.findFirst({
       where: eq(storeSettings.key, "is_store_open"),
@@ -40,7 +42,7 @@ export async function toggleStoreStatus(isOpen: boolean) {
         .where(eq(storeSettings.key, "is_store_open"));
     } else {
       await db.insert(storeSettings).values({
-        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
+        restaurantId: session.restaurantId,
         key: "is_store_open",
         value: isOpen.toString(),
       });
@@ -73,6 +75,8 @@ export async function getAllSettings() {
 
 export async function bulkUpdateSettings(updates: Record<string, string>) {
   await requireAdmin();
+  const session = await getSession();
+  if (!session?.restaurantId) return { success: false, error: "Unauthorized" };
   try {
     const promises = Object.entries(updates).map(async ([key, value]) => {
       const existing = await db.query.storeSettings.findFirst({
@@ -85,7 +89,7 @@ export async function bulkUpdateSettings(updates: Record<string, string>) {
           .where(eq(storeSettings.key, key));
       } else {
         return db.insert(storeSettings).values({
-          restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
+          restaurantId: session.restaurantId!,
           key,
           value,
         });

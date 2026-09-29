@@ -89,9 +89,14 @@ export async function getLiveOrders(_ts?: number) {
         )
       ),
       with: {
-        // Only load rider — the one relation actually shown on the card.
-        // customer/waiter/table are not rendered and removed to reduce JOIN cost.
         rider: { columns: { id: true, name: true, phone: true } },
+        items: {
+          columns: {
+            id: true, orderId: true, itemName: true, quantity: true, status: true,
+            variantName: true, unitPrice: true, subtotal: true, selectedAddOns: true,
+            specialInstructions: true, roundNumber: true, dealSelections: true,
+          },
+        },
       },
       orderBy: [desc(orders.createdAt)],
       limit: 100,
@@ -101,7 +106,7 @@ export async function getLiveOrders(_ts?: number) {
       return { success: true, data: [] as LiveOrderProjection[] };
     }
 
-    const formattedOrders: LiveOrderProjection[] = liveOrdersData.map((row) => ({
+    const formattedOrders: LiveOrderProjection[] = liveOrdersData.map((row: any) => ({
       id: row.id,
       status: row.status,
       orderType: row.orderType,
@@ -129,7 +134,20 @@ export async function getLiveOrders(_ts?: number) {
       tableHallType: null,
       tableZone: null,
       rider: row.rider?.id ? { name: row.rider.name, phone: row.rider.phone } : null,
-      items: [],
+      items: (row.items ?? []).map((item: any) => ({
+        id: item.id,
+        orderId: item.orderId,
+        itemName: item.itemName,
+        quantity: item.quantity,
+        status: item.status,
+        variantName: item.variantName,
+        unitPrice: item.unitPrice,
+        subtotal: item.subtotal,
+        selectedAddOns: item.selectedAddOns,
+        specialInstructions: item.specialInstructions,
+        roundNumber: item.roundNumber ?? 1,
+        dealSelections: item.dealSelections,
+      })),
     }));
 
     return { success: true, data: formattedOrders };
@@ -634,7 +652,7 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
     await db.transaction(async (tx) => {
       await tx.insert(orders).values({
         id: orderId,
-        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
+        restaurantId: session.restaurantId!,
         trackingToken: crypto.randomUUID(),
         customerId,
         customerName: finalCustomerName,

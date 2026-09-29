@@ -12,35 +12,58 @@ export interface ReceiptSettings {
   showAddress:         boolean;
   showCustomerDetails: boolean;
   showQrCode:          boolean;
+  showFooterText:      boolean;
   customFooterText:    string;
   layoutOrder:         string[];
 }
 
-export async function getReceiptSettings(): Promise<{ data: ReceiptSettings | null; error?: string }> {
+export interface RestaurantInfo {
+  name: string;
+  logoUrl: string | null;
+  location: string | null;
+  phoneNumber: string | null;
+}
+
+export async function getReceiptSettings(): Promise<{ data: ReceiptSettings | null; restaurant: RestaurantInfo | null; error?: string }> {
   try {
     const session = await getCurrentSession();
-    if (!session || !session.restaurantId) return { data: null, error: "Unauthorized" };
+    if (!session || !session.restaurantId) return { data: null, restaurant: null, error: "Unauthorized" };
 
     const result = await db
-      .select({ receiptSettings: restaurants.receiptSettings })
+      .select({ 
+        receiptSettings: restaurants.receiptSettings,
+        name: restaurants.name,
+        logoUrl: restaurants.logoUrl,
+        location: restaurants.location,
+        phoneNumber: restaurants.phoneNumber,
+      })
       .from(restaurants)
       .where(eq(restaurants.id, session.restaurantId))
       .limit(1);
 
-    const raw = result[0]?.receiptSettings;
+    const row = result[0];
+    const raw = row?.receiptSettings;
     const defaults: ReceiptSettings = {
       showLogo: true,
       showAddress: true,
       showCustomerDetails: true,
       showQrCode: true,
+      showFooterText: true,
       customFooterText: "Thank you!",
       layoutOrder: ["header", "orderInfo", "customerInfo", "items", "totals", "footer"],
     };
 
-    return { data: raw ? { ...defaults, ...raw } : defaults };
+    const restaurant = row ? {
+      name: row.name,
+      logoUrl: row.logoUrl,
+      location: row.location,
+      phoneNumber: row.phoneNumber,
+    } : null;
+
+    return { data: raw ? { ...defaults, ...raw } : defaults, restaurant };
   } catch (err) {
     console.error("[getReceiptSettings]", err);
-    return { data: null, error: "Failed to fetch receipt settings" };
+    return { data: null, restaurant: null, error: "Failed to fetch receipt settings" };
   }
 }
 

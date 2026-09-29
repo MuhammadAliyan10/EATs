@@ -29,7 +29,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { updateReceiptSettings, type ReceiptSettings } from "@/server/actions/cms";
+import { updateReceiptSettings, type ReceiptSettings, type RestaurantInfo } from "@/server/actions/cms";
 
 // ─── Block metadata ────────────────────────────────────────────────────────────
 const BLOCK_META: Record<string, { label: string; icon: React.ElementType; description: string }> = {
@@ -46,6 +46,7 @@ const DEFAULT_SETTINGS: ReceiptSettings = {
   showAddress: true,
   showCustomerDetails: true,
   showQrCode: true,
+  showFooterText: true,
   customFooterText: "Thank you!",
   layoutOrder: ["header", "orderInfo", "customerInfo", "items", "totals", "footer"],
 };
@@ -89,27 +90,39 @@ function SortableBlock({ id }: { id: string }) {
 }
 
 // ─── Live receipt preview ───────────────────────────────────────────────────────
-function ReceiptPreview({ settings }: { settings: ReceiptSettings }) {
-  const renderBlock = (block: string) => {
+function ReceiptPreview({ settings, restaurant }: { settings: ReceiptSettings; restaurant: RestaurantInfo | null }) {
+  const activeBlocks = settings.layoutOrder.filter((block) => {
+    if (block === "customerInfo" && !settings.showCustomerDetails) return false;
+    if (block === "footer" && !settings.showQrCode && !settings.showFooterText) return false;
+    return true;
+  });
+
+  const renderBlock = (block: string, isLast: boolean) => {
+    const borderClass = isLast ? "" : "border-b border-dashed border-gray-300 pb-3 mb-3";
+
     switch (block) {
       case "header":
         return (
-          <div key="header" className="text-center border-b border-dashed border-gray-300 pb-3 mb-3">
+          <div key="header" className={`text-center ${borderClass}`}>
             {settings.showLogo && (
-              <div className="w-12 h-12 bg-gray-200 rounded-full mx-auto mb-2 flex items-center justify-center text-gray-400 text-xs">
-                LOGO
-              </div>
+              restaurant?.logoUrl ? (
+                <img src={restaurant.logoUrl} alt="Logo" className="w-12 h-12 object-contain mx-auto mb-2 grayscale" />
+              ) : (
+                <div className="w-12 h-12 bg-gray-200 rounded-full mx-auto mb-2 flex items-center justify-center text-gray-400 text-xs">
+                  LOGO
+                </div>
+              )
             )}
-            <p className="font-bold text-sm">Your Restaurant Name</p>
+            <p className="font-bold text-sm">{restaurant?.name || "Your Restaurant Name"}</p>
             {settings.showAddress && (
-              <p className="text-[10px] text-gray-500 mt-0.5">123 Main Street, City, Country</p>
+              <p className="text-[10px] text-gray-500 mt-0.5">{restaurant?.location || "123 Main Street, City, Country"}</p>
             )}
-            <p className="text-[10px] text-gray-500">+92 300 1234567</p>
+            <p className="text-[10px] text-gray-500">{restaurant?.phoneNumber || "+92 300 1234567"}</p>
           </div>
         );
       case "orderInfo":
         return (
-          <div key="orderInfo" className="border-b border-dashed border-gray-300 pb-3 mb-3 space-y-0.5">
+          <div key="orderInfo" className={`space-y-0.5 ${borderClass}`}>
             <div className="flex justify-between text-[11px]">
               <span className="text-gray-500">Order #</span><span className="font-medium">INV-0042</span>
             </div>
@@ -122,29 +135,29 @@ function ReceiptPreview({ settings }: { settings: ReceiptSettings }) {
           </div>
         );
       case "customerInfo":
-        return settings.showCustomerDetails ? (
-          <div key="customerInfo" className="border-b border-dashed border-gray-300 pb-3 mb-3 space-y-0.5">
+        return (
+          <div key="customerInfo" className={`space-y-0.5 ${borderClass}`}>
             <div className="flex justify-between text-[11px]">
               <span className="text-gray-500">Customer</span><span className="font-medium">Muhammad Aliyan</span>
             </div>
             <div className="flex justify-between text-[11px]">
-              <span className="text-gray-500">Phone</span><span>+92 300 0000000</span>
+              <span className="text-gray-500">Phone</span><span>0302 6767428</span>
             </div>
             <div className="text-[11px]">
               <span className="text-gray-500">Address: </span>House 5, Street 1, Lahore
             </div>
           </div>
-        ) : null;
+        );
       case "items":
         return (
-          <div key="items" className="border-b border-dashed border-gray-300 pb-3 mb-3 space-y-1">
+          <div key="items" className={`space-y-1 ${borderClass}`}>
             {[
               { name: "Chicken Burger", qty: 2, price: "Rs. 600" },
               { name: "Fries (Large)", qty: 1, price: "Rs. 220" },
               { name: "Soft Drink",    qty: 2, price: "Rs. 160" },
             ].map((item) => (
-              <div key={item.name} className="flex justify-between text-[11px]">
-                <span>{item.qty}x {item.name}</span>
+              <div key={item.name} className="flex justify-between text-[11px] items-center">
+                <span><span className="font-bold text-[12px]">{item.qty}x</span> {item.name}</span>
                 <span className="font-medium">{item.price}</span>
               </div>
             ))}
@@ -152,7 +165,7 @@ function ReceiptPreview({ settings }: { settings: ReceiptSettings }) {
         );
       case "totals":
         return (
-          <div key="totals" className="border-b border-dashed border-gray-300 pb-3 mb-3 space-y-0.5">
+          <div key="totals" className={`space-y-0.5 ${borderClass}`}>
             <div className="flex justify-between text-[11px]">
               <span className="text-gray-500">Subtotal</span><span>Rs. 980</span>
             </div>
@@ -168,13 +181,15 @@ function ReceiptPreview({ settings }: { settings: ReceiptSettings }) {
         return (
           <div key="footer" className="text-center pt-1 space-y-2">
             {settings.showQrCode && (
-              <div className="w-14 h-14 border-2 border-gray-300 mx-auto grid grid-cols-3 gap-px p-1">
+              <div className="w-20 h-20 border-2 border-gray-300 mx-auto grid grid-cols-3 gap-px p-1">
                 {Array.from({ length: 9 }).map((_, i) => (
                   <div key={i} className={`${[0,2,4,6,8].includes(i) ? "bg-gray-800" : "bg-gray-200"}`} />
                 ))}
               </div>
             )}
-            <p className="text-[11px] font-medium italic text-gray-600">{settings.customFooterText}</p>
+            {settings.showFooterText && (
+              <p className="text-[11px] font-medium italic text-gray-600">{settings.customFooterText}</p>
+            )}
           </div>
         );
       default:
@@ -188,7 +203,7 @@ function ReceiptPreview({ settings }: { settings: ReceiptSettings }) {
         className="bg-white text-black font-mono shadow-2xl relative"
         style={{
           width: "320px",
-          minHeight: "480px",
+          minHeight: "200px",
           borderLeft: "1px solid #e5e5e5",
           borderRight: "1px solid #e5e5e5",
           padding: "20px 16px",
@@ -199,7 +214,9 @@ function ReceiptPreview({ settings }: { settings: ReceiptSettings }) {
           <div className="w-full border-t-2 border-dashed border-gray-300" />
         </div>
 
-        {settings.layoutOrder.map(renderBlock)}
+        <div className="flex flex-col">
+          {activeBlocks.map((block, i) => renderBlock(block, i === activeBlocks.length - 1))}
+        </div>
 
         {/* Tear edge bottom */}
         <div className="absolute bottom-0 left-0 right-0 h-2 overflow-hidden">
@@ -214,8 +231,10 @@ function ReceiptPreview({ settings }: { settings: ReceiptSettings }) {
 // ─── Main client component ──────────────────────────────────────────────────────
 export function ReceiptBuilderClient({
   initialSettings,
+  restaurant,
 }: {
   initialSettings: ReceiptSettings | null;
+  restaurant: RestaurantInfo | null;
 }) {
   const [isPending, startTransition] = useTransition();
 
@@ -263,6 +282,7 @@ export function ReceiptBuilderClient({
                 { field: "showAddress",         label: "Show Address" },
                 { field: "showCustomerDetails", label: "Show Customer Details" },
                 { field: "showQrCode",          label: "Show QR Code" },
+                { field: "showFooterText",      label: "Show Footer Text" },
               ] as const
             ).map(({ field, label }) => (
               <div key={field} className="flex items-center justify-between">
@@ -338,7 +358,7 @@ export function ReceiptBuilderClient({
           <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full font-medium">80mm Thermal</span>
         </div>
         <div className="overflow-x-auto">
-          <ReceiptPreview settings={settings} />
+          <ReceiptPreview settings={settings} restaurant={restaurant} />
         </div>
       </div>
     </div>

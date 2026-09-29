@@ -545,10 +545,12 @@ export async function openRegister(startingFloat: number) {
   if (!session?.id) return { success: false, error: "Unauthorized" };
 
   try {
+    if (!session.restaurantId) return { success: false, error: "No restaurant context" };
+
     const [existing] = await db
       .select()
       .from(registerShifts)
-      .where(eq(registerShifts.status, "open"))
+      .where(and(eq(registerShifts.restaurantId, session.restaurantId), eq(registerShifts.status, "open")))
       .limit(1);
 
     if (existing) {
@@ -558,7 +560,7 @@ export async function openRegister(startingFloat: number) {
     const [newShift] = await db
       .insert(registerShifts)
       .values({
-        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
+      restaurantId: session.restaurantId,
         openedById: session.id,
         startingFloat,
         status: "open",

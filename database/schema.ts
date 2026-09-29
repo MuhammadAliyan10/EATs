@@ -69,6 +69,7 @@ export const restaurants = pgTable("restaurants", {
     showAddress:           boolean;
     showCustomerDetails:   boolean;
     showQrCode:            boolean;
+    showFooterText:        boolean;
     customFooterText:      string;
     layoutOrder:           string[];
   }>().default({
@@ -76,6 +77,7 @@ export const restaurants = pgTable("restaurants", {
     showAddress: true,
     showCustomerDetails: true,
     showQrCode: true,
+    showFooterText: true,
     customFooterText: "Thank you!",
     layoutOrder: ["header", "orderInfo", "customerInfo", "items", "totals", "footer"],
   }),
