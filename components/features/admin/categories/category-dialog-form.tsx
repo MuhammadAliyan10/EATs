@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useTransition } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { categorySchema, type CategoryFormValues } from "@/lib/validations/category";
 import { upsertCategory } from "@/server/actions/categories";
+import type { CategoryWithItemCount } from "@/server/actions/categories";
 
 import {
   Dialog,
@@ -32,7 +33,7 @@ import { Switch } from "@/components/ui/switch";
 interface CategoryDialogFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  initialData: any | null;
+  initialData: CategoryWithItemCount | null;
 }
 
 export function CategoryDialogForm({ open, onOpenChange, initialData }: CategoryDialogFormProps) {
@@ -49,6 +50,7 @@ export function CategoryDialogForm({ open, onOpenChange, initialData }: Category
       isActive: true,
     },
   });
+  const watchedName = useWatch({ control: form.control, name: "name" });
 
   // Reset form when dialog opens/closes or initialData changes
   useEffect(() => {
@@ -74,22 +76,14 @@ export function CategoryDialogForm({ open, onOpenChange, initialData }: Category
   // Auto-generate slug when name changes (only in create mode)
   useEffect(() => {
     if (!isEditMode) {
-      const subscription = form.watch((value, { name }) => {
-        if (name === "name") {
-          const generatedSlug = (value.name || "")
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/(^-|-$)+/g, "");
-            
-          // Only update if it doesn't match the current slug to prevent infinite loops
-          if (generatedSlug !== form.getValues("slug")) {
-            form.setValue("slug", generatedSlug, { shouldValidate: true });
-          }
-        }
-      });
-      return () => subscription.unsubscribe();
+      const generatedSlug = (watchedName || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)+/g, "");
+      if (generatedSlug !== form.getValues("slug")) form.setValue("slug", generatedSlug, { shouldValidate: true });
     }
-  }, [form, isEditMode]);
+  }, [form, isEditMode, watchedName]);
 
   const onSubmit = (values: CategoryFormValues) => {
     startTransition(async () => {

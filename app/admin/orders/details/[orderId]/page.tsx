@@ -184,7 +184,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
             <CardContent className="space-y-4 px-5 pb-5">
               {createdDate && <DetailLine label="Placed">{format(createdDate, "MMM d, yyyy · h:mm a")}</DetailLine>}
               {order.estimatedReadyAt && <DetailLine label="Estimated ready">{format(new Date(order.estimatedReadyAt), "MMM d, h:mm a")}</DetailLine>}
-              {isDineIn && <><DetailLine label="Table">{order.table?.name || order.tableNumber || "Not assigned"}{order.table?.tableZone && order.table.tableZone !== "general" ? ` · ${order.table.tableZone}` : ""}</DetailLine><DetailLine label="Waiter">{order.waiterName || order.waiter?.name || "Not assigned"}</DetailLine></>}
+              {isDineIn && <><DetailLine label="Table">{order.table?.name || order.tableNumber || "Not assigned"}{order.table?.category?.name ? ` · ${order.table.category.name}` : ""}</DetailLine><DetailLine label="Waiter">{order.waiterName || order.waiter?.name || "Not assigned"}</DetailLine></>}
               {isDelivery && <DetailLine label="Rider">{order.rider?.name || (order.riderId ? "Assigned" : "Not assigned")}</DetailLine>}
               <DetailLine label="Source">{order.source.replace(/_/g, " ")}</DetailLine>
               {order.creator && <DetailLine label="Entered by">{order.creator.name || order.creator.role}</DetailLine>}

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useTransition, useEffect, useMemo } from "react";
+import { useState, useTransition, useEffect } from "react";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
-import { Search, Plus, MoreHorizontal, Pencil, Trash2, ArrowUpDown, PackageOpen, ScanText } from "lucide-react";
+import { Search, Plus, MoreHorizontal, Pencil, Trash2, ArrowUpDown, PackageOpen, ScanText, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
 
@@ -28,12 +28,18 @@ import { InventoryDialogForm } from "./inventory-dialog-form";
 import { StockAdjustDialog } from "./stock-adjust-dialog";
 import { OcrReceiptDialog } from "./ocr-receipt-dialog";
 import { cn } from "@/lib/utils";
+import type { inventoryItems } from "@/database/schema";
+
+type InventoryItem = typeof inventoryItems.$inferSelect;
 
 interface InventoryTableProps {
-  data: any[];
+  data: InventoryItem[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
 }
 
-export function InventoryTable({ data }: InventoryTableProps) {
+export function InventoryTable({ data, totalCount, page: currentPage, pageSize }: InventoryTableProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -46,7 +52,7 @@ export function InventoryTable({ data }: InventoryTableProps) {
   const [isFormDialogOpen, setIsFormDialogOpen] = useState(false);
   const [isAdjustDialogOpen, setIsAdjustDialogOpen] = useState(false);
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  const [selectedItem, setSelectedItem] = useState<InventoryItem | null>(null);
 
   const [isAlertOpen, setIsAlertOpen] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<string | null>(null);
@@ -61,35 +67,22 @@ export function InventoryTable({ data }: InventoryTableProps) {
     if (debouncedSearch === currentSearch && statusFilter === currentStatus) return;
     
     const params = new URLSearchParams(searchParams.toString());
-    debouncedSearch ? params.set("search", debouncedSearch) : params.delete("search");
-    statusFilter !== "all" ? params.set("status", statusFilter) : params.delete("status");
+    if (debouncedSearch) params.set("search", debouncedSearch);
+    else params.delete("search");
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    else params.delete("status");
     params.set("page", "1"); // reset page on filter change
     
     startTransition(() => router.push(`${pathname}?${params.toString()}`));
   }, [debouncedSearch, statusFilter, pathname, router, searchParams]);
 
-  // Client-side filtering
-  const filteredData = useMemo(() => {
-    return data.filter(item => {
-      const matchesSearch = !debouncedSearch || item.itemName.toLowerCase().includes(debouncedSearch.toLowerCase());
-      let matchesStatus = true;
-      if (statusFilter === "in_stock") matchesStatus = item.stockQuantity > item.lowStockThreshold;
-      if (statusFilter === "low_stock") matchesStatus = item.stockQuantity > 0 && item.stockQuantity <= item.lowStockThreshold;
-      if (statusFilter === "out_of_stock") matchesStatus = item.stockQuantity === 0;
-      
-      return matchesSearch && matchesStatus;
-    });
-  }, [data, debouncedSearch, statusFilter]);
-
-  // Pagination
-  const ITEMS_PER_PAGE = 10;
-  const currentPage = Number(searchParams.get("page")) || 1;
-  const totalPages = Math.ceil(filteredData.length / ITEMS_PER_PAGE) || 1;
-  const paginatedData = filteredData.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const paginatedData = data;
 
   const handlePageChange = (page: number) => {
     const params = new URLSearchParams(searchParams.toString());
-    params.set("page", page.toString());
+    if (page > 1) params.set("page", page.toString());
+    else params.delete("page");
     startTransition(() => router.push(`${pathname}?${params.toString()}`));
   };
 
@@ -129,7 +122,7 @@ export function InventoryTable({ data }: InventoryTableProps) {
     setItemToDelete(id);
     setIsAlertOpen(true);
   };
-  const openEditDialog = (item: any) => {
+  const openEditDialog = (item: InventoryItem) => {
     setSelectedItem(item);
     setIsFormDialogOpen(true);
   };
@@ -137,7 +130,7 @@ export function InventoryTable({ data }: InventoryTableProps) {
     setSelectedItem(null);
     setIsFormDialogOpen(true);
   };
-  const openAdjustDialog = (item: any) => {
+  const openAdjustDialog = (item: InventoryItem) => {
     setSelectedItem(item);
     setIsAdjustDialogOpen(true);
   };
@@ -203,7 +196,7 @@ export function InventoryTable({ data }: InventoryTableProps) {
             <TableRow>
               <TableHead className="w-[40px] pl-4">
                 <Checkbox
-                  checked={paginatedData.length > 0 && selectedIds.length === paginatedData.length}
+                  checked={paginatedData.length > 0 && paginatedData.every((item) => selectedIds.includes(item.id))}
                   onCheckedChange={(checked) => {
                     if (checked) setSelectedIds(paginatedData.map(i => i.id));
                     else setSelectedIds([]);
@@ -225,7 +218,7 @@ export function InventoryTable({ data }: InventoryTableProps) {
                   <div className="flex flex-col items-center gap-4 py-16">
                     <PackageOpen className="w-12 h-12 text-muted-foreground/30" />
                     <div className="text-center">
-                      {searchTerm || statusFilter !== "all" ? (
+                        {debouncedSearch || statusFilter !== "all" ? (
                         <>
                           <p className="font-semibold text-lg text-foreground">No Items Match Filters</p>
                           <Button variant="outline" size="sm" onClick={() => { setSearchTerm(""); setStatusFilter("all"); }} className="mt-4">
@@ -313,12 +306,12 @@ export function InventoryTable({ data }: InventoryTableProps) {
       {totalPages > 1 && (
         <div className="flex items-center justify-between mt-4">
           <p className="text-xs text-muted-foreground">
-            Showing {((currentPage - 1) * ITEMS_PER_PAGE) + 1}–{Math.min(currentPage * ITEMS_PER_PAGE, filteredData.length)} of {filteredData.length} items
+            Showing {Math.min((currentPage - 1) * pageSize + 1, totalCount)}–{Math.min(currentPage * pageSize, totalCount)} of {totalCount} items
           </p>
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" disabled={currentPage === 1 || isPending} onClick={() => handlePageChange(currentPage - 1)}>Previous</Button>
+            <Button variant="outline" size="sm" disabled={currentPage === 1 || isPending} onClick={() => handlePageChange(currentPage - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Previous</Button>
             <span className="text-xs font-medium text-muted-foreground px-2">Page {currentPage} of {totalPages}</span>
-            <Button variant="outline" size="sm" disabled={currentPage === totalPages || isPending} onClick={() => handlePageChange(currentPage + 1)}>Next</Button>
+            <Button variant="outline" size="sm" disabled={currentPage === totalPages || isPending} onClick={() => handlePageChange(currentPage + 1)}>Next<ChevronRight className="ml-1 h-4 w-4" /></Button>
           </div>
         </div>
       )}

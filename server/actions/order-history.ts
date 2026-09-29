@@ -213,7 +213,8 @@ export async function getOrderDetails(orderId: string) {
           columns: { name: true }
         },
         table: {
-          columns: { name: true, hallType: true, tableZone: true }
+          columns: { name: true, categoryId: true },
+          with: { category: { columns: { name: true } } },
         },
         creator: {
           columns: { name: true, role: true }

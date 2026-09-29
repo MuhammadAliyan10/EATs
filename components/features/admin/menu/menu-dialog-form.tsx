@@ -2,9 +2,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, useWatch } from "react-hook-form";
+import Image from "next/image";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Plus, Trash2, Loader2, Flame, Leaf, Sparkles, TrendingUp } from "lucide-react";
+import { Plus, Trash2, Loader2, Flame, Leaf, Sparkles, TrendingUp, IceCream, CupSoda } from "lucide-react";
 import { toast } from "sonner";
 import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { upsertMenuItem } from "@/server/actions/menu";
@@ -29,10 +30,16 @@ import {
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 
+type MenuItemDialogData = MenuItemValues & {
+  id?: string;
+  variants?: Array<NonNullable<MenuItemValues["variants"]>[number] & { id?: string }>;
+  addOns?: Array<NonNullable<MenuItemValues["addOns"]>[number] & { id?: string }>;
+};
+
 interface MenuDialogFormProps {
   open:           boolean;
   onOpenChange:   (open: boolean) => void;
-  initialData:    MenuItemValues & { id?: string; variants?: (MenuItemValues["variants"] & { id?: string })[]; addOns?: (MenuItemValues["addOns"] & { id?: string })[] } | null;
+  initialData:    MenuItemDialogData | null;
   categories:     { id: string; name: string }[];
 }
 
@@ -45,7 +52,7 @@ const DEFAULT_VALUES: MenuItemValues = {
   isAvailable:     true,
   isFeatured:      false,
   preparationTime: null,
-  tags:            { isSpicy: false, isVeg: false, isNew: false, isPopular: false },
+  tags:            { isSpicy: false, isVeg: false, isNew: false, isPopular: false, isSweet: false, isDrink: false },
   variants:        [],
   addOns:          [],
 };
@@ -55,6 +62,8 @@ const TAG_DEFINITIONS = [
   { key: "isVeg"     as const, label: "Veg",     icon: Leaf,       color: "text-emerald-600", bg: "bg-emerald-50 dark:bg-emerald-950/30", border: "border-emerald-200 dark:border-emerald-800" },
   { key: "isNew"     as const, label: "New",     icon: Sparkles,   color: "text-violet-600",  bg: "bg-violet-50 dark:bg-violet-950/30",  border: "border-violet-200 dark:border-violet-800" },
   { key: "isPopular" as const, label: "Popular", icon: TrendingUp, color: "text-amber-600",   bg: "bg-amber-50 dark:bg-amber-950/30",    border: "border-amber-200 dark:border-amber-800" },
+  { key: "isSweet"   as const, label: "Sweet",   icon: IceCream,    color: "text-pink-600",    bg: "bg-pink-50 dark:bg-pink-950/30",      border: "border-pink-200 dark:border-pink-800" },
+  { key: "isDrink"   as const, label: "Drink",   icon: CupSoda,     color: "text-sky-600",     bg: "bg-sky-50 dark:bg-sky-950/30",        border: "border-sky-200 dark:border-sky-800" },
 ];
 
 export function MenuDialogForm({ open, onOpenChange, initialData, categories }: MenuDialogFormProps) {
@@ -72,6 +81,9 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
   const { fields: addOnFields, append: appendAddOn, remove: removeAddOn } = useFieldArray({
     control: form.control, name: "addOns",
   });
+  const watchedImageUrl = useWatch({ control: form.control, name: "imageUrl" });
+  const watchedVariants = useWatch({ control: form.control, name: "variants" });
+  const watchedAddOns = useWatch({ control: form.control, name: "addOns" });
 
   useEffect(() => {
     if (open && initialData) {
@@ -89,6 +101,8 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
           isVeg:     initialData.tags?.isVeg     ?? false,
           isNew:     initialData.tags?.isNew     ?? false,
           isPopular: initialData.tags?.isPopular ?? false,
+          isSweet:   initialData.tags?.isSweet ?? false,
+          isDrink:   initialData.tags?.isDrink ?? false,
         },
         variants: (initialData.variants ?? []).map(v => ({
           id:          (v as { id?: string }).id,
@@ -145,9 +159,9 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                   className="relative rounded-none border-b-2 border-b-transparent bg-transparent px-4 py-3 font-semibold text-muted-foreground shadow-none transition-none data-[state=active]:border-b-primary data-[state=active]:text-foreground data-[state=active]:shadow-none"
                 >
                   Customization
-                  {((form.watch("variants")?.length ?? 0) + (form.watch("addOns")?.length ?? 0)) > 0 && (
+                  {((watchedVariants?.length ?? 0) + (watchedAddOns?.length ?? 0)) > 0 && (
                     <Badge variant="secondary" className="ml-1.5 h-4 text-[10px] px-1">
-                      {(form.watch("variants")?.length ?? 0) + (form.watch("addOns")?.length ?? 0)}
+                      {(watchedVariants?.length ?? 0) + (watchedAddOns?.length ?? 0)}
                     </Badge>
                   )}
                 </TabsTrigger>
@@ -239,14 +253,14 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                                   <p className="text-sm font-medium">Uploading...</p>
                                 </div>
                               )}
-                              {!form.watch("imageUrl") ? (
+                              {!watchedImageUrl ? (
                                 <FileUpload 
                                   onChange={async (files) => {
                                     const file = files[0];
                                     if (!file) return;
                                     
-                                    if (file.size > 1024 * 1024) {
-                                      toast.error("Image size must be less than 1MB");
+                                    if (file.size > 10 * 1024 * 1024) {
+                                      toast.error("Choose an image smaller than 10MB.");
                                       return;
                                     }
 
@@ -261,6 +275,9 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                                         useWebWorker: true,
                                       };
                                       const compressedFile = await imageCompression(file, options);
+                                      if (compressedFile.size > 1024 * 1024) {
+                                        throw new Error("This image cannot be compressed below 1MB. Choose a smaller image.");
+                                      }
                                       
                                       toast.loading("Preparing upload...", { id: "upload-toast" });
                                       
@@ -290,10 +307,12 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                                 />
                               ) : (
                                 <div className="border border-border overflow-hidden w-full aspect-video bg-muted relative group">
-                                  <img
-                                    src={form.watch("imageUrl") ?? ""}
+                                  <Image
+                                    src={watchedImageUrl ?? ""}
                                     alt="Preview"
-                                    className="w-full h-full object-cover"
+                                    fill
+                                    sizes="(max-width: 768px) 95vw, 640px"
+                                    className="object-cover"
                                     onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
                                   />
                                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -468,6 +487,8 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                                   {tag.key === "isVeg"     && "Suitable for vegetarians"}
                                   {tag.key === "isNew"     && "Newly added to the menu"}
                                   {tag.key === "isPopular" && "Customer favourite item"}
+                                  {tag.key === "isSweet"   && "Desserts and other sweet items"}
+                                  {tag.key === "isDrink"   && "Beverages and drinks"}
                                 </FormDescription>
                               </div>
                             </div>
@@ -485,7 +506,7 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
 
             <div className="p-4 border-t bg-muted/20 flex justify-end gap-2 shrink-0">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button type="submit" disabled={form.formState.isSubmitting}>
+              <Button type="submit" disabled={form.formState.isSubmitting || isUploading}>
                 {form.formState.isSubmitting ? (
                   <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Saving...</>
                 ) : (

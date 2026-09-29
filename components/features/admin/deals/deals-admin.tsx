@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useTransition, useEffect, useMemo } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useState, useTransition, useEffect } from "react";
+import { useForm, useFieldArray, useWatch, type Control } from "react-hook-form";
 import { toast } from "sonner";
 import { Plus, Trash2, Tag, Pencil, Info, Save, X, Calendar as CalendarIcon, PackageOpen, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -25,7 +25,7 @@ import { getPresignedUploadUrl } from "@/server/actions/upload";
 import { FileUpload } from "@/components/ui/file-upload";
 import imageCompression from "browser-image-compression";
 
-interface MenuItem { id: string; name: string; basePrice: number; categoryId: string; }
+interface MenuItem { id: string; name: string; basePrice: number; categoryId: string; variants: { name: string; price: number; isAvailable?: boolean | null }[]; }
 interface Category { id: string; name: string; items: MenuItem[]; }
 interface DealSlot { 
   id?: string; 
@@ -71,6 +71,23 @@ interface DealFormValues {
   isActive: boolean;
 }
 
+function DealVariantAvailabilityHint({ control, categories, index }: { control: Control<DealFormValues>; categories: Category[]; index: number }) {
+  const categoryId = useWatch({ control, name: `slots.${index}.categoryId` });
+  const requiredVariantName = useWatch({ control, name: `slots.${index}.requiredVariantName` });
+  if (!categoryId || categoryId === "none") return null;
+  const category = categories.find((item) => item.id === categoryId);
+  if (!category) return null;
+  const variantFilter = requiredVariantName?.trim().toLowerCase();
+  const count = variantFilter
+    ? category.items.filter((item) => item.variants.some((variant) => variant.name.trim().toLowerCase() === variantFilter)).length
+    : category.items.length;
+  return (
+    <p className={cn("mt-1 flex items-center gap-1 text-[9px] font-bold", count === 0 ? "text-destructive" : "text-emerald-600")}>
+      {count === 0 ? "No items match. Customers would see an empty slot." : `${count} item${count !== 1 ? "s" : ""} available`}
+    </p>
+  );
+}
+
 export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDeals: Deal[]; menuItems: MenuItem[]; categories: Category[] }) {
   const [deals, setDeals] = useState<Deal[]>(initialDeals);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -90,7 +107,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   
   const { fields, append, remove } = useFieldArray({ control: form.control, name: "slots" });
   
-  const watchedSlots = form.watch("slots");
+  const watchedSlots = useWatch({ control: form.control, name: "slots" });
   
   // Auto-calculate original price based on slots
   useEffect(() => {
@@ -108,13 +125,24 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
         // Fixed menu item
         else if (slot.menuItemId && slot.menuItemId !== "none") {
           const item = menuItems.find(m => m.id === slot.menuItemId);
-          if (item) maxItemPrice = item.basePrice;
+          if (item) {
+            const variants = item.variants.filter((variant) => variant.isAvailable !== false);
+            const requiredVariant = slot.requiredVariantName?.trim().toLowerCase();
+            maxItemPrice = requiredVariant
+              ? variants.find((variant) => variant.name.trim().toLowerCase() === requiredVariant)?.price ?? item.basePrice
+              : Math.max(item.basePrice, ...variants.map((variant) => variant.price));
+          }
         } 
         // Variable category
         else if (slot.categoryId && slot.categoryId !== "none") {
           const cat = categories.find(c => c.id === slot.categoryId);
           if (cat && cat.items) {
-            maxItemPrice = Math.max(...cat.items.map(i => i.basePrice), 0);
+            const requiredVariant = slot.requiredVariantName?.trim().toLowerCase();
+            maxItemPrice = Math.max(0, ...cat.items.map((item) => {
+              const variants = item.variants.filter((variant) => variant.isAvailable !== false);
+              if (requiredVariant) return variants.find((variant) => variant.name.trim().toLowerCase() === requiredVariant)?.price ?? 0;
+              return Math.max(item.basePrice, ...variants.map((variant) => variant.price));
+            }));
           }
         }
         
@@ -183,7 +211,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
       description: data.description || undefined,
       dealType: data.dealType,
       eventLabel: data.eventLabel || undefined,
-      imageUrl: data.imageUrl || undefined,
+      imageUrl: data.imageUrl,
       isActive: data.isActive,
       validFrom: data.validFrom ? new Date(data.validFrom) : undefined,
       validUntil: data.validUntil ? new Date(data.validUntil) : undefined,
@@ -232,11 +260,13 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
     setIsDeleting(null);
   };
 
-  const watchedType = form.watch("dealType");
-  const currentOriginalPrice = Number(form.watch("originalPrice")) || 0;
-  const currentDealPrice = Number(form.watch("dealPrice")) || 0;
-  const validFrom = form.watch("validFrom");
-  const validUntil = form.watch("validUntil");
+  const watchedType = useWatch({ control: form.control, name: "dealType" });
+  const currentOriginalPrice = Number(useWatch({ control: form.control, name: "originalPrice" })) || 0;
+  const currentDealPrice = Number(useWatch({ control: form.control, name: "dealPrice" })) || 0;
+  const watchedImageUrl = useWatch({ control: form.control, name: "imageUrl" });
+  const watchedIsActive = useWatch({ control: form.control, name: "isActive" });
+  const validFrom = useWatch({ control: form.control, name: "validFrom" });
+  const validUntil = useWatch({ control: form.control, name: "validUntil" });
   
   const discountPercent = currentOriginalPrice > 0 
     ? Math.round(((currentOriginalPrice - currentDealPrice) / currentOriginalPrice) * 100) 
@@ -427,14 +457,14 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                         <p className="text-sm font-medium">Uploading...</p>
                       </div>
                     )}
-                    {!form.watch("imageUrl") ? (
+                    {!watchedImageUrl ? (
                       <FileUpload 
                         onChange={async (files) => {
                           const file = files[0];
                           if (!file) return;
                           
-                          if (file.size > 1024 * 1024) {
-                            toast.error("Image size must be less than 1MB");
+                          if (file.size > 10 * 1024 * 1024) {
+                            toast.error("Choose an image smaller than 10MB.");
                             return;
                           }
 
@@ -448,9 +478,12 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                               useWebWorker: true,
                             };
                             const compressedFile = await imageCompression(file, options);
+                            if (compressedFile.size > 1024 * 1024) {
+                              throw new Error("This image cannot be compressed below 1MB. Choose a smaller image.");
+                            }
                             
                             toast.loading("Preparing upload...", { id: "upload-toast" });
-                            const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "menu");
+                            const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "deal");
                             
                             toast.loading("Uploading image...", { id: "upload-toast" });
                             const uploadRes = await fetch(presignedUrl, {
@@ -475,7 +508,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                     ) : (
                       <div className="mt-2 border overflow-hidden w-full h-40 bg-muted relative rounded-md group">
                         <Image
-                          src={form.watch("imageUrl") as string}
+                          src={watchedImageUrl}
                           alt="Preview"
                           fill
                           sizes="400px"
@@ -507,7 +540,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                             variant={"outline"}
                             className={cn(
                               "w-full justify-start text-left font-normal",
-                              !form.watch("validFrom") && "text-muted-foreground"
+                              !validFrom && "text-muted-foreground"
                             )}
                           >
                             <CalendarIcon className="mr-2 h-4 w-4" />
@@ -531,7 +564,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                             variant={"outline"}
                             className={cn(
                               "w-full justify-start text-left font-normal",
-                              !form.watch("validUntil") && "text-muted-foreground"
+                              !validUntil && "text-muted-foreground"
                             )}
                           >
                             <CalendarIcon className="mr-2 h-4 w-4" />
@@ -553,13 +586,13 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                     <div className="space-y-0.5">
                       <Label className="text-base font-bold text-foreground flex items-center gap-2">
                         Deal Status
-                        <Badge variant={form.watch("isActive") ? "default" : "secondary"} className="uppercase text-[9px] tracking-widest h-5 px-1.5">
-                          {form.watch("isActive") ? "Active" : "Archived"}
+                        <Badge variant={watchedIsActive ? "default" : "secondary"} className="uppercase text-[9px] tracking-widest h-5 px-1.5">
+                          {watchedIsActive ? "Active" : "Archived"}
                         </Badge>
                       </Label>
                       <p className="text-xs text-muted-foreground font-medium">Visible and purchasable by customers</p>
                     </div>
-                    <Switch {...form.register("isActive")} checked={form.watch("isActive")} onCheckedChange={v => form.setValue("isActive", v)} />
+                    <Switch {...form.register("isActive")} checked={watchedIsActive} onCheckedChange={v => form.setValue("isActive", v)} />
                   </div>
                 </TabsContent>
 
@@ -617,8 +650,8 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                               <Tabs 
                                 value={
                                   activeTabs[field.id] || (
-                                    form.watch(`slots.${index}.isTextOnly`) ? "text" :
-                                    form.watch(`slots.${index}.categoryId`) && form.watch(`slots.${index}.categoryId`) !== "none" ? "variable" :
+                                    form.getValues(`slots.${index}.isTextOnly`) ? "text" :
+                                    form.getValues(`slots.${index}.categoryId`) && form.getValues(`slots.${index}.categoryId`) !== "none" ? "variable" :
                                     "fixed"
                                   )
                                 }
@@ -652,7 +685,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                                   <div className="space-y-1.5">
                                     <Label className="text-[10px] font-bold uppercase">Select Specific Item</Label>
                                     <Select 
-                                      value={form.watch(`slots.${index}.menuItemId`) || "none"}
+                                      value={watchedSlots?.[index]?.menuItemId || "none"}
                                       onValueChange={v => form.setValue(`slots.${index}.menuItemId`, v === "none" ? "none" : v)}
                                     >
                                       <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
@@ -679,7 +712,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                                   <div className="space-y-1.5">
                                     <Label className="text-[10px] font-bold uppercase">Category Customers Can Choose From</Label>
                                     <Select 
-                                      value={form.watch(`slots.${index}.categoryId`) || "none"}
+                                      value={watchedSlots?.[index]?.categoryId || "none"}
                                       onValueChange={v => form.setValue(`slots.${index}.categoryId`, v === "none" ? "none" : v)}
                                     >
                                       <SelectTrigger className="h-9 text-xs"><SelectValue /></SelectTrigger>
@@ -697,29 +730,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                                       placeholder="e.g. Medium (only show items with this variant)" 
                                       className="h-8 text-xs" 
                                     />
-                                    {(() => {
-                                      const catId = form.watch(`slots.${index}.categoryId`);
-                                      const variantFilter = form.watch(`slots.${index}.requiredVariantName`)?.trim().toLowerCase();
-                                      if (!catId || catId === "none") return null;
-                                      const cat = categories.find(c => c.id === catId);
-                                      if (!cat) return null;
-                                      const matchingItems = variantFilter
-                                        ? cat.items.filter(i => {
-                                            const variants = (i as unknown as Record<string, unknown>).variants as { name: string }[] | undefined;
-                                            return variants?.some(v => v.name.trim().toLowerCase() === variantFilter);
-                                          })
-                                        : cat.items;
-                                      const count = matchingItems.length;
-                                      return (
-                                        <p className={cn("text-[9px] font-bold flex items-center gap-1 mt-1",
-                                          count === 0 ? "text-destructive" : "text-emerald-600"
-                                        )}>
-                                          {count === 0
-                                            ? `⚠ No items match! Customers will see empty slot.`
-                                            : `✓ ${count} item${count !== 1 ? "s" : ""} available`}
-                                        </p>
-                                      );
-                                    })()}
+                                    <DealVariantAvailabilityHint control={form.control} categories={categories} index={index} />
                                   </div>
                                 </TabsContent>
 
@@ -805,7 +816,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
 
               <div className="p-4 sm:px-6 bg-muted/20 border-t flex items-center justify-end gap-3 mt-auto">
                 <Button type="button" variant="ghost" onClick={() => setDialogOpen(false)} className="font-semibold text-muted-foreground">Cancel</Button>
-                <Button type="submit" disabled={isSaving || fields.length === 0} className="font-bold shadow-md gap-2 px-6">
+                <Button type="submit" disabled={isSaving || isUploading || fields.length === 0} className="font-bold shadow-md gap-2 px-6">
                   {isSaving ? "Saving..." : <><Save className="w-4 h-4" /> {editingDeal ? "Update Deal" : "Create Deal"}</>}
                 </Button>
               </div>

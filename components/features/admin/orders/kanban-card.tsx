@@ -560,9 +560,9 @@ export const KanbanCard = React.memo(function KanbanCard({
                             >
                               {order.tableNumber || "N/A"}
                             </span>
-                            {order.tableHallType === "family" && (
-                              <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 bg-amber-100 text-amber-700 border border-amber-300">
-                                Family Hall
+                            {order.tableCategoryName && order.tableCategoryName.toLowerCase() !== "general" && (
+                              <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 bg-primary/10 text-primary border border-primary/20">
+                                {order.tableCategoryName}
                               </span>
                             )}
                           </div>
@@ -995,8 +995,8 @@ export const KanbanCard = React.memo(function KanbanCard({
                   <div className="flex items-center gap-2 text-sm font-bold text-purple-600 dark:text-purple-400">
                     <UtensilsCrossed className="h-4 w-4 shrink-0" />
                     <span className="truncate">{order.tableNumber || "N/A"}</span>
-                    {order.tableHallType === "family" && (
-                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 bg-amber-100 text-amber-700 border border-amber-300 shrink-0">Family</span>
+                    {order.tableCategoryName && order.tableCategoryName.toLowerCase() !== "general" && (
+                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 bg-primary/10 text-primary border border-primary/20 shrink-0">{order.tableCategoryName}</span>
                     )}
                     <span className="text-muted-foreground font-normal">•</span>
                     <span className="text-foreground font-semibold truncate">{order.waiterName || "Unassigned"}</span>
@@ -1165,7 +1165,7 @@ export const KanbanCard = React.memo(function KanbanCard({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Transfer Table</DialogTitle>
-            <DialogDescription>Move this order to another free table in the same hall.</DialogDescription>
+            <DialogDescription>Move this order to another free table in the same place.</DialogDescription>
           </DialogHeader>
           <div className="py-4">
             <Select value={selectedTransferTableId} onValueChange={setSelectedTransferTableId}>
@@ -1174,12 +1174,10 @@ export const KanbanCard = React.memo(function KanbanCard({
               </SelectTrigger>
               <SelectContent>
                 {tablesData
-                  ?.filter(t => !t.isOccupied && (!order.tableHallType || t.hallType === order.tableHallType))
+                  ?.filter(t => !t.isOccupied && (!order.tableCategoryId || t.categoryId === order.tableCategoryId))
                   .map(table => (
                   <SelectItem key={table.id} value={table.id}>
-                   {table.name}
-                    {table.tableZone === "outdoor" ? " (OutDoor)" : ""}
-                    {table.tableZone === "family"  ? " (Family Hall)" : ""}
+                    {table.name} · {table.categoryName}
                   </SelectItem>
                 ))}
               </SelectContent>

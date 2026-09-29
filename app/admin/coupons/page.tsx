@@ -10,8 +10,11 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminCouponsPage() {
-  const [couponsRes, menuItems] = await Promise.all([listCoupons(), getCouponMenuItems()]);
+export default async function AdminCouponsPage({ searchParams }: PageProps<"/admin/coupons">) {
+  const params = await searchParams;
+  const page = Math.max(1, Number(params.page) || 1);
+  const search = typeof params.search === "string" ? params.search.slice(0, 80) : "";
+  const [couponsRes, menuItems] = await Promise.all([listCoupons({ page, pageSize: 25, search }), getCouponMenuItems()]);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -20,7 +23,7 @@ export default async function AdminCouponsPage() {
       />
 
       <div className="mt-8">
-        <CouponsAdmin initialCoupons={couponsRes.success ? couponsRes.data ?? [] : []} menuItems={menuItems} />
+        <CouponsAdmin key={`${couponsRes.success ? couponsRes.page ?? page : page}:${search}`} initialCoupons={couponsRes.success ? couponsRes.data ?? [] : []} menuItems={menuItems} totalCount={couponsRes.success ? couponsRes.total ?? 0 : 0} page={couponsRes.success ? couponsRes.page ?? page : page} search={search} />
       </div>
     </div>
   );

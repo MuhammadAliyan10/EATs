@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { useState, useTransition } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
 import { Plus, Trash2, Ticket, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { createCoupon, updateCoupon, deleteCoupon } from "@/server/actions/coupons";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+
+type CouponFormValues = { code: string; description: string; discountType: "flat" | "percent"; discountValue: string; minOrderAmount: string; maxUses: string; isActive: boolean };
 
 interface Coupon {
   id: string; code: string; description?: string | null;
@@ -22,52 +26,80 @@ interface Coupon {
   validUntil?: Date | null; isActive: boolean;
 }
 
-export function CouponsAdmin({ initialCoupons, menuItems }: { initialCoupons: Coupon[]; menuItems: { id: string; name: string }[] }) {
+export function CouponsAdmin({ initialCoupons, menuItems, totalCount, page, search }: { initialCoupons: Coupon[]; menuItems: { id: string; name: string }[]; totalCount: number; page: number; search: string }) {
+  const router = useRouter();
+  const pathname = usePathname();
   const [coupons, setCoupons] = useState<Coupon[]>(initialCoupons);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCoupon, setEditingCoupon] = useState<Coupon | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const [isSaving, startSaving] = useTransition();
+  const [isNavigating, startNavigation] = useTransition();
+  const [searchValue, setSearchValue] = useState(search);
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
 
-  const form = useForm<any>({ defaultValues: { code: "", description: "", discountType: "flat", discountValue: "", minOrderAmount: "", maxUses: "", isActive: true } });
-  const watchedType = form.watch("discountType");
+  const form = useForm<CouponFormValues>({ defaultValues: { code: "", description: "", discountType: "flat", discountValue: "", minOrderAmount: "", maxUses: "", isActive: true } });
+  const watchedType = useWatch({ control: form.control, name: "discountType" });
+  const isActive = useWatch({ control: form.control, name: "isActive" });
 
   const openCreate = () => { form.reset({ code: "", description: "", discountType: "flat", discountValue: "", minOrderAmount: "", maxUses: "", isActive: true }); setSelectedItemIds([]); setEditingCoupon(null); setDialogOpen(true); };
-  const openEdit = (c: Coupon) => { form.reset({ ...c, discountValue: String(c.discountValue), minOrderAmount: String(c.minOrderAmount || ""), maxUses: String(c.maxUses || "") }); setSelectedItemIds((c.applicableItemIds as string[]) || []); setEditingCoupon(c); setDialogOpen(true); };
+  const openEdit = (c: Coupon) => { form.reset({ code: c.code, description: c.description ?? "", discountType: c.discountType, discountValue: String(c.discountValue), minOrderAmount: String(c.minOrderAmount ?? ""), maxUses: String(c.maxUses ?? ""), isActive: c.isActive }); setSelectedItemIds(c.applicableItemIds ?? []); setEditingCoupon(c); setDialogOpen(true); };
 
-  const handleSave = async (data: any) => {
-    setIsSaving(true);
-    const payload = {
-      ...data,
-      discountValue: Number(data.discountValue),
-      minOrderAmount: data.minOrderAmount ? Number(data.minOrderAmount) : undefined,
-      maxUses: data.maxUses ? Number(data.maxUses) : undefined,
-      applicableItemIds: selectedItemIds.length > 0 ? selectedItemIds : undefined,
-    };
-    const res = editingCoupon ? await updateCoupon(editingCoupon.id, payload) : await createCoupon(payload);
-    if (res.success) {
-      toast.success(editingCoupon ? "Coupon updated" : "Coupon created");
-      setCoupons(prev => editingCoupon ? prev.map(c => c.id === editingCoupon.id ? res.data as Coupon : c) : [res.data as Coupon, ...prev]);
-      setDialogOpen(false);
-    } else { toast.error(res.error); }
-    setIsSaving(false);
+  const handleSave = (data: CouponFormValues) => {
+    startSaving(async () => {
+      const payload = {
+        ...data,
+        discountValue: Number(data.discountValue),
+        minOrderAmount: data.minOrderAmount ? Number(data.minOrderAmount) : undefined,
+        maxUses: data.maxUses ? Number(data.maxUses) : undefined,
+        applicableItemIds: selectedItemIds.length > 0 ? selectedItemIds : undefined,
+      };
+      const res = editingCoupon ? await updateCoupon(editingCoupon.id, payload) : await createCoupon(payload);
+      if (res.success && res.data) {
+        toast.success(editingCoupon ? "Coupon updated" : "Coupon created");
+        setCoupons(prev => editingCoupon ? prev.map(c => c.id === editingCoupon.id ? res.data : c) : [res.data, ...prev].slice(0, 25));
+        setDialogOpen(false);
+        router.refresh();
+      } else { toast.error(res.success ? "Coupon was not returned. Refresh and check the list." : res.error); }
+    });
   };
 
   const handleToggle = async (c: Coupon) => {
     const res = await updateCoupon(c.id, { isActive: !c.isActive });
     if (res.success) setCoupons(prev => prev.map(x => x.id === c.id ? { ...x, isActive: !x.isActive } : x));
+    else toast.error(res.error);
   };
 
   const handleDelete = async (id: string) => {
     const res = await deleteCoupon(id);
-    if (res.success) { setCoupons(prev => prev.filter(c => c.id !== id)); toast.success("Deleted"); }
+    if (res.success) { setCoupons(prev => prev.filter(c => c.id !== id)); toast.success("Deleted"); router.refresh(); }
+    else toast.error(res.error);
+  };
+
+  const submitSearch = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const params = new URLSearchParams();
+    if (searchValue.trim()) params.set("search", searchValue.trim().slice(0, 80));
+    startNavigation(() => router.push(`${pathname}${params.size ? `?${params}` : ""}`));
+  };
+  const totalPages = Math.max(1, Math.ceil(totalCount / 25));
+  const changePage = (nextPage: number) => {
+    const params = new URLSearchParams();
+    if (search) params.set("search", search);
+    if (nextPage > 1) params.set("page", String(nextPage));
+    startNavigation(() => router.push(`${pathname}${params.size ? `?${params}` : ""}`));
   };
 
   const toggleItem = (id: string) => setSelectedItemIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
 
   return (
     <div className="space-y-4">
-      <Button onClick={openCreate} className="gap-2"><Plus className="w-4 h-4" /> New Coupon</Button>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <form onSubmit={submitSearch} className="relative w-full sm:max-w-sm">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input aria-label="Search coupon codes" value={searchValue} onChange={(event) => setSearchValue(event.target.value)} placeholder="Search coupon codes" className="pl-9" />
+        </form>
+        <Button onClick={openCreate} className="gap-2"><Plus className="w-4 h-4" /> New Coupon</Button>
+      </div>
 
       {coupons.length === 0 ? (
         <div className="text-center py-16 text-muted-foreground border border-dashed">
@@ -118,9 +150,17 @@ export function CouponsAdmin({ initialCoupons, menuItems }: { initialCoupons: Co
           ))}
         </div>
       )}
+      {totalCount > 0 && <div className="flex items-center justify-between text-sm text-muted-foreground">
+        <span>Showing {Math.min((page - 1) * 25 + 1, totalCount)}–{Math.min(page * 25, totalCount)} of {totalCount} coupons</span>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" disabled={page <= 1 || isNavigating} onClick={() => changePage(page - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Previous</Button>
+          <span>Page {page} of {totalPages}</span>
+          <Button variant="outline" size="sm" disabled={page >= totalPages || isNavigating} onClick={() => changePage(page + 1)}>Next<ChevronRight className="ml-1 h-4 w-4" /></Button>
+        </div>
+      </div>}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[min(95vw,58rem)] max-w-none max-h-[88dvh] overflow-y-auto p-6 sm:p-7">
           <DialogHeader><DialogTitle>{editingCoupon ? "Edit Coupon" : "New Coupon"}</DialogTitle></DialogHeader>
           <form onSubmit={form.handleSubmit(handleSave)} className="space-y-4">
             <div>
@@ -131,7 +171,7 @@ export function CouponsAdmin({ initialCoupons, menuItems }: { initialCoupons: Co
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label>Discount Type</Label>
-                <Select value={watchedType} onValueChange={v => form.setValue("discountType", v)}>
+                <Select value={watchedType} onValueChange={v => { if (v === "flat" || v === "percent") form.setValue("discountType", v); }}>
                   <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="flat">Flat (Rs.)</SelectItem><SelectItem value="percent">Percent (%)</SelectItem></SelectContent>
                 </Select>
@@ -158,7 +198,7 @@ export function CouponsAdmin({ initialCoupons, menuItems }: { initialCoupons: Co
             </div>
 
             <div className="flex items-center gap-2">
-              <Switch checked={form.watch("isActive")} onCheckedChange={v => form.setValue("isActive", v)} id="isActiveCoupon" />
+              <Switch checked={isActive} onCheckedChange={v => form.setValue("isActive", v)} id="isActiveCoupon" />
               <Label htmlFor="isActiveCoupon">Active</Label>
             </div>
 

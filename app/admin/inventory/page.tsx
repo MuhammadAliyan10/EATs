@@ -9,8 +9,13 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function InventoryPage() {
-  const res = await getInventoryItems();
+export default async function InventoryPage({ searchParams }: PageProps<"/admin/inventory">) {
+  const params = await searchParams;
+  const page = Math.max(1, Number(params.page) || 1);
+  const requestedStatus = typeof params.status === "string" ? params.status : "all";
+  const status = ["all", "in_stock", "low_stock", "out_of_stock"].includes(requestedStatus) ? requestedStatus : "all";
+  const search = typeof params.search === "string" ? params.search.slice(0, 100) : "";
+  const res = await getInventoryItems({ page, pageSize: 25, search, status });
   const inventoryData = res.success ? res.data : [];
 
   return (
@@ -21,7 +26,7 @@ export default async function InventoryPage() {
       />
       
       <div className="mt-8">
-        <InventoryTable data={inventoryData || []} />
+        <InventoryTable data={inventoryData || []} totalCount={res.success ? res.total ?? 0 : 0} page={res.success ? res.page ?? page : page} pageSize={25} />
       </div>
     </div>
   );

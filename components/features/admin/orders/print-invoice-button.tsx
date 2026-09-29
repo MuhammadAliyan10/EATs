@@ -155,7 +155,7 @@ interface KitchenPrintOrder {
   createdAt: Date | null;
   customerName?: string | null;
   tableNumber?: string | null;
-  tableZone?: string | null;
+  tableCategoryName?: string | null;
   deliveryNotes?: string | null;
   items: KitchenPrintItem[];
 }
@@ -212,7 +212,7 @@ export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
   const orderTypeTitle = escapeHtml(order.orderType.replace(/_/g, " ").toUpperCase());
   const dateStr = order.createdAt ? format(new Date(order.createdAt), "MM/dd/yyyy hh:mm a") : "N/A";
   const customerLine = `<div style="display:flex;"><span style="width:85px;">Customer</span><span style="text-transform:capitalize;font-weight:bold;">: ${escapeHtml(order.customerName || "Walk-in")}</span></div>`;
-  const tableLine = isDineIn ? `<div style="display:flex;"><span style="width:85px;">Table No.</span><span style="font-weight:bold;">: ${escapeHtml(order.tableNumber || "N/A")} ${order.tableZone ? `(${escapeHtml(order.tableZone.toUpperCase())})` : ""}</span></div>` : "";
+  const tableLine = isDineIn ? `<div style="display:flex;"><span style="width:85px;">Table No.</span><span style="font-weight:bold;">: ${escapeHtml(order.tableNumber || "N/A")} ${order.tableCategoryName ? `(${escapeHtml(order.tableCategoryName.toUpperCase())})` : ""}</span></div>` : "";
   const totalQty = order.items.reduce((sum, item) => sum + (item.quantity || 1), 0);
 
   const html = `<!DOCTYPE html><html><head><title>KOT ${order.id}</title><style>@page{margin:0;size:80mm 297mm} *{box-sizing:border-box;margin:0;padding:0}</style></head><body style="margin:0;padding:0;">

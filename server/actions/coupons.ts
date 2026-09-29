@@ -2,14 +2,14 @@
 
 import { db } from "@/database/db";
 import { coupons, menuItems } from "@/database/schema";
-import { eq, and, inArray, isNull, or, sql } from "drizzle-orm";
+import { eq, and, inArray, desc, ilike, count } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { z } from "zod";
 import { getDatabaseErrorDetails } from "@/lib/db-error";
 
-const couponInputSchema = z.object({
+const couponInputFields = z.object({
   code: z.string().trim().min(2).max(50).regex(/^[A-Za-z0-9_-]+$/),
   description: z.string().trim().max(255).optional(),
   discountType: z.enum(["flat", "percent"]),
@@ -20,14 +20,18 @@ const couponInputSchema = z.object({
   validFrom: z.date().optional(),
   validUntil: z.date().optional(),
   isActive: z.boolean().optional(),
-}).superRefine((value, ctx) => {
-  if (value.discountType === "percent" && value.discountValue > 100) {
+});
+
+const validateCouponDates = <T extends { validFrom?: Date; validUntil?: Date; discountType?: "flat" | "percent"; discountValue?: number }>(value: T, ctx: z.RefinementCtx) => {
+  if (value.discountType === "percent" && typeof value.discountValue === "number" && value.discountValue > 100) {
     ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Percentage discount cannot exceed 100." });
   }
   if (value.validFrom && value.validUntil && value.validFrom > value.validUntil) {
     ctx.addIssue({ code: "custom", path: ["validUntil"], message: "End date must be after start date." });
   }
-});
+};
+const couponInputSchema = couponInputFields.superRefine(validateCouponDates);
+const couponUpdateSchema = couponInputFields.partial().superRefine(validateCouponDates);
 
 export interface CouponValidationResult {
   valid: boolean;
@@ -47,15 +51,15 @@ export async function validateCoupon(
   orderTotal: number
 ): Promise<CouponValidationResult> {
   try {
-    if (!/^[A-Za-z0-9_-]{2,50}$/.test(code) || !Number.isSafeInteger(orderTotal) || orderTotal < 0 || !STORE_CONSTANTS.RESTAURANT_ID) {
+    const restaurantId = STORE_CONSTANTS.RESTAURANT_ID;
+    if (!/^[A-Za-z0-9_-]{2,50}$/.test(code) || !Number.isSafeInteger(orderTotal) || orderTotal < 0 || !restaurantId) {
       return { valid: false, message: "Invalid coupon code" };
     }
     const coupon = await db.query.coupons.findFirst({
-      where: and(eq(coupons.code, code.toUpperCase().trim()), eq(coupons.restaurantId, STORE_CONSTANTS.RESTAURANT_ID)),
+      where: and(eq(coupons.code, code.toUpperCase().trim()), eq(coupons.restaurantId, restaurantId)),
     });
 
     if (!coupon) return { valid: false, message: "Invalid coupon code" };
-    if (coupon.restaurantId !== STORE_CONSTANTS.RESTAURANT_ID) return { valid: false, message: "Invalid coupon code" };
     if (!coupon.isActive) return { valid: false, message: "This coupon is no longer active" };
 
     const now = new Date();
@@ -96,49 +100,37 @@ export async function calculateCouponDiscount(
 ): Promise<number> {
   if (!coupon.valid) return 0;
 
-  const eligibleItems = coupon.applicableItemIds
-    ? cartItems.filter((i) => coupon.applicableItemIds!.includes(i.menuItemId))
+  const eligibleItems = coupon.applicableItemIds?.length
+    ? cartItems.filter((i) => coupon.applicableItemIds?.includes(i.menuItemId))
     : cartItems;
 
   const eligibleSubtotal = eligibleItems.reduce((s, i) => s + i.subtotal, 0);
 
-  if (coupon.discountType === "flat") {
-    return Math.min(coupon.discountValue!, eligibleSubtotal);
-  } else {
-    return Math.floor((eligibleSubtotal * coupon.discountValue!) / 100);
+  const value = coupon.discountValue ?? 0;
+  if (!Number.isSafeInteger(eligibleSubtotal) || eligibleSubtotal <= 0 || !Number.isSafeInteger(value) || value <= 0) return 0;
+  if (coupon.discountType === "flat") return Math.min(value, eligibleSubtotal);
+  if (coupon.discountType === "percent") {
+    return Number((BigInt(eligibleSubtotal) * BigInt(Math.min(value, 100))) / BigInt(100));
   }
-}
-
-/** Records one use after a successful order. The update is atomic and tenant scoped. */
-export async function incrementCouponUsage(code: string) {
-  const restaurantId = STORE_CONSTANTS.RESTAURANT_ID;
-  if (!restaurantId || !/^[A-Za-z0-9_-]{2,50}$/.test(code)) return;
-  try {
-    await db.update(coupons)
-      .set({ usedCount: sql`${coupons.usedCount} + 1` })
-      .where(and(
-        eq(coupons.code, code.toUpperCase().trim()),
-        eq(coupons.restaurantId, restaurantId),
-        eq(coupons.isActive, true),
-        or(isNull(coupons.maxUses), sql`${coupons.usedCount} < ${coupons.maxUses}`),
-      ));
-  } catch (error) {
-    console.error("Failed to increment coupon usage:", error);
-  }
+  return 0;
 }
 
 // ─── Admin CRUD ───────────────────────────────────────────────────────────────
 
-export async function listCoupons() {
+export async function listCoupons(options: { page?: number; pageSize?: number; search?: string } = {}) {
   try {
     const session = await requireManagerPermission("coupons", "read");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
-    const data = await db.query.coupons.findMany({
-      where: eq(coupons.restaurantId, session.restaurantId),
-      orderBy: (coupons, { desc }) => [desc(coupons.createdAt)],
-    });
-    return { success: true, data };
+    const pageSize = Math.min(50, Math.max(1, Math.trunc(options.pageSize ?? 25)));
+    const page = Math.max(1, Math.trunc(options.page ?? 1));
+    const search = options.search?.trim().slice(0, 80);
+    const where = and(eq(coupons.restaurantId, session.restaurantId), search ? ilike(coupons.code, `%${search}%`) : undefined);
+    const [total] = await db.select({ value: count() }).from(coupons).where(where);
+    const totalCount = Number(total.value);
+    const safePage = Math.min(page, Math.max(1, Math.ceil(totalCount / pageSize)));
+    const data = await db.select().from(coupons).where(where).orderBy(desc(coupons.createdAt)).limit(pageSize).offset((safePage - 1) * pageSize);
+    return { success: true, data, total: totalCount, page: safePage, pageSize };
   } catch (error) {
     console.error("Error listing coupons:", error);
     return { success: false, error: "Failed to list coupons" };
@@ -219,7 +211,7 @@ export async function updateCoupon(
     const session = await requireManagerPermission("coupons", "update");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
-    const parsed = couponInputSchema.partial().safeParse(data);
+    const parsed = couponUpdateSchema.safeParse(data);
     if (!parsed.success) return { success: false, error: "Invalid coupon details." };
     if (parsed.data.applicableItemIds?.length) {
       const ownedItems = await db.select({ id: menuItems.id }).from(menuItems).where(and(

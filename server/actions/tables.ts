@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { restaurantTables, orders, restaurants } from "@/database/schema";
+import { restaurantTables, restaurantTableCategories, orders, restaurants } from "@/database/schema";
 import { eq, inArray, and, sql, notInArray, or, isNull } from "drizzle-orm";
 import { requireAdmin, requireManagerPermission, getSession } from "@/lib/auth/session";
 import { writeActivityLog } from "@/server/services/activity";
@@ -13,25 +13,22 @@ export type TableStatus = {
   name: string;
   capacity: number;
   isActive: boolean;
-  hallType: "general" | "family";
-  tableZone: "general" | "outdoor" | "family";
+  categoryId: string;
+  categoryName: string;
   isOccupied: boolean;
   activeOrderIds: string[];
 };
 
+export type RestaurantTableCategory = { id: string; name: string; tableCount: number };
+
 const tableInputSchema = z.object({
   name: z.string().trim().min(1).max(20),
   capacity: z.number().int().min(1).max(50),
-  hallType: z.enum(["general", "family"]),
-  tableZone: z.enum(["general", "outdoor", "family"]),
+  categoryId: z.string().uuid(),
   isActive: z.boolean(),
-}).strict().refine((value) => value.tableZone !== "family" || value.hallType === "family", {
-  path: ["hallType"],
-  message: "Family zone tables must be in the family hall.",
-}).refine((value) => value.tableZone !== "outdoor" || value.hallType === "general", {
-  path: ["hallType"],
-  message: "Outdoor tables must be in the general hall.",
 });
+
+const tableCategorySchema = z.string().trim().min(1).max(40);
 
 const activeDineInStatuses = ["pending", "approved", "preparing", "ready_for_pickup", "delayed", "out_for_delivery"] as const;
 
@@ -41,11 +38,164 @@ async function requireRestaurantAdmin() {
   return session;
 }
 
+async function ensureGeneralCategory(restaurantId: string) {
+  await db.insert(restaurantTableCategories)
+    .values({ restaurantId, name: "General" })
+    .onConflictDoNothing();
+}
+
+export async function createRestaurantTableCategory(input: unknown) {
+  try {
+    const session = await requireRestaurantAdmin();
+    const parsed = tableCategorySchema.safeParse(input);
+    if (!parsed.success) return { success: false as const, error: "Place name must be between 1 and 40 characters." };
+    const name = parsed.data;
+    let categoryId = "";
+
+    await db.transaction(async (tx) => {
+      const [tenant] = await tx.select({ id: restaurants.id }).from(restaurants)
+        .where(eq(restaurants.id, session.restaurantId)).for("update");
+      if (!tenant) throw new Error("Restaurant not found.");
+      await tx.insert(restaurantTableCategories).values({ restaurantId: session.restaurantId, name: "General" }).onConflictDoNothing();
+      const duplicate = await tx.select({ id: restaurantTableCategories.id }).from(restaurantTableCategories).where(and(
+        eq(restaurantTableCategories.restaurantId, session.restaurantId),
+        sql`lower(trim(${restaurantTableCategories.name})) = lower(trim(${name}))`,
+      )).limit(1);
+      if (duplicate.length) throw new Error("A place with this name already exists.");
+
+      const [created] = await tx.insert(restaurantTableCategories).values({ restaurantId: session.restaurantId, name })
+        .returning({ id: restaurantTableCategories.id });
+      if (!created) throw new Error("Place could not be created.");
+      categoryId = created.id;
+    });
+
+    await writeActivityLog("Table Place Created", "restaurant_table_category", categoryId, { name });
+    revalidatePath("/admin/tables");
+    revalidatePath("/admin/orders");
+    return { success: true as const, category: { id: categoryId, name } };
+  } catch (error: unknown) {
+    return { success: false as const, error: error instanceof Error ? error.message : "Could not create place." };
+  }
+}
+
+export async function updateRestaurantTableCategory(categoryId: string, input: unknown) {
+  try {
+    const session = await requireRestaurantAdmin();
+    if (!z.string().uuid().safeParse(categoryId).success) return { success: false as const, error: "Invalid place." };
+    const parsed = tableCategorySchema.safeParse(input);
+    if (!parsed.success) return { success: false as const, error: "Place name must be between 1 and 40 characters." };
+    await db.transaction(async (tx) => {
+      await tx.select({ id: restaurants.id }).from(restaurants).where(eq(restaurants.id, session.restaurantId)).for("update");
+      const [category] = await tx.select().from(restaurantTableCategories).where(and(
+        eq(restaurantTableCategories.id, categoryId), eq(restaurantTableCategories.restaurantId, session.restaurantId),
+      )).for("update");
+      if (!category) throw new Error("Place not found.");
+      if (category.name.toLowerCase() === "general") throw new Error("The default General place cannot be renamed.");
+      const [duplicate] = await tx.select({ id: restaurantTableCategories.id }).from(restaurantTableCategories).where(and(
+        eq(restaurantTableCategories.restaurantId, session.restaurantId),
+        sql`lower(trim(${restaurantTableCategories.name})) = lower(trim(${parsed.data}))`,
+        sql`${restaurantTableCategories.id} <> ${categoryId}`,
+      )).limit(1);
+      if (duplicate) throw new Error("A place with this name already exists.");
+      await tx.update(restaurantTableCategories).set({ name: parsed.data }).where(and(
+        eq(restaurantTableCategories.id, categoryId), eq(restaurantTableCategories.restaurantId, session.restaurantId),
+      ));
+    });
+    await writeActivityLog("Table Place Renamed", "restaurant_table_category", categoryId, { name: parsed.data });
+    revalidatePath("/admin/tables"); revalidatePath("/admin/orders");
+    return { success: true as const, name: parsed.data };
+  } catch (error: unknown) {
+    return { success: false as const, error: error instanceof Error ? error.message : "Could not update place." };
+  }
+}
+
+export async function deleteRestaurantTableCategory(categoryId: string) {
+  try {
+    const session = await requireRestaurantAdmin();
+    if (!z.string().uuid().safeParse(categoryId).success) return { success: false as const, error: "Invalid place." };
+    let categoryName = "";
+    await db.transaction(async (tx) => {
+      await tx.select({ id: restaurants.id }).from(restaurants).where(eq(restaurants.id, session.restaurantId)).for("update");
+      const [category] = await tx.select().from(restaurantTableCategories).where(and(
+        eq(restaurantTableCategories.id, categoryId), eq(restaurantTableCategories.restaurantId, session.restaurantId),
+      )).for("update");
+      if (!category) throw new Error("Place not found.");
+      if (category.name.toLowerCase() === "general") throw new Error("The default General place cannot be deleted.");
+      const [general] = await tx.select({ id: restaurantTableCategories.id }).from(restaurantTableCategories).where(and(
+        eq(restaurantTableCategories.restaurantId, session.restaurantId), sql`lower(${restaurantTableCategories.name}) = 'general'`,
+      )).limit(1);
+      if (!general) throw new Error("General place is missing. Refresh and try again.");
+      const categoryTables = await tx.select({ id: restaurantTables.id, name: restaurantTables.name }).from(restaurantTables).where(and(
+        eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.categoryId, categoryId),
+      )).for("update");
+      for (const table of categoryTables) {
+        const active = await tx.select({ id: orders.id }).from(orders).where(and(
+          eq(orders.restaurantId, session.restaurantId), eq(orders.orderType, "dine_in"),
+          inArray(orders.status, [...activeDineInStatuses]),
+          or(eq(orders.tableId, table.id), and(isNull(orders.tableId), eq(orders.tableNumber, table.name))),
+        )).limit(1);
+        if (active.length) throw new Error(`Finish or move the active order on ${table.name} before deleting this place.`);
+      }
+      if (categoryTables.length) await tx.update(restaurantTables).set({ categoryId: general.id }).where(and(
+        eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.categoryId, categoryId),
+      ));
+      await tx.delete(restaurantTableCategories).where(and(
+        eq(restaurantTableCategories.id, categoryId), eq(restaurantTableCategories.restaurantId, session.restaurantId),
+      ));
+      categoryName = category.name;
+    });
+    await writeActivityLog("Table Place Deleted", "restaurant_table_category", categoryId, { name: categoryName });
+    revalidatePath("/admin/tables"); revalidatePath("/admin/orders");
+    return { success: true as const };
+  } catch (error: unknown) {
+    return { success: false as const, error: error instanceof Error ? error.message : "Could not delete place." };
+  }
+}
+
+export async function deleteRestaurantTable(tableId: string) {
+  try {
+    const session = await requireRestaurantAdmin();
+    if (!z.string().uuid().safeParse(tableId).success) return { success: false as const, error: "Invalid table." };
+    let tableName = "";
+    await db.transaction(async (tx) => {
+      const [table] = await tx.select().from(restaurantTables).where(and(
+        eq(restaurantTables.id, tableId), eq(restaurantTables.restaurantId, session.restaurantId),
+      )).for("update");
+      if (!table) throw new Error("Table not found.");
+      const [active] = await tx.select({ id: orders.id }).from(orders).where(and(
+        eq(orders.restaurantId, session.restaurantId), eq(orders.orderType, "dine_in"),
+        inArray(orders.status, [...activeDineInStatuses]),
+        or(eq(orders.tableId, tableId), and(isNull(orders.tableId), eq(orders.tableNumber, table.name))),
+      )).limit(1);
+      if (active) throw new Error("Finish or move the active order before deleting this table.");
+      await tx.delete(restaurantTables).where(and(
+        eq(restaurantTables.id, tableId), eq(restaurantTables.restaurantId, session.restaurantId),
+      ));
+      tableName = table.name;
+    });
+    await writeActivityLog("Restaurant Table Deleted", "restaurant_table", tableId, { name: tableName });
+    revalidatePath("/admin/tables"); revalidatePath("/admin/orders");
+    return { success: true as const };
+  } catch (error: unknown) {
+    return { success: false as const, error: error instanceof Error ? error.message : "Could not delete table." };
+  }
+}
+
 export async function getRestaurantTables() {
   try {
     const session = await requireRestaurantAdmin();
+    await ensureGeneralCategory(session.restaurantId);
     const [tables, activeOrders] = await Promise.all([
-      db.select().from(restaurantTables).where(eq(restaurantTables.restaurantId, session.restaurantId)),
+      db.select({
+        id: restaurantTables.id,
+        name: restaurantTables.name,
+        capacity: restaurantTables.capacity,
+        isActive: restaurantTables.isActive,
+        categoryId: restaurantTables.categoryId,
+        categoryName: restaurantTableCategories.name,
+      }).from(restaurantTables)
+        .innerJoin(restaurantTableCategories, eq(restaurantTables.categoryId, restaurantTableCategories.id))
+        .where(eq(restaurantTables.restaurantId, session.restaurantId)),
       db.select({ id: orders.id, tableId: orders.tableId, tableNumber: orders.tableNumber }).from(orders).where(and(
         eq(orders.restaurantId, session.restaurantId),
         eq(orders.orderType, "dine_in"),
@@ -65,6 +215,14 @@ export async function getRestaurantTables() {
         ...table,
         activeOrderCount: activeOrderCountByTable.get(table.id) ?? 0,
       })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })),
+      categories: (await db.select({ id: restaurantTableCategories.id, name: restaurantTableCategories.name })
+        .from(restaurantTableCategories)
+        .where(eq(restaurantTableCategories.restaurantId, session.restaurantId))
+        .orderBy(restaurantTableCategories.createdAt, restaurantTableCategories.name))
+        .map((category) => ({
+          ...category,
+          tableCount: tables.filter((table) => table.categoryId === category.id).length,
+        })),
     };
   } catch (error: unknown) {
     return { success: false as const, error: error instanceof Error ? error.message : "Could not load tables." };
@@ -79,6 +237,7 @@ export async function saveRestaurantTable(input: unknown, tableId?: string) {
     if (tableId && !z.string().uuid().safeParse(tableId).success) return { success: false as const, error: "Invalid table." };
     const values = parsed.data;
     let changedId = "";
+    let categoryName = "";
 
     await db.transaction(async (tx) => {
       // Serialize low-frequency table configuration writes per restaurant so
@@ -86,6 +245,12 @@ export async function saveRestaurantTable(input: unknown, tableId?: string) {
       const [tenant] = await tx.select({ id: restaurants.id }).from(restaurants)
         .where(eq(restaurants.id, session.restaurantId)).for("update");
       if (!tenant) throw new Error("Restaurant not found.");
+      const [category] = await tx.select({ id: restaurantTableCategories.id, name: restaurantTableCategories.name })
+        .from(restaurantTableCategories)
+        .where(and(eq(restaurantTableCategories.id, values.categoryId), eq(restaurantTableCategories.restaurantId, session.restaurantId)))
+        .limit(1);
+      if (!category) throw new Error("Choose a valid place for this table.");
+      categoryName = category.name;
       const duplicate = await tx.select({ id: restaurantTables.id }).from(restaurantTables).where(and(
         eq(restaurantTables.restaurantId, session.restaurantId),
         sql`lower(trim(${restaurantTables.name})) = lower(trim(${values.name}))`,
@@ -104,22 +269,22 @@ export async function saveRestaurantTable(input: unknown, tableId?: string) {
           inArray(orders.status, [...activeDineInStatuses]),
           or(eq(orders.tableId, tableId), and(isNull(orders.tableId), eq(orders.tableNumber, existing.name))),
         )).limit(1);
-        if (activeOrders.length && (existing.name !== values.name || existing.capacity !== values.capacity || existing.hallType !== values.hallType || existing.tableZone !== values.tableZone || !values.isActive)) {
+        if (activeOrders.length && (existing.name !== values.name || existing.capacity !== values.capacity || existing.categoryId !== values.categoryId || !values.isActive)) {
           throw new Error("This table has an active order. Finish or move the order before editing or disabling it.");
         }
-        const [updated] = await tx.update(restaurantTables).set(values).where(and(
+        const [updated] = await tx.update(restaurantTables).set({ ...values, hallType: "general", tableZone: "general" }).where(and(
           eq(restaurantTables.id, tableId), eq(restaurantTables.restaurantId, session.restaurantId),
         )).returning({ id: restaurantTables.id });
         if (!updated) throw new Error("Table could not be updated.");
         changedId = updated.id;
       } else {
-        const [created] = await tx.insert(restaurantTables).values({ ...values, restaurantId: session.restaurantId }).returning({ id: restaurantTables.id });
+        const [created] = await tx.insert(restaurantTables).values({ ...values, hallType: "general", tableZone: "general", restaurantId: session.restaurantId }).returning({ id: restaurantTables.id });
         if (!created) throw new Error("Table could not be created.");
         changedId = created.id;
       }
     });
 
-    await writeActivityLog(tableId ? "Restaurant Table Updated" : "Restaurant Table Created", "restaurant_table", changedId, values);
+    await writeActivityLog(tableId ? "Restaurant Table Updated" : "Restaurant Table Created", "restaurant_table", changedId, { ...values, categoryName });
     revalidatePath("/admin/tables");
     revalidatePath("/admin/orders");
     return { success: true as const, tableId: changedId };
@@ -132,7 +297,17 @@ export async function getTablesWithStatus(): Promise<{ success: boolean; data?: 
   try {
     const session = await getSession();
     if (!session?.restaurantId || !["admin", "manager", "waiter"].includes(session.role)) throw new Error("Unauthorized");
-    const tables = await db.select().from(restaurantTables).where(and(eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)));
+    await ensureGeneralCategory(session.restaurantId);
+    const tables = await db.select({
+      id: restaurantTables.id,
+      name: restaurantTables.name,
+      capacity: restaurantTables.capacity,
+      isActive: restaurantTables.isActive,
+      categoryId: restaurantTables.categoryId,
+      categoryName: restaurantTableCategories.name,
+    }).from(restaurantTables)
+      .innerJoin(restaurantTableCategories, eq(restaurantTables.categoryId, restaurantTableCategories.id))
+      .where(and(eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)));
     
     // Get all active dine-in orders
     const activeOrders = await db.select().from(orders).where(
@@ -150,8 +325,8 @@ export async function getTablesWithStatus(): Promise<{ success: boolean; data?: 
         name: table.name,
         capacity: table.capacity,
         isActive: table.isActive,
-        hallType: table.hallType,
-        tableZone: table.tableZone,
+        categoryId: table.categoryId,
+        categoryName: table.categoryName,
         isOccupied: ordersForTable.length > 0,
         activeOrderIds: ordersForTable.map(o => o.id),
       };
@@ -197,6 +372,17 @@ export async function transferTable(orderId: string, currentVersion: number, new
       if (order.orderType !== "dine_in" || ["delivered", "cancelled", "rejected"].includes(order.status)) {
         throw new Error("Only active dine-in orders can be transferred.");
       }
+      if (order.tableId !== newTableId && (order.tableId || order.tableNumber)) {
+        const [sourceTable] = await tx.select({ categoryId: restaurantTables.categoryId }).from(restaurantTables)
+          .where(and(
+            eq(restaurantTables.restaurantId, session.restaurantId),
+            order.tableId ? eq(restaurantTables.id, order.tableId) : eq(restaurantTables.name, order.tableNumber ?? ""),
+          ))
+          .limit(1);
+        if (sourceTable && sourceTable.categoryId !== table.categoryId) {
+          throw new Error("Choose a free table in the same place.");
+        }
+      }
 
       const occupied = await tx.select({ id: orders.id }).from(orders)
         .where(and(eq(orders.restaurantId, session.restaurantId), or(
@@ -233,38 +419,23 @@ export async function seedTables(): Promise<{ success: boolean; error?: string }
       limit: 1
     });
     if (existing.length > 0) return { success: true, error: "Tables already seeded" };
+    await ensureGeneralCategory(session.restaurantId);
+    const [general] = await db.select({ id: restaurantTableCategories.id }).from(restaurantTableCategories).where(and(
+      eq(restaurantTableCategories.restaurantId, session.restaurantId),
+      eq(restaurantTableCategories.name, "General"),
+    )).limit(1);
+    if (!general) return { success: false, error: "Default place could not be created." };
 
-    // T1–T8: General hall
-    const generalTables = Array.from({ length: 8 }, (_, i) => ({
-      restaurantId: session.restaurantId,
+    const initialTables = Array.from({ length: 19 }, (_, i) => ({
+      restaurantId: session.restaurantId!,
+      categoryId: general.id,
       name: `Table ${i + 1}`,
       capacity: 4,
       isActive: true,
       hallType:  "general" as const,
       tableZone: "general"  as const,
     }));
-
-    // T9–T12: OutDoor (displayed in General Hall)
-    const outdoorTables = Array.from({ length: 4 }, (_, i) => ({
-      restaurantId: session.restaurantId,
-      name: `Table ${i + 9}`,
-      capacity: 4,
-      isActive: true,
-      hallType:  "general" as const,
-      tableZone: "outdoor"  as const,
-    }));
-
-    // T13–T19: Family Hall
-    const familyTables = Array.from({ length: 7 }, (_, i) => ({
-      restaurantId: session.restaurantId,
-      name: `Table ${i + 13}`,
-      capacity: 6,
-      isActive: true,
-      hallType:  "family" as const,
-      tableZone: "family"  as const,
-    }));
-
-    await db.insert(restaurantTables).values([...generalTables, ...outdoorTables, ...familyTables]);
+    await db.insert(restaurantTables).values(initialTables);
     return { success: true };
   } catch (error: unknown) {
     console.error("Failed to seed tables:", error);

@@ -1,16 +1,16 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, orderItems, menuItems, itemVariants, itemAddOns, deals } from "@/database/schema";
+import { orders, orderItems, menuItems, itemVariants, itemAddOns, deals, coupons } from "@/database/schema";
 import { checkoutSchema, CheckoutValues } from "@/lib/validations/checkout";
 import { STORE_CONSTANTS } from "@/lib/constants";
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, and, or, isNull, sql } from "drizzle-orm";
 import { getStoreStatus } from "@/server/actions/settings";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { CartItem, DealSelection } from "@/lib/store/cart-store";
 import { randomBytes } from "crypto";
-import { validateCoupon, calculateCouponDiscount, incrementCouponUsage } from "./coupons";
+import { validateCoupon, calculateCouponDiscount } from "./coupons";
 
 export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], idempotencyKey: string) {
   try {
@@ -239,10 +239,7 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
     let validCouponCode: string | null = null;
 
     if (parsed.data.couponCode) {
-      const couponResult = await validateCoupon(
-        parsed.data.couponCode,
-        calculatedSubtotal
-      );
+      const couponResult = await validateCoupon(parsed.data.couponCode, calculatedSubtotal);
       if (couponResult.valid) {
         discountAmount = await calculateCouponDiscount(
           couponResult,
@@ -265,6 +262,18 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
 
     // 7. Insert Order and Order Items atomically
     await db.transaction(async (tx) => {
+      if (validCouponCode) {
+        const usage = await tx.update(coupons)
+          .set({ usedCount: sql`${coupons.usedCount} + 1` })
+          .where(and(
+            eq(coupons.code, validCouponCode),
+            eq(coupons.restaurantId, STORE_CONSTANTS.RESTAURANT_ID),
+            eq(coupons.isActive, true),
+            or(isNull(coupons.maxUses), sql`${coupons.usedCount} < ${coupons.maxUses}`),
+          ))
+          .returning({ id: coupons.id });
+        if (!usage.length) throw new Error("This coupon has reached its usage limit. Please refresh your cart.");
+      }
       await tx.insert(orders).values({
         id: orderId,
         restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
@@ -298,11 +307,6 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
         }))
       );
     });
-
-    // 8. Increment coupon usage count
-    if (validCouponCode) {
-      await incrementCouponUsage(validCouponCode);
-    }
 
     revalidatePath("/admin/orders");
 

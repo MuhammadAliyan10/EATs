@@ -3,8 +3,6 @@ import type { Metadata } from "next";
 import { getAllDeals } from "@/server/actions/deals";
 import { getPublicMenu } from "@/server/actions/storefront";
 import { DealsAdmin } from "@/components/features/admin/deals/deals-admin";
-import { STORE_CONSTANTS } from "@/lib/constants";
-
 import { requireAdmin } from "@/lib/auth/session";
 
 export const metadata: Metadata = {
@@ -22,10 +20,10 @@ export default async function AdminDealsPage() {
     getPublicMenu(session.restaurantId)
   ]);
 
-  const categories = menuRes.data || [];
+  const categories = menuRes.success && menuRes.data ? menuRes.data : [];
   
-  const menuItems = categories.flatMap((cat: any) =>
-    (cat.items || []).map((item: any) => ({ 
+  const menuItems = categories.flatMap((cat) =>
+    cat.items.map((item) => ({
       id: item.id, 
       name: item.name, 
       basePrice: item.basePrice,
@@ -33,15 +31,6 @@ export default async function AdminDealsPage() {
       variants: item.variants || [],
     }))
   );
-
-  // Enrich categories with variant data on their items
-  const enrichedCategories = categories.map((cat: any) => ({
-    ...cat,
-    items: (cat.items || []).map((item: any) => ({
-      ...item,
-      variants: item.variants || [],
-    })),
-  }));
 
   return (
     <div className="space-y-6">

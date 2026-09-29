@@ -48,8 +48,8 @@ export type LiveOrderProjection = {
   paymentStatus: string;
   estimatedReadyAt: Date | null;
   waiterName: string | null;
-  tableHallType: "general" | "family" | null;
-  tableZone: "general" | "outdoor" | "family" | null;
+  tableCategoryId: string | null;
+  tableCategoryName: string | null;
   rider: { name: string; phone: string } | null;
   items: {
     id: string;
@@ -127,6 +127,10 @@ export async function getLiveOrders() {
         )
       ),
       with: {
+        table: {
+          columns: { id: true, categoryId: true },
+          with: { category: { columns: { name: true } } },
+        },
         items: {
           columns: {
             id: true, orderId: true, itemName: true, quantity: true, status: true,
@@ -178,8 +182,8 @@ export async function getLiveOrders() {
       paymentStatus: row.paymentStatus,
       estimatedReadyAt: row.estimatedReadyAt,
       waiterName: row.waiterName || null,
-      tableHallType: null,
-      tableZone: null,
+      tableCategoryId: row.table?.categoryId ?? null,
+      tableCategoryName: row.table?.category.name ?? null,
       rider: row.riderId ? (riderById.get(row.riderId) ?? null) : null,
       items: row.items.map((item) => ({
         id: item.id,

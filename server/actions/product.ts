@@ -1,14 +1,14 @@
 "use server";
 
 import { db } from "@/database/db";
-import { menuItems, reviews, categories } from "@/database/schema";
-import { eq, desc } from "drizzle-orm";
+import { reviews, categories } from "@/database/schema";
+import { eq, desc, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 export async function getProductDetails(id: string) {
   try {
     const item = await db.query.menuItems.findFirst({
-      where: eq(menuItems.id, id),
+      where: (item, { eq, and }) => and(eq(item.id, id), eq(item.isAvailable, true), eq(item.isArchived, false)),
       with: {
         category: true,
         variants: true,
@@ -24,14 +24,20 @@ export async function getProductDetails(id: string) {
     }
 
     // Fetch recommended items (same category, excluding current item, limit 6)
-    const recommendedItems = await db.query.menuItems.findMany({
+    const sourceTags = item.tags;
+    const recommendations = await db.query.menuItems.findMany({
       where: (t, { and, eq, ne }) => and(
+        eq(t.restaurantId, item.restaurantId),
         eq(t.categoryId, item.categoryId),
         ne(t.id, id),
-        eq(t.isAvailable, true)
+        eq(t.isAvailable, true),
+        eq(t.isArchived, false),
+        ...(sourceTags?.isSweet && !sourceTags.isDrink ? [sql`COALESCE(${t.tags}->>'isDrink', 'false') <> 'true'`] : []),
+        ...(sourceTags?.isDrink && !sourceTags.isSweet ? [sql`COALESCE(${t.tags}->>'isSweet', 'false') <> 'true'`] : []),
       ),
       limit: 6,
     });
+    const recommendedItems = recommendations;
 
     // Fetch global addon categories
     const addonCategories = await db.query.categories.findMany({

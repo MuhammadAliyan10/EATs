@@ -11,9 +11,10 @@ export async function getPresignedUploadUrl(
   fileName: string,
   contentType: string,
   fileSize: number,
-  purpose: "menu" | "restaurant" | "profile" = "menu",
+  purpose: "menu" | "deal" | "restaurant" | "profile" = "menu",
 ) {
-  const session = purpose === "menu"
+  if (!["menu", "deal", "restaurant", "profile"].includes(purpose)) throw new Error("Invalid upload purpose.");
+  const session = purpose === "menu" || purpose === "deal"
     ? await (async () => {
         const current = await requireAdmin();
         if (current.role === "manager" && !hasPermission(current, "menu", "create") && !hasPermission(current, "menu", "update")) {
@@ -46,7 +47,7 @@ export async function getPresignedUploadUrl(
   void fileName; // The user-provided filename is deliberately not used in storage keys.
   const key = purpose === "profile"
     ? `tenants/${session.restaurantId}/profiles/${session.id}/${randomUUID()}.${extension}`
-    : `tenants/${session.restaurantId}/${purpose}/${randomUUID()}.${extension}`;
+    : `tenants/${session.restaurantId}/${purpose === "deal" ? "deals" : purpose}/${randomUUID()}.${extension}`;
 
   const command = new PutObjectCommand({
     Bucket: R2_BUCKET_NAME!,
@@ -56,7 +57,9 @@ export async function getPresignedUploadUrl(
   });
 
   const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 60 });
-  const publicUrl = `${process.env.NEXT_PUBLIC_R2_PUBLIC_URL}/${key}`;
+  const publicUrlBase = process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/+$/, "");
+  if (!publicUrlBase) throw new Error("R2 public URL is not configured.");
+  const publicUrl = `${publicUrlBase}/${key}`;
 
   return { presignedUrl, publicUrl };
 }

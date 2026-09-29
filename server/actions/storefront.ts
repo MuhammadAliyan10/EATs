@@ -2,7 +2,7 @@
 
 import { db } from "@/database/db";
 import { menuItems, categories, orders, restaurants } from "@/database/schema";
-import { eq, asc, and, inArray } from "drizzle-orm";
+import { eq, asc, and } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 
 // ─── Public Menu ─────────────────────────────────────────────────────────────
@@ -21,7 +21,7 @@ const getCachedMenu = (restaurantId: string) =>
           db
             .select()
             .from(menuItems)
-            .where(and(eq(menuItems.isAvailable, true), eq(menuItems.restaurantId, restaurantId)))
+            .where(and(eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(menuItems.restaurantId, restaurantId)))
             .orderBy(asc(menuItems.name)),
         ]);
 

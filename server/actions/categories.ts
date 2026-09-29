@@ -1,12 +1,13 @@
 "use server";
 
 import { db } from "@/database/db";
-import { categories, menuItems } from "@/database/schema";
+import { categories, menuItems, dealSlots, deals } from "@/database/schema";
 import { eq, asc, sql, and } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { categorySchema, type CategoryFormValues } from "@/lib/validations/category";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { STORE_CONSTANTS } from "@/lib/constants";
+
+export type CategoryWithItemCount = Pick<typeof categories.$inferSelect, "id" | "name" | "slug" | "description" | "sortOrder" | "isActive" | "createdAt"> & { itemCount: number };
 
 export async function getCategoriesWithItemCount() {
   const session = await requireManagerPermission("menu", "read");
@@ -76,6 +77,7 @@ export async function upsertCategory(data: CategoryFormValues, categoryId?: stri
 
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");
+    updateTag(`public-menu-${session.restaurantId}`);
     return { success: true };
   } catch (error) {
     console.error("Error upserting category:", error);
@@ -93,6 +95,7 @@ export async function toggleCategoryStatus(categoryId: string, isActive: boolean
       
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");
+    updateTag(`public-menu-${session.restaurantId}`);
     return { success: true };
   } catch (error) {
     console.error("Error toggling category status:", error);
@@ -112,13 +115,22 @@ export async function deleteCategory(categoryId: string) {
       .limit(1);
 
     if (linkedItems.length > 0) {
-      return { success: false, warning: "Cannot delete category with active menu items. Reassign or delete items first." };
+      return { success: false, warning: "Cannot delete a category with menu items. Reassign or delete its items first." };
+    }
+
+    const linkedDealSlots = await db.select({ id: dealSlots.id }).from(dealSlots)
+      .innerJoin(deals, eq(dealSlots.dealId, deals.id))
+      .where(and(eq(dealSlots.categoryId, categoryId), eq(deals.restaurantId, session.restaurantId)))
+      .limit(1);
+    if (linkedDealSlots.length > 0) {
+      return { success: false, warning: "This category is used in a deal. Update that deal before deleting the category." };
     }
 
     await db.delete(categories).where(and(eq(categories.id, categoryId), eq(categories.restaurantId, session.restaurantId)));
     
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");
+    updateTag(`public-menu-${session.restaurantId}`);
     return { success: true };
   } catch (error) {
     console.error("Error deleting category:", error);

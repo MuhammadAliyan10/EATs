@@ -7,6 +7,9 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { stockAdjustmentSchema, type StockAdjustmentFormValues } from "@/lib/validations/inventory";
 import { adjustStockQuantity } from "@/server/actions/inventory";
+import type { inventoryItems } from "@/database/schema";
+
+type InventoryItem = typeof inventoryItems.$inferSelect;
 
 import {
   Dialog,
@@ -30,7 +33,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 interface StockAdjustDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  item: any | null;
+  item: InventoryItem | null;
 }
 
 export function StockAdjustDialog({ open, onOpenChange, item }: StockAdjustDialogProps) {

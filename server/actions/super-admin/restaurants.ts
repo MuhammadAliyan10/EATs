@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { restaurants, activityLog } from "@/database/schema";
+import { restaurants, restaurantTableCategories, activityLog } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { eq, desc, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -56,7 +56,7 @@ export async function upsertRestaurant(data: RestaurantFormValues) {
       throw new Error(`A restaurant with slug "${parsed.slug}" already exists.`);
     }
 
-    await db.insert(restaurants).values({
+    const [createdRestaurant] = await db.insert(restaurants).values({
       name: parsed.name,
       slug: parsed.slug,
       latitude: parsed.latitude.toString(),
@@ -71,7 +71,9 @@ export async function upsertRestaurant(data: RestaurantFormValues) {
       contactPhone: parsed.contactPhone,
       isActive: parsed.isActive,
       currentBalance: 0,
-    });
+    }).returning({ id: restaurants.id });
+    if (!createdRestaurant) throw new Error("Restaurant could not be created.");
+    await db.insert(restaurantTableCategories).values({ restaurantId: createdRestaurant.id, name: "General" });
   }
 
   revalidatePath("/super-admin/restaurants");

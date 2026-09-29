@@ -33,8 +33,8 @@ export type WaiterTableStatus = {
   id: string;
   name: string;
   capacity: number;
-  hallType: "general" | "family";
-  tableZone: "general" | "outdoor" | "family";
+  categoryId: string;
+  categoryName: string;
   isOccupied: boolean;
   activeOrders: WaiterOrder[];
 };
@@ -44,12 +44,17 @@ export async function getWaiterFloorData(): Promise<{
   data?: WaiterTableStatus[];
   error?: string;
 }> {
-  await requireWaiter();
+  const session = await requireWaiter();
+  if (!session.restaurantId) return { success: false, error: "No restaurant context." };
   try {
     const [tables, activeOrders] = await Promise.all([
-      db.select().from(restaurantTables).where(eq(restaurantTables.isActive, true)),
+      db.query.restaurantTables.findMany({
+        where: and(eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)),
+        with: { category: { columns: { name: true } } },
+      }),
       db.query.orders.findMany({
         where: and(
+          eq(orders.restaurantId, session.restaurantId),
           eq(orders.orderType, "dine_in"),
           inArray(orders.status, ["pending", "approved", "preparing", "ready_for_pickup"])
         ),
@@ -67,8 +72,8 @@ export async function getWaiterFloorData(): Promise<{
           id: table.id,
           name: table.name,
           capacity: table.capacity,
-          hallType: table.hallType,
-          tableZone: table.tableZone,
+          categoryId: table.categoryId,
+          categoryName: table.category.name,
           isOccupied: tableOrders.length > 0,
           activeOrders: tableOrders.map(o => ({
             id: o.id,
@@ -96,7 +101,8 @@ export async function getWaiterFloorData(): Promise<{
         };
       })
       .sort((a, b) => {
-        if (a.hallType !== b.hallType) return a.hallType === "general" ? -1 : 1;
+        const categoryOrder = a.categoryName.localeCompare(b.categoryName, undefined, { sensitivity: "base" });
+        if (categoryOrder !== 0) return categoryOrder;
         const aNum = parseInt(a.name.match(/\d+/)?.[0] ?? "0");
         const bNum = parseInt(b.name.match(/\d+/)?.[0] ?? "0");
         return aNum - bNum;

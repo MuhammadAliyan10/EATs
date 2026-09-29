@@ -24,11 +24,12 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toggleCategoryStatus, deleteCategory } from "@/server/actions/categories";
+import type { CategoryWithItemCount } from "@/server/actions/categories";
 import { CategoryDialogForm } from "./category-dialog-form";
 import { cn } from "@/lib/utils";
 
 interface CategoryTableProps {
-  data: any[];
+  data: CategoryWithItemCount[];
 }
 
 export function CategoryTable({ data }: CategoryTableProps) {
@@ -42,7 +43,7 @@ export function CategoryTable({ data }: CategoryTableProps) {
   const [isPending, startTransition] = useTransition();
   
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  const [selectedItem, setSelectedItem] = useState<CategoryWithItemCount | null>(null);
 
   const [isAlertOpen, setIsAlertOpen] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<string | null>(null);
@@ -57,8 +58,10 @@ export function CategoryTable({ data }: CategoryTableProps) {
     if (debouncedSearch === currentSearch && statusFilter === currentStatus) return;
     
     const params = new URLSearchParams(searchParams.toString());
-    debouncedSearch ? params.set("search", debouncedSearch) : params.delete("search");
-    statusFilter !== "all" ? params.set("status", statusFilter) : params.delete("status");
+    if (debouncedSearch) params.set("search", debouncedSearch);
+    else params.delete("search");
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    else params.delete("status");
     params.set("page", "1");
     
     startTransition(() => router.push(`${pathname}?${params.toString()}`));
@@ -91,9 +94,9 @@ export function CategoryTable({ data }: CategoryTableProps) {
     startTransition(() => router.push(`${pathname}?${params.toString()}`));
   };
 
-  const handleToggleStatus = async (id: string, currentStatus: boolean) => {
+  const handleToggleStatus = async (id: string, isActive: boolean) => {
     startTransition(async () => {
-      const res = await toggleCategoryStatus(id, !currentStatus);
+      const res = await toggleCategoryStatus(id, isActive);
       if (res.success) {
         toast.success("Category status updated");
       } else {
@@ -144,7 +147,7 @@ export function CategoryTable({ data }: CategoryTableProps) {
     setIsAlertOpen(true);
   };
 
-  const openEditDialog = (item: any) => {
+  const openEditDialog = (item: CategoryWithItemCount) => {
     setSelectedItem(item);
     setIsDialogOpen(true);
   };
@@ -280,8 +283,8 @@ export function CategoryTable({ data }: CategoryTableProps) {
                     </TableCell>
                     <TableCell className="text-center">
                       <Switch 
-                        checked={item.isActive} 
-                        onCheckedChange={() => handleToggleStatus(item.id, item.isActive)}
+                        checked={item.isActive ?? false}
+                        onCheckedChange={(checked) => handleToggleStatus(item.id, checked)}
                         disabled={isPending}
                       />
                     </TableCell>

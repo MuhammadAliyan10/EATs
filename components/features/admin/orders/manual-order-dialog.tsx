@@ -6,9 +6,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Search, Plus, Minus, Check, ShoppingBag, Loader2, X, AlertCircle, CheckCircle2 } from "lucide-react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getPOSMenuData } from "@/server/actions/menu";
 import { getPublicDeals } from "@/server/actions/deals";
 import { createManualOrder, getStaffWaiters, addItemsToExistingOrder, LiveOrder } from "@/server/actions/live-orders";
@@ -23,9 +23,9 @@ import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useSession } from "@/lib/auth/session-context";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Form } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
 
 // Derive the POS deal shapes from the server action's typed Drizzle result.
@@ -156,28 +156,26 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     }
   });
 
-  const { fields: cart, append, remove, update } = useFieldArray({
+  const { append, remove, update } = useFieldArray({
     control: form.control,
     name: "items"
   });
 
-  const orderType = form.watch("orderType");
-  const tableId = form.watch("tableId");
-  const waiterId = form.watch("waiterId");
-  const customerName = form.watch("customerName");
-  const customerPhone = form.watch("customerPhone");
-  const deliveryAddress = form.watch("deliveryAddress");
-  const deliveryFee = form.watch("deliveryFee");
-  const discountAmount = form.watch("discountAmount");
-  const paymentMethod = form.watch("paymentMethod");
-  const paymentStatus = form.watch("paymentStatus");
+  const orderType = useWatch({ control: form.control, name: "orderType" });
+  const tableId = useWatch({ control: form.control, name: "tableId" });
+  const waiterId = useWatch({ control: form.control, name: "waiterId" });
+  const customerName = useWatch({ control: form.control, name: "customerName" });
+  const customerPhone = useWatch({ control: form.control, name: "customerPhone" });
+  const deliveryAddress = useWatch({ control: form.control, name: "deliveryAddress" });
+  const deliveryFee = useWatch({ control: form.control, name: "deliveryFee" });
+  const discountAmount = useWatch({ control: form.control, name: "discountAmount" });
+  const paymentMethod = useWatch({ control: form.control, name: "paymentMethod" });
+  const paymentStatus = useWatch({ control: form.control, name: "paymentStatus" });
 
   // POS State
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [rightTab, setRightTab] = useState<"menu" | "deals">("menu");
-  const [hallFilter, setHallFilter] = useState<"all" | "general" | "family">("general");
-
   const [pendingTableId, setPendingTableId] = useState<string | null>(null);
   const [splitCheckModalOpen, setSplitCheckModalOpen] = useState(false);
   const [discountType, setDiscountType] = useState<"flat" | "percent">("percent");
@@ -210,7 +208,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   const leftPanelRef = useRef<HTMLDivElement>(null);
   const rightPanelRef = useRef<HTMLDivElement>(null);
 
-  const handlePointerDown = (e: React.PointerEvent) => {
+  const handlePointerDown = () => {
     isResizing.current = true;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
@@ -303,7 +301,6 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         paymentStatus: "unpaid",
         items: [],
       });
-      setHallFilter("general");
     }
   }, [isOpen, existingOrder, defaultTableId, defaultTableNumber, form]);
 
@@ -330,7 +327,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     staleTime: 1000 * 60 * 5,
   });
 
-  const { data: staffWaiters, isLoading: isStaffLoading } = useQuery({
+  const { data: staffWaiters } = useQuery({
     queryKey: ["pos-staff", session?.restaurantId],
     queryFn: async () => {
       const res = await getStaffWaiters();
@@ -341,7 +338,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     staleTime: 1000 * 60 * 5,
   });
 
-  const { data: tablesData, isLoading: isTablesLoading } = useQuery({
+  const { data: tablesData } = useQuery({
     queryKey: ["pos-tables", session?.restaurantId],
     queryFn: async () => {
       const res = await getTablesWithStatus();
@@ -374,7 +371,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     return items;
   }, [menuData, selectedCategory, deferredSearchQuery]);
 
-  const items = form.watch("items");
+  const items = useWatch({ control: form.control, name: "items" });
   const newItemsSubtotal = items.reduce((acc, item) => acc + (item.totalPrice || 0), 0);
   const existingItemsSubtotal = existingOrder ? existingOrder.items.reduce((acc, item) => itemsToRemove.has(item.id) ? acc : acc + item.subtotal, 0) : 0;
   const subtotal = newItemsSubtotal + existingItemsSubtotal;
@@ -881,54 +878,27 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                           </SelectTrigger>
                           <SelectContent>
                             {(() => {
-                              const filtered = hallFilter === "all"
-                                ? tablesData
-                                : tablesData?.filter(t => t.hallType === hallFilter);
-
-                              const generalGroup = filtered?.filter(t => t.tableZone === "general") ?? [];
-                              const outdoorGroup = filtered?.filter(t => t.tableZone === "outdoor") ?? [];
-                              const familyGroup  = filtered?.filter(t => t.tableZone === "family")  ?? [];
-
-                              return (
-                                <>
-                                  {generalGroup.length > 0 && (
-                                    <SelectGroup>
-                                      <SelectLabel className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
-                                        General Hall
-                                      </SelectLabel>
-                                      {generalGroup.map(table => (
-                                        <SelectItem key={table.id} value={table.id}>
-                                          {table.name}{table.isOccupied ? " 🔴" : ""}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectGroup>
-                                  )}
-                                  {outdoorGroup.length > 0 && (
-                                    <SelectGroup>
-                                      <SelectLabel className="text-[10px] font-black uppercase tracking-widest text-sky-600">
-                                        🌳 OutDoor Tables
-                                      </SelectLabel>
-                                      {outdoorGroup.map(table => (
-                                        <SelectItem key={table.id} value={table.id}>
-                                          {table.name} (OutDoor){table.isOccupied ? " 🔴" : ""}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectGroup>
-                                  )}
-                                  {familyGroup.length > 0 && (
-                                    <SelectGroup>
-                                      <SelectLabel className="text-[10px] font-black uppercase tracking-widest text-amber-600">
-                                        🏠 Family Hall
-                                      </SelectLabel>
-                                      {familyGroup.map(table => (
-                                        <SelectItem key={table.id} value={table.id}>
-                                          {table.name} (Family Hall){table.isOccupied ? " 🔴" : ""}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectGroup>
-                                  )}
-                                </>
-                              );
+                              if (!tablesData?.length) {
+                                return <SelectItem value="__no_active_tables__" disabled>No active tables. Add a table in Table Management.</SelectItem>;
+                              }
+                              const groupedTables = new Map<string, { name: string; tables: NonNullable<typeof tablesData> }>();
+                              for (const table of tablesData ?? []) {
+                                const group = groupedTables.get(table.categoryId) ?? { name: table.categoryName, tables: [] };
+                                group.tables.push(table);
+                                groupedTables.set(table.categoryId, group);
+                              }
+                              return Array.from(groupedTables.entries())
+                                .sort(([, left], [, right]) => left.name.localeCompare(right.name))
+                                .map(([categoryId, group]) => (
+                                  <SelectGroup key={categoryId}>
+                                    <SelectLabel className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{group.name}</SelectLabel>
+                                    {group.tables.map((table) => (
+                                      <SelectItem key={table.id} value={table.id}>
+                                        {table.name}{table.isOccupied ? " · Occupied" : ""}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectGroup>
+                                ));
                             })()}
                           </SelectContent>
                         </Select>
@@ -954,54 +924,6 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                       </div>
                     </div>
                   )}
-                  {/* Hall type selector — only when dine_in and not append mode */}
-                  {orderType === "dine_in" && !existingOrder && (
-                    <div className="space-y-1.5">
-                      <Label>Hall</Label>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            // filter tables by general hall and clear tableId if current table is family
-                            const currentTable = tablesData?.find(t => t.id === tableId);
-                            if (currentTable?.hallType === "family") {
-                              form.setValue("tableId", "");
-                              form.setValue("tableNumber", "");
-                            }
-                            setHallFilter("general");
-                          }}
-                          className={cn(
-                            "flex-1 h-9 text-sm font-semibold border transition-all",
-                            hallFilter === "general"
-                              ? "bg-foreground text-background border-foreground"
-                              : "bg-background text-muted-foreground border-border hover:border-foreground/40"
-                          )}
-                        >
-                          General Hall
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const currentTable = tablesData?.find(t => t.id === tableId);
-                            if (currentTable?.hallType === "general") {
-                              form.setValue("tableId", "");
-                              form.setValue("tableNumber", "");
-                            }
-                            setHallFilter("family");
-                          }}
-                          className={cn(
-                            "flex-1 h-9 text-sm font-semibold border transition-all",
-                            hallFilter === "family"
-                              ? "bg-amber-600 text-white border-amber-600"
-                              : "bg-amber-50 text-amber-700 border-amber-200 hover:border-amber-400"
-                          )}
-                        >
-                          Family Hall
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <Label>Customer Phone {orderType !== "dine_in" && <span className="text-destructive">*</span>}</Label>

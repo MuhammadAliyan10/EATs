@@ -1,15 +1,13 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getWaiterFloorData, WaiterTableStatus, WaiterOrder } from "@/server/actions/waiter";
+import { getWaiterFloorData, WaiterTableStatus } from "@/server/actions/waiter";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNow, format } from "date-fns";
 import {
-  UtensilsCrossed, Clock, CheckCircle2, ChefHat, Users,
-  Banknote, Receipt, RefreshCw, Wifi, WifiOff,
+  UtensilsCrossed, Clock, ChefHat, Users, RefreshCw, Wifi, WifiOff,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
 
@@ -21,6 +19,7 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
   preparing:        { label: "Cooking",  color: "text-orange-600 bg-orange-50 border-orange-200" },
   ready_for_pickup: { label: "Ready",    color: "text-emerald-600 bg-emerald-50 border-emerald-200" },
 };
+const EMPTY_TABLES: WaiterTableStatus[] = [];
 
 function statusMeta(status: string) {
   return STATUS_META[status] ?? { label: status, color: "text-muted-foreground bg-muted border-border" };
@@ -33,7 +32,6 @@ function tableColors(table: WaiterTableStatus) {
       card: "bg-emerald-50 border-emerald-300 hover:border-emerald-500",
       num:  "text-emerald-700",
       dot:  "bg-emerald-400",
-      hall: "bg-emerald-100 text-emerald-700",
     };
   }
   const topStatus = table.activeOrders[0]?.status ?? "pending";
@@ -42,7 +40,6 @@ function tableColors(table: WaiterTableStatus) {
       card: "bg-violet-50 border-violet-400 hover:border-violet-600 ring-2 ring-violet-300 ring-offset-1",
       num:  "text-violet-700",
       dot:  "bg-violet-500 animate-pulse",
-      hall: "bg-violet-100 text-violet-700",
     };
   }
   if (topStatus === "preparing") {
@@ -50,14 +47,12 @@ function tableColors(table: WaiterTableStatus) {
       card: "bg-orange-50 border-orange-300 hover:border-orange-500",
       num:  "text-orange-700",
       dot:  "bg-orange-400",
-      hall: "bg-orange-100 text-orange-700",
     };
   }
   return {
     card: "bg-rose-50 border-rose-300 hover:border-rose-500",
     num:  "text-rose-700",
     dot:  "bg-rose-400",
-    hall: "bg-rose-100 text-rose-700",
   };
 }
 
@@ -90,17 +85,9 @@ function TableCard({
     >
       {/* Top bar — hall + status dot */}
       <div className="flex items-center justify-between px-2.5 pt-2.5">
-        {table.tableZone === "family" ? (
-          <span className={cn("text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-none", c.hall)}>
-            Family
-          </span>
-        ) : table.tableZone === "outdoor" ? (
-          <span className="text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-none bg-sky-100 text-sky-700">
-            OutDoor
-          </span>
-        ) : (
-          <span className="text-[9px] font-black uppercase tracking-widest text-transparent select-none">·</span>
-        )}
+        <span className="max-w-[75%] truncate text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded-none bg-primary/10 text-primary">
+          {table.categoryName}
+        </span>
         <div className={cn("w-2 h-2 rounded-full shrink-0", c.dot)} />
       </div>
 
@@ -180,11 +167,9 @@ function TableDetailSheet({
             <div>
               <SheetTitle className="text-2xl font-black tracking-tight">
                 {table.name}
-                {table.tableZone === "family" && (
-                  <span className="ml-2 text-xs font-black uppercase tracking-widest text-amber-600 bg-amber-50 border border-amber-200 px-1.5 py-0.5 align-middle">
-                    Family Hall
-                  </span>
-                )}
+                <span className="ml-2 align-middle text-xs font-black uppercase tracking-widest text-primary bg-primary/10 border border-primary/20 px-1.5 py-0.5">
+                  {table.categoryName}
+                </span>
               </SheetTitle>
               <p className="text-xs text-muted-foreground mt-0.5">Order #{order.id}</p>
             </div>
@@ -316,10 +301,9 @@ function LegendChip({ dot, label }: { dot: string; label: string }) {
 export function WaiterBoard() {
   const [selectedTable, setSelectedTable] = useState<WaiterTableStatus | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [lastRefresh, setLastRefresh] = useState(new Date());
   const [isOnline, setIsOnline] = useState(true);
 
-  const { data, isLoading, isFetching, error, refetch } = useQuery({
+  const { data, dataUpdatedAt, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ["waiter-floor"],
     queryFn: getWaiterFloorData,
     refetchInterval: 20000,
@@ -336,15 +320,17 @@ export function WaiterBoard() {
     return () => { window.removeEventListener("online", online); window.removeEventListener("offline", offline); };
   }, []);
 
-  // Track last successful fetch
-  useEffect(() => {
-    if (data?.success) setLastRefresh(new Date());
-  }, [data]);
-
-  const tables = data?.data ?? [];
-  const generalTables = tables.filter(t => t.hallType === "general" && t.tableZone === "general");
-  const outdoorTables  = tables.filter(t => t.tableZone === "outdoor");
-  const familyTables   = tables.filter(t => t.hallType === "family");
+  const lastRefresh = dataUpdatedAt ? new Date(dataUpdatedAt) : null;
+  const tables = data?.data ?? EMPTY_TABLES;
+  const tablesByCategory = useMemo(() => {
+    const groups = new Map<string, WaiterTableStatus[]>();
+    for (const table of tables) {
+      const group = groups.get(table.categoryId) ?? [];
+      group.push(table);
+      groups.set(table.categoryId, group);
+    }
+    return Array.from(groups.entries()).map(([id, group]) => ({ id, name: group[0]?.categoryName ?? "General", tables: group }));
+  }, [tables]);
 
   const occupiedCount = tables.filter(t => t.isOccupied).length;
   const freeCount     = tables.filter(t => !t.isOccupied).length;
@@ -394,7 +380,7 @@ export function WaiterBoard() {
             ? <Wifi className="w-3.5 h-3.5 text-emerald-500" />
             : <WifiOff className="w-3.5 h-3.5 text-rose-500" />}
           <span className="text-[10px] text-muted-foreground font-semibold tabular-nums">
-            {format(lastRefresh, "h:mm:ss a")}
+            {lastRefresh ? format(lastRefresh, "h:mm:ss a") : "Not refreshed"}
           </span>
           <button
             onClick={() => refetch()}
@@ -407,53 +393,18 @@ export function WaiterBoard() {
         </div>
       </div>
 
-      {/* General Hall — T1-T8 */}
-      {generalTables.length > 0 && (
-        <section>
-          <div className="flex items-center gap-2 mb-3">
-            <span className="text-xs font-black uppercase tracking-widest text-muted-foreground">General Hall</span>
-            <div className="flex-1 h-px bg-border" />
-            <span className="text-[10px] text-muted-foreground">{generalTables.length} tables</span>
+      {tablesByCategory.map((category) => (
+        <section key={category.id}>
+          <div className="mb-3 flex items-center gap-2">
+            <span className="text-xs font-black uppercase tracking-widest text-muted-foreground">{category.name}</span>
+            <div className="h-px flex-1 bg-border" />
+            <span className="text-[10px] text-muted-foreground">{category.tables.length} tables</span>
           </div>
           <div className="grid grid-cols-4 gap-2.5">
-            {generalTables.map(table => (
-              <TableCard key={table.id} table={table} onClick={() => handleTableClick(table)} />
-            ))}
+            {category.tables.map((table) => <TableCard key={table.id} table={table} onClick={() => handleTableClick(table)} />)}
           </div>
         </section>
-      )}
-
-      {/* OutDoor Tables — T9-T12 (shown under General Hall) */}
-      {outdoorTables.length > 0 && (
-        <section>
-          <div className="flex items-center gap-2 mb-3">
-            <span className="text-xs font-black uppercase tracking-widest text-sky-600">OutDoor</span>
-            <div className="flex-1 h-px bg-sky-200" />
-            <span className="text-[10px] text-sky-500">{outdoorTables.length} tables</span>
-          </div>
-          <div className="grid grid-cols-4 gap-2.5">
-            {outdoorTables.map(table => (
-              <TableCard key={table.id} table={table} onClick={() => handleTableClick(table)} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Family Hall — T13-T19 */}
-      {familyTables.length > 0 && (
-        <section>
-          <div className="flex items-center gap-2 mb-3">
-            <span className="text-xs font-black uppercase tracking-widest text-amber-700">Family Hall</span>
-            <div className="flex-1 h-px bg-amber-200" />
-            <span className="text-[10px] text-amber-600">{familyTables.length} tables</span>
-          </div>
-          <div className="grid grid-cols-3 gap-2.5">
-            {familyTables.map(table => (
-              <TableCard key={table.id} table={table} onClick={() => handleTableClick(table)} />
-            ))}
-          </div>
-        </section>
-      )}
+      ))}
 
       {/* Detail sheet (read-only) */}
       <TableDetailSheet

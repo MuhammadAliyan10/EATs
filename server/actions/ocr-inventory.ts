@@ -2,9 +2,10 @@
 
 import { db } from "@/database/db";
 import { inventoryItems, inventoryTransactions } from "@/database/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireManagerPermission } from "@/lib/auth/session";
+import { revalidatePath } from "next/cache";
 
 // ─── NVIDIA NIM model ──────────────────────────────────────────────────────────
 // meta/llama-4-maverick-17b-128e-instruct: best NVIDIA-hosted vision model for
@@ -21,7 +22,7 @@ const ocrItemSchema = z.object({
     .min(2, "Item name too short")
     .max(100, "Item name too long")
     .regex(/^[a-zA-Z0-9 \-\/().]+$/, "Name must be English (translate from Urdu if needed)"),
-  quantity: z.number().positive("Quantity must be positive").max(100_000),
+  quantity: z.number().int("Quantity must be a whole number").positive("Quantity must be positive").max(100_000),
   totalCost: z
     .number()
     .int("Cost must be integer (in paisa/cents)")
@@ -38,6 +39,9 @@ const ocrResponseSchema = z.object({
   items: z.array(ocrItemSchema).min(1, "At least one item must be extracted"),
   confidence: z.enum(["high", "medium", "low"]),
   warnings: z.array(z.string()).optional(),
+});
+const aiEnvelopeSchema = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string().nullable().optional() }).optional() })).optional(),
 });
 
 export type OCRReceiptData = z.infer<typeof ocrResponseSchema>;
@@ -95,7 +99,7 @@ export async function processOCRReceipt(imageBase64: string, mimeType: string = 
     }
 
     // Validate image size — NVIDIA NIM has a base64 payload limit (~4MB decoded)
-    if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
+    if (typeof imageBase64 !== "string" || !["image/jpeg", "image/png", "image/webp"].includes(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
       return { success: false, error: "Invalid image data." };
     }
     const imageSizeBytes = Math.ceil(imageBase64.length * 0.75);
@@ -149,8 +153,13 @@ export async function processOCRReceipt(imageBase64: string, mimeType: string = 
       return { success: false, error: `AI service error (${response.status}). Please try again.` };
     }
 
-    const data = await response.json();
-    const rawContent: string = data.choices?.[0]?.message?.content ?? "";
+    const responseData: unknown = await response.json();
+    const envelope = aiEnvelopeSchema.safeParse(responseData);
+    if (!envelope.success) {
+      console.error("[OCR] Unexpected NVIDIA response shape");
+      return { success: false, error: "AI service returned an unreadable response. Please retry." };
+    }
+    const rawContent = envelope.data.choices?.[0]?.message?.content ?? "";
 
     if (!rawContent.trim()) {
       return { success: false, error: "AI returned an empty response. The image may be unreadable." };
@@ -239,6 +248,18 @@ export type InvoiceCommitItem = {
   unit: string;
 };
 
+const invoiceCommitSchema = z.object({
+  vendorName: z.string().trim().max(100).default(""),
+  invoiceNumber: z.string().trim().max(50).default(""),
+  items: z.array(z.object({
+    dbItemId: z.union([z.string().uuid(), z.literal("NEW")]),
+    ocrName: z.string().trim().min(2).max(100),
+    quantity: z.number().int().positive().max(100_000),
+    totalCost: z.number().int().min(0).max(100_000_000),
+    unit: z.enum(VALID_UNITS),
+  })).min(1).max(200),
+});
+
 // ─── commitInventoryInvoice ────────────────────────────────────────────────────
 // All DB mutations in a single transaction. Uses weighted average cost (WAC) to
 // update per-unit cost when restocking existing items.
@@ -248,22 +269,38 @@ export async function commitInventoryInvoice(
   items: InvoiceCommitItem[]
 ) {
   const session = await requireManagerPermission("inventory", "update");
-  if (!items.length) {
-    return { success: false, error: "No items to commit." };
-  }
+  if (!session.restaurantId) return { success: false, error: "No restaurant context." };
+  const parsed = invoiceCommitSchema.safeParse({ vendorName, invoiceNumber, items });
+  if (!parsed.success) return { success: false, error: "Invoice details are invalid. Review each item and try again." };
+  const invoice = parsed.data;
 
   try {
     await db.transaction(async (tx) => {
-      for (const item of items) {
+      if (invoice.invoiceNumber) {
+        const duplicate = await tx.query.inventoryTransactions.findFirst({
+          where: (t, { and, eq }) => and(eq(t.restaurantId, session.restaurantId!), eq(t.referenceId, invoice.invoiceNumber)),
+          columns: { id: true },
+        });
+        if (duplicate) throw new Error("This invoice number has already been added to inventory.");
+      }
+      for (const item of invoice.items) {
         // totalCost is in paisa; costPerUnit stored in paisa per unit
         const unitCost = item.quantity > 0 ? Math.round(item.totalCost / item.quantity) : 0;
         let finalItemId = item.dbItemId;
 
         if (finalItemId === "NEW") {
+          const [matchedItem] = await tx.select({ id: inventoryItems.id }).from(inventoryItems).where(and(
+            eq(inventoryItems.restaurantId, session.restaurantId),
+            sql`lower(${inventoryItems.itemName}) = lower(${item.ocrName})`,
+          )).limit(1);
+          if (matchedItem) finalItemId = matchedItem.id;
+        }
+
+        if (finalItemId === "NEW") {
           const [newItem] = await tx
             .insert(inventoryItems)
             .values({
-              restaurantId: session.restaurantId!,
+              restaurantId: session.restaurantId,
               itemName: item.ocrName,
               stockQuantity: item.quantity,
               unit: item.unit || "pcs",
@@ -281,11 +318,12 @@ export async function commitInventoryInvoice(
           if (!existing) throw new Error(`Inventory item ID ${finalItemId} not found.`);
 
           // Weighted average cost
-          const existingValue = existing.stockQuantity * existing.costPerUnit;
+          const existingValue = BigInt(existing.stockQuantity) * BigInt(existing.costPerUnit);
           const newStock = existing.stockQuantity + item.quantity;
-          const newCostPerUnit = newStock > 0
-            ? Math.round((existingValue + item.totalCost) / newStock)
-            : unitCost;
+          if (!Number.isSafeInteger(newStock) || newStock > 2_147_483_647) throw new Error(`Stock quantity is too large for ${existing.itemName}.`);
+          const weightedCost = newStock > 0 ? (existingValue + BigInt(item.totalCost)) / BigInt(Math.round(newStock)) : BigInt(unitCost);
+          if (weightedCost > BigInt(2_147_483_647)) throw new Error(`Unit cost is too large for ${existing.itemName}.`);
+          const newCostPerUnit = Number(weightedCost);
 
           await tx
             .update(inventoryItems)
@@ -295,25 +333,32 @@ export async function commitInventoryInvoice(
               supplierName: vendorName || existing.supplierName,
               lastRestockedAt: new Date(),
             })
-            .where(and(eq(inventoryItems.id, finalItemId as string), eq(inventoryItems.restaurantId, session.restaurantId!)));
+          .where(and(eq(inventoryItems.id, finalItemId as string), eq(inventoryItems.restaurantId, session.restaurantId)));
         }
 
         await tx.insert(inventoryTransactions).values({
-          restaurantId: session.restaurantId!,
+          restaurantId: session.restaurantId,
           inventoryItemId: finalItemId as string,
           type: "restock",
           quantityDelta: item.quantity,
           unitCost: unitCost,
-          referenceId: invoiceNumber || "OCR-UPLOAD",
+          referenceId: invoice.invoiceNumber || "OCR-UPLOAD",
         });
       }
     });
 
+    revalidatePath("/admin/inventory");
+    revalidatePath("/admin/dashboard");
     return { success: true };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Transaction failed";
     console.error("[commitInventoryInvoice] Error:", msg);
-    return { success: false, error: msg };
+    if (msg === "This invoice number has already been added to inventory." || msg === "Inventory item not found.") {
+      return { success: false, error: msg };
+    }
+    if (msg.startsWith("Stock quantity is too large") || msg.startsWith("Unit cost is too large")) {
+      return { success: false, error: msg };
+    }
+    return { success: false, error: "Invoice could not be added. Check the item details and try again." };
   }
 }
-

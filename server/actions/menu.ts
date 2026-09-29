@@ -7,8 +7,8 @@ import { eq, ilike, and, desc, sql, inArray } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { STORE_CONSTANTS } from "@/lib/constants";
 import { deleteImageFromR2 } from "@/lib/s3";
+import { z } from "zod";
 
 const slugify = (text: string) =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
@@ -39,6 +39,8 @@ export interface PaginatedMenuItem {
     isVeg?:     boolean;
     isNew?:     boolean;
     isPopular?: boolean;
+    isSweet?:   boolean;
+    isDrink?:   boolean;
   } | null;
   createdAt: Date | null;
   updatedAt: Date | null;
@@ -81,10 +83,13 @@ export async function getPaginatedMenu(page = 1, limit = 10, search = "", catego
   const session = await requireManagerPermission("menu", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const offset = (page - 1) * limit;
+    const safePage = Number.isSafeInteger(page) && page > 0 ? page : 1;
+    const safeLimit = Number.isSafeInteger(limit) ? Math.min(100, Math.max(1, limit)) : 10;
+    const safeSearch = search.trim().slice(0, 100);
+    const offset = (safePage - 1) * safeLimit;
 
     const conditions = [eq(menuItems.restaurantId, session.restaurantId)];
-    if (search)                             conditions.push(ilike(menuItems.name, `%${search}%`));
+    if (safeSearch)                         conditions.push(ilike(menuItems.name, `%${safeSearch}%`));
     if (categoryId && categoryId !== "all") conditions.push(eq(menuItems.categoryId, categoryId));
     const whereClause = and(...conditions);
 
@@ -101,7 +106,7 @@ export async function getPaginatedMenu(page = 1, limit = 10, search = "", catego
         addOns: true,
       },
       orderBy: [desc(menuItems.createdAt)],
-      limit,
+      limit: safeLimit,
       offset,
     });
 
@@ -117,8 +122,8 @@ export async function getPaginatedMenu(page = 1, limit = 10, search = "", catego
       data: {
         items: formattedItems,
         totalCount,
-        totalPages:  Math.ceil(totalCount / limit),
-        currentPage: page,
+        totalPages: Math.max(1, Math.ceil(totalCount / safeLimit)),
+        currentPage: safePage,
       },
     };
   } catch (error) {
@@ -134,13 +139,14 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
     const parsed = menuItemSchema.safeParse(data);
     if (!parsed.success) return { success: false, error: "Invalid menu item details." };
     data = parsed.data;
+    if (itemId && !z.string().uuid().safeParse(itemId).success) return { success: false, error: "Invalid menu item." };
     const category = await db.query.categories.findFirst({
       columns: { id: true },
       where: and(eq(categories.id, data.categoryId), eq(categories.restaurantId, session.restaurantId)),
     });
     if (!category) return { success: false, error: "Category not found in this restaurant." };
     const slug = slugify(data.name);
-    let targetItemId = itemId;
+    let obsoleteImageUrl: string | null = null;
 
     const itemPayload = {
       restaurantId:    session.restaurantId,
@@ -152,55 +158,41 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
       isAvailable:     data.isAvailable,
       isFeatured:      data.isFeatured,
       preparationTime: data.preparationTime ?? null,
-      tags:            data.tags ?? { isSpicy: false, isVeg: false, isNew: false, isPopular: false },
+      tags:            data.tags ?? { isSpicy: false, isVeg: false, isNew: false, isPopular: false, isSweet: false, isDrink: false },
       updatedAt:       new Date(),
     };
 
-    if (targetItemId) {
-      const existing = await db.query.menuItems.findFirst({
-        where: and(eq(menuItems.id, targetItemId), eq(menuItems.restaurantId, session.restaurantId))
-      });
-      if (!existing) throw new Error("Item not found or access denied.");
-      
-      if (existing.imageUrl && existing.imageUrl !== data.imageUrl) {
-        // Run deletion in background
-        deleteImageFromR2(existing.imageUrl).catch(console.error);
+    await db.transaction(async (tx) => {
+      let targetItemId = itemId;
+      if (targetItemId) {
+        const [existing] = await tx.select().from(menuItems).where(and(
+          eq(menuItems.id, targetItemId), eq(menuItems.restaurantId, session.restaurantId),
+        )).limit(1);
+        if (!existing) throw new Error("Item not found or access denied.");
+        if (existing.imageUrl && existing.imageUrl !== data.imageUrl) obsoleteImageUrl = existing.imageUrl;
+        await tx.update(menuItems).set(itemPayload).where(and(
+          eq(menuItems.id, targetItemId), eq(menuItems.restaurantId, session.restaurantId),
+        ));
+        await tx.delete(itemVariants).where(eq(itemVariants.menuItemId, targetItemId));
+        await tx.delete(itemAddOns).where(eq(itemAddOns.menuItemId, targetItemId));
+      } else {
+        const [newItem] = await tx.insert(menuItems)
+          .values({ ...itemPayload, slug: `${slug}-${Math.floor(Math.random() * 9000) + 1000}` })
+          .returning({ id: menuItems.id });
+        if (!newItem) throw new Error("Menu item could not be created.");
+        targetItemId = newItem.id;
       }
-      
-      await db.update(menuItems).set(itemPayload).where(eq(menuItems.id, targetItemId));
-      await Promise.all([
-        db.delete(itemVariants).where(eq(itemVariants.menuItemId, targetItemId)),
-        db.delete(itemAddOns).where(eq(itemAddOns.menuItemId, targetItemId)),
-      ]);
-    } else {
-      const [newItem] = await db
-        .insert(menuItems)
-        .values({ ...itemPayload, slug: `${slug}-${Math.floor(Math.random() * 9000) + 1000}` })
-        .returning({ id: menuItems.id });
-      targetItemId = newItem.id;
-    }
 
-    if (data.variants && data.variants.length > 0 && targetItemId) {
-      await db.insert(itemVariants).values(
-        data.variants.map(v => ({
-          menuItemId:  targetItemId as string,
-          name:        v.name,
-          price:       v.price,
-          isAvailable: v.isAvailable,
-        }))
-      );
-    }
-
-    if (data.addOns && data.addOns.length > 0 && targetItemId) {
-      await db.insert(itemAddOns).values(
-        data.addOns.map(a => ({
-          menuItemId:  targetItemId as string,
-          name:        a.name,
-          price:       a.price,
-          isAvailable: a.isAvailable,
-        }))
-      );
-    }
+      const savedItemId = targetItemId;
+      if (!savedItemId) throw new Error("Menu item could not be saved.");
+      if (data.variants?.length) await tx.insert(itemVariants).values(data.variants.map((variant) => ({
+        menuItemId: savedItemId, name: variant.name, price: variant.price, isAvailable: variant.isAvailable,
+      })));
+      if (data.addOns?.length) await tx.insert(itemAddOns).values(data.addOns.map((addOn) => ({
+        menuItemId: savedItemId, name: addOn.name, price: addOn.price, isAvailable: addOn.isAvailable,
+      })));
+    });
+    if (obsoleteImageUrl) deleteImageFromR2(obsoleteImageUrl).catch(console.error);
 
     revalidatePath("/admin/menu");
     updateTag(`public-menu-${session.restaurantId!}`);
@@ -277,7 +269,7 @@ export async function deleteMenuItem(itemId: string) {
 export async function updateMenuItemPrice(itemId: string, newPrice: number) {
   const session = await requireManagerPermission("menu", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
-  if (isNaN(newPrice) || newPrice < 0) return { success: false, error: "Invalid price value." };
+  if (!Number.isSafeInteger(newPrice) || newPrice < 0) return { success: false, error: "Enter a valid whole number price." };
   try {
     await db.update(menuItems).set({ basePrice: newPrice, updatedAt: new Date() }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");

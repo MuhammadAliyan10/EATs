@@ -7,49 +7,62 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { processOCRReceipt, commitInventoryInvoice, OCRReceiptData } from "@/server/actions/ocr-inventory";
+import { processOCRReceipt, commitInventoryInvoice, type OCRReceiptData } from "@/server/actions/ocr-inventory";
 import { toast } from "sonner";
 import { UploadCloud, FileImage, Loader2, Save } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { useRouter } from "next/navigation";
+import type { inventoryItems } from "@/database/schema";
+
+type InventoryItem = typeof inventoryItems.$inferSelect;
 
 interface OcrReceiptDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  inventoryItems?: any[];
+  inventoryItems?: InventoryItem[];
 }
 
-// Client-side image compression using Canvas API
+const MAX_INPUT_BYTES = 15 * 1024 * 1024;
+const MAX_BASE64_LENGTH = 700_000;
+
 async function compressImage(file: File): Promise<string> {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) throw new Error("Choose a JPEG, PNG, or WebP receipt image.");
+  if (file.size <= 0 || file.size > MAX_INPUT_BYTES) throw new Error("Receipt image must be smaller than 15 MB.");
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = (event) => {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement("canvas");
-        let width = img.width;
-        let height = img.height;
-        const maxDim = 1200;
-
-        if (width > height && width > maxDim) {
-          height *= maxDim / width;
-          width = maxDim;
-        } else if (height > maxDim) {
-          width *= maxDim / height;
-          height = maxDim;
-        }
+        const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
 
         canvas.width = width;
         canvas.height = height;
         const ctx = canvas.getContext("2d");
-        if (!ctx) return reject("Canvas ctx null");
+        if (!ctx) return reject(new Error("Could not prepare this image. Try another file."));
         ctx.drawImage(img, 0, 0, width, height);
-        
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
-        resolve(dataUrl.split(',')[1]);
+        try {
+          for (const quality of [0.72, 0.58, 0.45]) {
+            const dataUrl = canvas.toDataURL("image/jpeg", quality);
+            const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+            if (base64.length <= MAX_BASE64_LENGTH) return resolve(base64);
+          }
+          reject(new Error("This receipt image is too detailed to upload safely. Crop it closer to the receipt and try again."));
+        } catch {
+          reject(new Error("Could not compress this image. Try another file."));
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       };
-      img.src = event.target?.result as string;
+      img.onerror = () => reject(new Error("This image could not be opened. Try a different file."));
+      if (typeof event.target?.result !== "string") return reject(new Error("Could not read this image."));
+      img.src = event.target.result;
     };
-    reader.onerror = reject;
+    reader.onerror = () => reject(new Error("Could not read this image."));
     reader.readAsDataURL(file);
   });
 }
@@ -58,6 +71,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
   const [isPending, startTransition] = useTransition();
   const [isCommitting, startCommitTransition] = useTransition();
   const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [isCompressing, setIsCompressing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   
   // Staging State
@@ -71,13 +85,17 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
+    setIsCompressing(true);
     try {
       const compressedBase64 = await compressImage(file);
       setImageBase64(compressedBase64);
-    } catch (err) {
-      toast.error("Failed to compress image client-side.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to prepare the receipt image.");
+    } finally {
+      setIsCompressing(false);
     }
   };
 
@@ -98,11 +116,14 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
     const file = e.dataTransfer.files?.[0];
     if (!file) return;
 
+    setIsCompressing(true);
     try {
       const compressedBase64 = await compressImage(file);
       setImageBase64(compressedBase64);
-    } catch (err) {
-      toast.error("Failed to compress image client-side.");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to prepare the receipt image.");
+    } finally {
+      setIsCompressing(false);
     }
   };
 
@@ -110,7 +131,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
     if (!imageBase64) return;
     
     startTransition(async () => {
-      const res = await processOCRReceipt(imageBase64);
+      const res = await processOCRReceipt(imageBase64, "image/jpeg");
       if (res.success && res.data) {
         toast.success("AI parsed the invoice successfully.");
         setStagedData(res.data);
@@ -119,7 +140,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
         
         // Auto-match strings if identical
         const newMappings: Record<number, string> = {};
-        res.data.items.forEach((ocrItem: any, idx: number) => {
+        res.data.items.forEach((ocrItem, idx) => {
           const match = inventoryItems.find((dbItem) => dbItem.itemName.toLowerCase() === ocrItem.name.toLowerCase());
           newMappings[idx] = match ? match.id : "NEW";
         });
@@ -181,7 +202,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
           <div className="grid gap-4 py-4">
             <input 
               type="file" 
-              accept="image/*" 
+              accept="image/jpeg,image/png,image/webp"
               className="hidden" 
               ref={fileInputRef}
               onChange={handleFileChange}
@@ -197,7 +218,8 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
               >
                 <UploadCloud className="w-10 h-10 text-muted-foreground mx-auto mb-4" />
                 <div className="font-semibold text-sm">Select receipt image</div>
-                <div className="text-xs text-muted-foreground mt-1">Image will be compressed client-side before processing.</div>
+                <div className="text-xs text-muted-foreground mt-1">JPEG, PNG, or WebP · up to 15 MB</div>
+                {isCompressing && <div className="mt-2 text-xs text-primary">Preparing image…</div>}
               </div>
             ) : (
               <div className="border bg-muted p-6 rounded-none flex items-center justify-between">
@@ -214,6 +236,14 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
           </div>
         ) : (
           <div className="grid gap-4 py-2">
+            <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 px-3 py-2">
+              <span className="text-sm font-medium">AI reading confidence</span>
+              <Badge variant={stagedData.confidence === "high" ? "default" : "secondary"} className="capitalize">{stagedData.confidence}</Badge>
+            </div>
+            {stagedData.warnings && stagedData.warnings.length > 0 && <div className="flex gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <ul className="list-disc space-y-1 pl-4">{stagedData.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul>
+            </div>}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1">
                 <Label className="text-xs font-bold uppercase">Vendor Name</Label>
@@ -240,7 +270,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
                     <TableRow key={idx}>
                       <TableCell className="font-bold text-xs">{item.name}</TableCell>
                       <TableCell className="text-xs">{item.quantity} {item.unit}</TableCell>
-                      <TableCell className="text-xs font-mono">Rs.{item.totalCost}</TableCell>
+                      <TableCell className="text-xs font-mono">Rs. {(item.totalCost / 100).toLocaleString()}</TableCell>
                       <TableCell>
                         <Select 
                           value={itemMappings[idx]} 
@@ -270,7 +300,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
         <DialogFooter className="gap-2 sm:gap-0 border-t pt-4">
           <Button variant="outline" onClick={handleClose} disabled={isPending || isCommitting} className="rounded-none">Cancel</Button>
           {!stagedData ? (
-            <Button onClick={handleProcess} disabled={!imageBase64 || isPending} className="rounded-none">
+            <Button onClick={handleProcess} disabled={!imageBase64 || isPending || isCompressing} className="rounded-none">
               {isPending ? (
                 <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Processing AI...</>
               ) : (

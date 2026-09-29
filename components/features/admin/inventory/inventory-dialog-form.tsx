@@ -7,6 +7,9 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { inventoryItemSchema, type InventoryItemFormValues } from "@/lib/validations/inventory";
 import { upsertInventoryItem } from "@/server/actions/inventory";
+import type { inventoryItems } from "@/database/schema";
+
+type InventoryItem = typeof inventoryItems.$inferSelect;
 
 import {
   Dialog,
@@ -18,7 +21,6 @@ import {
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -37,7 +39,7 @@ import {
 interface InventoryDialogFormProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  initialData: any | null;
+  initialData: InventoryItem | null;
 }
 
 export function InventoryDialogForm({ open, onOpenChange, initialData }: InventoryDialogFormProps) {

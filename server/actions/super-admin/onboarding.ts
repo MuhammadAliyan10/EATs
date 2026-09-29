@@ -2,7 +2,7 @@
 
 import { db } from "@/database/db";
 import { getSession } from "@/lib/auth/session";
-import { users, restaurants } from "@/database/schema";
+import { users, restaurants, restaurantTableCategories } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
@@ -75,6 +75,8 @@ export async function onboardNewTenant(input: TenantOnboardingInput) {
       isActive:               true,
       currentBalance:         0,
     }).returning();
+
+    await tx.insert(restaurantTableCategories).values({ restaurantId: restaurant.id, name: "General" });
 
     // 2. Create the first admin user, atomically linked to the restaurant
     const passwordHash = await hash(parsed.adminPassword, 12);

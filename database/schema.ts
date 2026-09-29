@@ -334,6 +334,8 @@ export const menuItems = pgTable(
       isVeg?:     boolean;
       isNew?:     boolean;
       isPopular?: boolean;
+      isSweet?:   boolean;
+      isDrink?:   boolean;
     }>(),
     preparationTime: integer("preparation_time"),
     createdAt:       timestamp("created_at").defaultNow(),
@@ -494,9 +496,20 @@ export const coupons = pgTable(
 export const hallTypeEnum  = pgEnum("hall_type",   ["general", "family"]);
 export const tableZoneEnum = pgEnum("table_zone",  ["general", "outdoor", "family"]);
 
+export const restaurantTableCategories = pgTable("restaurant_table_categories", {
+  id:           uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }).notNull(),
+  name:         varchar("name", { length: 40 }).notNull(),
+  createdAt:    timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  tenantNameUnique: unique("restaurant_table_categories_tenant_name_unique").on(table.restaurantId, table.name),
+  tenantIdx: index("restaurant_table_categories_tenant_idx").on(table.restaurantId),
+}));
+
 export const restaurantTables = pgTable("restaurant_tables", {
   id:           uuid("id").defaultRandom().primaryKey(),
   restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
+  categoryId:   uuid("category_id").references(() => restaurantTableCategories.id, { onDelete: "restrict" }).notNull(),
   name:         varchar("name", { length: 50 }).notNull(),
   capacity:     integer("capacity").default(4).notNull(),
   isActive:     boolean("is_active").default(true).notNull(),
@@ -755,6 +768,7 @@ export const tenantBillingLedger = pgTable("tenant_billing_ledger", {
 // ─── Restaurants Relations ─────────────────────────────────────────────────────
 export const restaurantsRelations = relations(restaurants, ({ many }) => ({
   categories:          many(categories),
+  tableCategories:     many(restaurantTableCategories),
   menuItems:           many(menuItems),
   orders:              many(orders),
   registerShifts:      many(registerShifts),
@@ -841,7 +855,13 @@ export const ordersRelations = relations(orders, ({ one, many }) => ({
   items:      many(orderItems),
 }));
 
-export const restaurantTablesRelations = relations(restaurantTables, ({ many }) => ({
+export const restaurantTableCategoriesRelations = relations(restaurantTableCategories, ({ one, many }) => ({
+  restaurant: one(restaurants, { fields: [restaurantTableCategories.restaurantId], references: [restaurants.id] }),
+  tables: many(restaurantTables),
+}));
+
+export const restaurantTablesRelations = relations(restaurantTables, ({ one, many }) => ({
+  category: one(restaurantTableCategories, { fields: [restaurantTables.categoryId], references: [restaurantTableCategories.id] }),
   orders: many(orders),
 }));
 

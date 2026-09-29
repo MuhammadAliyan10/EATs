@@ -59,7 +59,7 @@ function InlinePriceCell({ item, isPending }: { item: PaginatedMenuItem; isPendi
 
   const handleSave = async () => {
     const parsed = parseFloat(value);
-    if (isNaN(parsed) || parsed < 0) { toast.error("Enter a valid price."); setValue(String(item.basePrice)); setEditing(false); return; }
+    if (!Number.isSafeInteger(parsed) || parsed < 0) { toast.error("Enter a valid whole number price."); setValue(String(item.basePrice)); setEditing(false); return; }
     if (parsed === item.basePrice)   { setEditing(false); return; }
     setSaving(true);
     const res = await updateMenuItemPrice(item.id, parsed);
@@ -103,6 +103,8 @@ function ItemTagBadges({ tags }: { tags: PaginatedMenuItem["tags"] }) {
       {tags.isVeg     && <Badge className="text-[9px] px-1.5 py-0 bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 hover:bg-emerald-100"><Leaf className="w-2.5 h-2.5 mr-0.5" />Veg</Badge>}
       {tags.isNew     && <Badge className="text-[9px] px-1.5 py-0 bg-violet-100 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-400 hover:bg-violet-100"><Sparkles className="w-2.5 h-2.5 mr-0.5" />New</Badge>}
       {tags.isPopular && <Badge className="text-[9px] px-1.5 py-0 bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 hover:bg-amber-100"><TrendingUp className="w-2.5 h-2.5 mr-0.5" />Popular</Badge>}
+      {tags.isSweet && <Badge className="text-[9px] px-1.5 py-0 bg-pink-100 text-pink-700 border-pink-200 dark:bg-pink-950/40 dark:text-pink-400 hover:bg-pink-100">Sweet</Badge>}
+      {tags.isDrink && <Badge className="text-[9px] px-1.5 py-0 bg-sky-100 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-400 hover:bg-sky-100">Drink</Badge>}
     </div>
   );
 }
@@ -110,7 +112,7 @@ function ItemTagBadges({ tags }: { tags: PaginatedMenuItem["tags"] }) {
 // ── CSV Export ────────────────────────────────────────────────────────────────
 function exportToCSV(items: PaginatedMenuItem[]) {
   const escape = (v: string | number | null | undefined) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const headers = ["Name", "Category", "Base Price", "Prep Time (min)", "Available", "Featured", "Spicy", "Veg", "New", "Popular", "Variants", "Add-Ons"];
+  const headers = ["Name", "Category", "Base Price", "Prep Time (min)", "Available", "Featured", "Spicy", "Veg", "New", "Popular", "Sweet", "Drink", "Variants", "Add-Ons"];
   const rows = items.map(i => [
     escape(i.name),
     escape(i.categoryName),
@@ -122,6 +124,8 @@ function exportToCSV(items: PaginatedMenuItem[]) {
     i.tags?.isVeg     ? "Yes" : "No",
     i.tags?.isNew     ? "Yes" : "No",
     i.tags?.isPopular ? "Yes" : "No",
+    i.tags?.isSweet ? "Yes" : "No",
+    i.tags?.isDrink ? "Yes" : "No",
     escape(i.variants.map(v => `${v.name} (Rs.${v.price})`).join(", ")),
     escape(i.addOns.map(a => `${a.name} (Rs.${a.price})`).join(", ")),
   ].join(","));
@@ -161,8 +165,10 @@ export function MenuTable({ data, categories }: MenuTableProps) {
     const currentCategory = searchParams.get("category") || "all";
     if (debouncedSearch === currentSearch && categoryFilter === currentCategory) return;
     const params = new URLSearchParams(searchParams.toString());
-    debouncedSearch ? params.set("search", debouncedSearch) : params.delete("search");
-    categoryFilter !== "all" ? params.set("category", categoryFilter) : params.delete("category");
+    if (debouncedSearch) params.set("search", debouncedSearch);
+    else params.delete("search");
+    if (categoryFilter !== "all") params.set("category", categoryFilter);
+    else params.delete("category");
     params.set("page", "1");
     startTransition(() => router.push(`${pathname}?${params.toString()}`));
   }, [debouncedSearch, categoryFilter, pathname, router, searchParams]);
@@ -173,9 +179,9 @@ export function MenuTable({ data, categories }: MenuTableProps) {
     startTransition(() => router.push(`${pathname}?${params.toString()}`));
   };
 
-  const handleToggleAvailability = (id: string, current: boolean) => {
+  const handleToggleAvailability = (id: string, isAvailable: boolean) => {
     startTransition(async () => {
-      const res = await toggleItemAvailability(id, !current);
+      const res = await toggleItemAvailability(id, isAvailable);
       if (res.success) toast.success("Availability updated");
       else toast.error(res.error ?? "Failed to update availability");
     });
@@ -195,7 +201,8 @@ export function MenuTable({ data, categories }: MenuTableProps) {
     startTransition(async () => {
       const res = await deleteMenuItem(itemToDelete);
       if (res.success) {
-        res.warning ? toast.warning(res.warning, { duration: 6000 }) : toast.success("Item deleted");
+        if (res.warning) toast.warning(res.warning, { duration: 6000 });
+        else toast.success("Item deleted");
       } else {
         toast.error(res.error ?? "Failed to delete item");
       }
@@ -395,7 +402,7 @@ export function MenuTable({ data, categories }: MenuTableProps) {
                     <TableCell className="text-center">
                       <Switch
                         checked={item.isAvailable ?? false}
-                        onCheckedChange={() => handleToggleAvailability(item.id, item.isAvailable ?? false)}
+                        onCheckedChange={(checked) => handleToggleAvailability(item.id, checked)}
                         disabled={isPending}
                       />
                     </TableCell>
@@ -452,7 +459,27 @@ export function MenuTable({ data, categories }: MenuTableProps) {
         onOpenChange={setIsDialogOpen}
         initialData={
           selectedItem
-            ? ({ ...selectedItem, isAvailable: selectedItem.isAvailable ?? false, isFeatured: selectedItem.isFeatured ?? false } as any)
+            ? {
+                id: selectedItem.id,
+                name: selectedItem.name,
+                description: selectedItem.description ?? "",
+                categoryId: selectedItem.categoryId,
+                basePrice: selectedItem.basePrice,
+                imageUrl: selectedItem.imageUrl ?? "",
+                isAvailable: selectedItem.isAvailable ?? false,
+                isFeatured: selectedItem.isFeatured ?? false,
+                preparationTime: selectedItem.preparationTime,
+                tags: {
+                  isSpicy: selectedItem.tags?.isSpicy ?? false,
+                  isVeg: selectedItem.tags?.isVeg ?? false,
+                  isNew: selectedItem.tags?.isNew ?? false,
+                  isPopular: selectedItem.tags?.isPopular ?? false,
+                  isSweet: selectedItem.tags?.isSweet ?? false,
+                  isDrink: selectedItem.tags?.isDrink ?? false,
+                },
+                variants: selectedItem.variants.map((variant) => ({ ...variant, isAvailable: variant.isAvailable ?? true })),
+                addOns: selectedItem.addOns.map((addOn) => ({ ...addOn, isAvailable: addOn.isAvailable ?? true })),
+              }
             : null
         }
         categories={categories}

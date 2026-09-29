@@ -13,8 +13,8 @@ export default async function RestaurantTablesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader heading="Table Management" description="Add and organize dine-in tables. Tables with active orders are protected from edits and deactivation." />
-      <RestaurantTablesManager initialTables={result.success ? result.data : []} initialError={result.success ? null : result.error} />
+      <PageHeader heading="Table Management" description="Set up places such as General, Patio, or Family, then add tables to each place." />
+      <RestaurantTablesManager initialTables={result.success ? result.data : []} initialCategories={result.success ? result.categories : []} initialError={result.success ? null : result.error} />
     </div>
   );
 }
