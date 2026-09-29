@@ -89,15 +89,17 @@ The JSON must exactly match this schema:
 // ─── processOCRReceipt ─────────────────────────────────────────────────────────
 export async function processOCRReceipt(imageBase64: string, mimeType: string = "image/jpeg") {
   try {
+    await requireManagerPermission("inventory", "create");
     if (!process.env.NVIDIA_API_KEY) {
       return { success: false, error: "NVIDIA_API_KEY is not configured. Please add it to your environment variables." };
     }
 
     // Validate image size — NVIDIA NIM has a base64 payload limit (~4MB decoded)
-    const imageSizeBytes = Math.ceil(imageBase64.length * 0.75);
-    if (imageSizeBytes > 4 * 1024 * 1024) {
-      return { success: false, error: "Image is too large. Please use an image under 4MB." };
+    if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
+      return { success: false, error: "Invalid image data." };
     }
+    const imageSizeBytes = Math.ceil(imageBase64.length * 0.75);
+    if (imageSizeBytes < 1 || imageSizeBytes > 4 * 1024 * 1024) return { success: false, error: "Image is too large. Please use an image under 4MB." };
 
     const payload = {
       model: NVIDIA_MODEL,
@@ -314,5 +316,4 @@ export async function commitInventoryInvoice(
     return { success: false, error: msg };
   }
 }
-
 

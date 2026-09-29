@@ -5,10 +5,9 @@ import { db } from "@/database/db";
 import { orders, orderItems, users } from "@/database/schema";
 import { and, gte, lte, eq, sql, desc, inArray, isNotNull, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { requireManagerPermission, getSession } from "@/lib/auth/session";
+import { requireManagerPermission } from "@/lib/auth/session";
 import { startOfDay, endOfDay, startOfWeek, endOfWeek, subWeeks, format } from "date-fns";
 import { registerShifts } from "@/database/schema";
-import { STORE_CONSTANTS } from "@/lib/constants";
 
 export interface FinancialStats {
   grossSales: number;
@@ -150,7 +149,8 @@ export async function getFinancialSummary(params: {
   from?: string;
   to?: string;
 } = {}): Promise<{ success: true; data: FinancialSummaryResult } | { success: false; error: string }> {
-  await requireManagerPermission("finance", "read");
+  const session = await requireManagerPermission("finance", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
     const now = new Date();
@@ -160,6 +160,7 @@ export async function getFinancialSummary(params: {
     const toDate = params.to ? endOfDay(new Date(params.to)) : endOfDay(now);
 
     const rangeCondition = and(
+      eq(orders.restaurantId, session.restaurantId),
       gte(orders.createdAt, fromDate),
       lte(orders.createdAt, toDate)
     );
@@ -222,7 +223,7 @@ export async function getFinancialSummary(params: {
         revenue: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
       })
         .from(orders)
-        .where(and(gte(orders.createdAt, currentWeekStart), lte(orders.createdAt, currentWeekEnd), inArray(orders.status, [...ACTIVE_STATUSES])))
+        .where(and(eq(orders.restaurantId, session.restaurantId), gte(orders.createdAt, currentWeekStart), lte(orders.createdAt, currentWeekEnd), inArray(orders.status, [...ACTIVE_STATUSES])))
         .groupBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`)
         .orderBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`),
       db.select({
@@ -230,7 +231,7 @@ export async function getFinancialSummary(params: {
         revenue: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
       })
         .from(orders)
-        .where(and(gte(orders.createdAt, lastWeekStart), lte(orders.createdAt, lastWeekEnd), inArray(orders.status, [...ACTIVE_STATUSES])))
+        .where(and(eq(orders.restaurantId, session.restaurantId), gte(orders.createdAt, lastWeekStart), lte(orders.createdAt, lastWeekEnd), inArray(orders.status, [...ACTIVE_STATUSES])))
         .groupBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`)
         .orderBy(sql`EXTRACT(ISODOW FROM ${orders.createdAt})`),
     ]);
@@ -292,7 +293,7 @@ export async function getFinancialSummary(params: {
       .from(orders)
       .leftJoin(ridersAlias,  eq(orders.riderId,  ridersAlias.id))
       .leftJoin(waitersAlias, eq(orders.waiterId, waitersAlias.id))
-      .where(and(eq(orders.paymentStatus, "unpaid"), inArray(orders.status, [...ACTIVE_STATUSES])))
+      .where(and(eq(orders.restaurantId, session.restaurantId), eq(orders.paymentStatus, "unpaid"), inArray(orders.status, [...ACTIVE_STATUSES])))
       .orderBy(desc(orders.createdAt))
       .limit(50);
 
@@ -523,12 +524,13 @@ export async function getFinancialSummary(params: {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function getRegisterState() {
-  await requireManagerPermission("finance", "read");
+  const session = await requireManagerPermission("finance", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const [openShift] = await db
       .select()
       .from(registerShifts)
-      .where(eq(registerShifts.status, "open"))
+      .where(and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId)))
       .orderBy(desc(registerShifts.openedAt))
       .limit(1);
     
@@ -540,32 +542,25 @@ export async function getRegisterState() {
 }
 
 export async function openRegister(startingFloat: number) {
-  await requireManagerPermission("finance", "update");
-  const session = await getSession();
-  if (!session?.id) return { success: false, error: "Unauthorized" };
+  const session = await requireManagerPermission("finance", "update");
+  if (!session.id) return { success: false, error: "Unauthorized" };
+  if (!Number.isSafeInteger(startingFloat) || startingFloat < 0 || startingFloat > 100_000_000) return { success: false, error: "Invalid starting float." };
 
   try {
     if (!session.restaurantId) return { success: false, error: "No restaurant context" };
 
-    const [existing] = await db
-      .select()
-      .from(registerShifts)
-      .where(and(eq(registerShifts.restaurantId, session.restaurantId), eq(registerShifts.status, "open")))
-      .limit(1);
-
-    if (existing) {
-      return { success: false, error: "A register is already open." };
-    }
-
-    const [newShift] = await db
-      .insert(registerShifts)
-      .values({
-      restaurantId: session.restaurantId,
-        openedById: session.id,
-        startingFloat,
-        status: "open",
-      })
-      .returning();
+    const newShift = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`register:${session.restaurantId}`}))`);
+      const [existing] = await tx.select().from(registerShifts)
+        .where(and(eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open")))
+        .limit(1);
+      if (existing) return null;
+      const [created] = await tx.insert(registerShifts).values({
+        restaurantId: session.restaurantId!, openedById: session.id, startingFloat, status: "open",
+      }).returning();
+      return created;
+    });
+    if (!newShift) return { success: false, error: "A register is already open." };
 
     return { success: true, data: newShift };
   } catch (error) {
@@ -574,26 +569,37 @@ export async function openRegister(startingFloat: number) {
   }
 }
 
-export async function closeRegister(shiftId: string, actualCash: number, expectedCash: number, notes?: string) {
+export async function closeRegister(shiftId: string, actualCash: number, _expectedCash: number, notes?: string) {
   const session = await requireManagerPermission("finance", "update");
   if (!session?.id) return { success: false, error: "Unauthorized" };
   if (!session.restaurantId) throw new Error("No restaurant context");
+  if (!Number.isSafeInteger(actualCash) || actualCash < 0 || actualCash > 100_000_000) return { success: false, error: "Invalid register amounts." };
+  if (notes && notes.length > 2000) return { success: false, error: "Notes are too long." };
 
   try {
-    const variance = actualCash - expectedCash;
-    const [closedShift] = await db
-      .update(registerShifts)
-      .set({
-        status: "closed",
-        closedById: session.id,
-        closedAt: new Date(),
-        actualCash,
-        expectedCash,
-        variance,
-        notes: notes || null,
-      })
-      .where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId)))
-      .returning();
+    const closedShift = await db.transaction(async (tx) => {
+      const [shift] = await tx.select().from(registerShifts).where(and(
+        eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open"),
+      )).limit(1);
+      if (!shift) return null;
+      const [cashResult] = await tx.select({ amount: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)` })
+        .from(orders)
+        .where(and(
+          eq(orders.restaurantId, session.restaurantId!),
+          eq(orders.paymentStatus, "paid"),
+          inArray(orders.paymentMethod, ["Cash", "COD"]),
+          gte(orders.updatedAt, shift.openedAt),
+        ));
+      const expected = shift.startingFloat + Number(cashResult.amount);
+      const [updated] = await tx.update(registerShifts).set({
+        status: "closed", closedById: session.id, closedAt: new Date(), actualCash,
+        expectedCash: expected, variance: actualCash - expected, notes: notes || null,
+      }).where(and(
+        eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open"),
+      )).returning();
+      return updated ?? null;
+    });
+    if (!closedShift) return { success: false, error: "Register shift not found or already closed." };
 
     return { success: true, data: closedShift };
   } catch (error) {
@@ -607,23 +613,25 @@ export async function closeRegister(shiftId: string, actualCash: number, expecte
 // Only runs the 5 queries needed for cash reconciliation — no charts, no stats.
 // ─────────────────────────────────────────────────────────────────────────────
 export async function getRegisterCloseData(shiftId: string): Promise<{ success: true; data: RegisterCloseData } | { success: false; error: string }> {
-  await requireManagerPermission("finance", "read");
+  const session = await requireManagerPermission("finance", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
-    const [shift] = await db.select().from(registerShifts).where(eq(registerShifts.id, shiftId));
+    const [shift] = await db.select().from(registerShifts).where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId)));
     if (!shift) {
       return { success: false, error: "Shift not found" };
     }
 
     // Used for paid orders (we look at when the payment happened, approximated by updatedAt)
     const paidCondition = and(
+      eq(orders.restaurantId, session.restaurantId),
       gte(orders.updatedAt, shift.openedAt),
       shift.closedAt ? lte(orders.updatedAt, shift.closedAt) : undefined,
       inArray(orders.status, [...ACTIVE_STATUSES])
     );
 
     // Used for unpaid orders (rolling balance regardless of creation date)
-    const unpaidCondition = inArray(orders.status, [...ACTIVE_STATUSES]);
+    const unpaidCondition = and(eq(orders.restaurantId, session.restaurantId), inArray(orders.status, [...ACTIVE_STATUSES]));
 
     const CASH_METHODS    = ["Cash", "COD"]                          as const;
     const DIGITAL_METHODS = ["JazzCash", "EasyPaisa", "Card", "Bank"] as const;
@@ -777,7 +785,7 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
 }
 
 export async function markOrderPaid(orderId: string): Promise<{ success: boolean; error?: string }> {
-  const session = await requireManagerPermission("finance", "read");
+  const session = await requireManagerPermission("finance", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const activeShift = await db.query.registerShifts.findFirst({

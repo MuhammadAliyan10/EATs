@@ -22,6 +22,7 @@ import {
   UserCircle,
   Printer,
   Layers,
+  MessageSquareText,
 } from "lucide-react";
 
 import React from 'react';
@@ -57,6 +58,7 @@ export const adminNavConfig: Record<string, NavItem[]> = {
   ],
   people: [
     { title: "Customers", url: "/admin/customers", icon: Contact },
+    { title: "Customer Feedback", url: "/admin/reviews", icon: MessageSquareText, permission: "canManageMenu" },
     { title: "CRM Outbox", url: "/admin/outbox", icon: Megaphone, permission: "canBroadcastWhatsapp" },
     { title: "Staff", url: "/admin/staff", icon: Users, permission: "canManageStaff" },
   ],
@@ -69,4 +71,3 @@ export const adminNavConfig: Record<string, NavItem[]> = {
     { title: "Activity Log", url: "/admin/activity", icon: Activity, permission: "adminOnly" },
   ],
 };
-

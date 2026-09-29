@@ -6,6 +6,25 @@ import { users, restaurants } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
+import { z } from "zod";
+
+const tenantOnboardingSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  slug: z.string().trim().min(2).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  latitude: z.coerce.number().min(-90).max(90).transform(String),
+  longitude: z.coerce.number().min(-180).max(180).transform(String),
+  baseDeliveryFee: z.number().int().min(0).max(100_000_000),
+  maxDeliveryRadiusKm: z.coerce.number().positive().max(500).transform(String),
+  commissionRate: z.coerce.number().min(0).max(100).transform(String),
+  fixedFeePerOrder: z.number().int().min(0).max(100_000_000),
+  subscriptionTier: z.enum(["starter", "pro", "enterprise"]),
+  contactName: z.string().trim().min(1).max(120),
+  contactPhone: z.string().trim().min(7).max(20),
+  adminName: z.string().trim().min(1).max(120),
+  adminEmail: z.string().trim().email().max(255),
+  adminPhone: z.string().trim().min(7).max(20),
+  adminPassword: z.string().min(12).max(200),
+});
 
 async function checkGodMode() {
   const session = await getSession();
@@ -37,32 +56,33 @@ export type TenantOnboardingInput = {
 
 export async function onboardNewTenant(input: TenantOnboardingInput) {
   await checkGodMode();
+  const parsed = tenantOnboardingSchema.parse(input);
 
   return await db.transaction(async (tx) => {
     // 1. Create the restaurant
     const [restaurant] = await tx.insert(restaurants).values({
-      name:                   input.name,
-      slug:                   input.slug,
-      latitude:               input.latitude,
-      longitude:              input.longitude,
-      baseDeliveryFee:        input.baseDeliveryFee,
-      maxDeliveryRadiusKm:    input.maxDeliveryRadiusKm,
-      commissionRate:         input.commissionRate,
-      fixedFeePerOrder:       input.fixedFeePerOrder,
-      subscriptionTier:       input.subscriptionTier,
-      contactName:            input.contactName,
-      contactPhone:           input.contactPhone,
+      name:                   parsed.name,
+      slug:                   parsed.slug,
+      latitude:               parsed.latitude,
+      longitude:              parsed.longitude,
+      baseDeliveryFee:        parsed.baseDeliveryFee,
+      maxDeliveryRadiusKm:    parsed.maxDeliveryRadiusKm,
+      commissionRate:         parsed.commissionRate,
+      fixedFeePerOrder:       parsed.fixedFeePerOrder,
+      subscriptionTier:       parsed.subscriptionTier,
+      contactName:            parsed.contactName,
+      contactPhone:           parsed.contactPhone,
       isActive:               true,
       currentBalance:         0,
     }).returning();
 
     // 2. Create the first admin user, atomically linked to the restaurant
-    const passwordHash = await hash(input.adminPassword, 12);
+    const passwordHash = await hash(parsed.adminPassword, 12);
 
     const [adminUser] = await tx.insert(users).values({
-      name:           input.adminName,
-      email:          input.adminEmail,
-      phone:          input.adminPhone,
+      name:           parsed.adminName,
+      email:          parsed.adminEmail,
+      phone:          parsed.adminPhone,
       passwordHash,
       role:           "admin",
       restaurantId:   restaurant.id,
@@ -92,10 +112,15 @@ export type FeatureFlagsInput = {
 
 export async function updateTenantFeatures(input: FeatureFlagsInput) {
   await checkGodMode();
+  const parsed = z.object({
+    restaurantId: z.string().uuid(),
+    features: z.object({ whatsapp: z.boolean(), qr: z.boolean(), delivery: z.boolean(), dineIn: z.boolean(), onlineStore: z.boolean() }),
+    subscriptionTier: z.enum(["starter", "pro", "enterprise"]),
+  }).parse(input);
 
   await db.update(restaurants)
-    .set({ features: input.features, subscriptionTier: input.subscriptionTier })
-    .where(eq(restaurants.id, input.restaurantId));
+    .set({ features: parsed.features, subscriptionTier: parsed.subscriptionTier })
+    .where(eq(restaurants.id, parsed.restaurantId));
 
   revalidatePath("/super-admin/restaurants");
   return { success: true };

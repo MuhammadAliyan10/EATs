@@ -12,9 +12,10 @@ export default async function AdminLayout({
   const cookieStore = await cookies();
   const sidebarState = cookieStore.get("sidebar_state")?.value;
   const defaultOpen = sidebarState ? sidebarState === "true" : true;
+  const isImpersonating = Boolean(cookieStore.get("cc_impersonation_return")?.value);
 
   return (
-    <AdminLayoutClient session={session} defaultOpen={defaultOpen}>
+    <AdminLayoutClient session={session} defaultOpen={defaultOpen} isImpersonating={isImpersonating}>
       {children}
     </AdminLayoutClient>
   );

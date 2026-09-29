@@ -2,11 +2,12 @@
 
 import { db } from "@/database/db";
 import { users, orders } from "@/database/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { eq, desc, sql, and } from "drizzle-orm";
 import { requireManagerPermission } from "@/lib/auth/session";
 
 export async function getCustomers() {
-  await requireManagerPermission("staff", "update");
+  const session = await requireManagerPermission("staff", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const customersData = await db
       .select({
@@ -20,8 +21,8 @@ export async function getCustomers() {
         lifetimeSpend: sql<number>`COALESCE(sum(case when ${orders.status} = 'delivered' then ${orders.totalAmount} else 0 end), 0)::int`,
       })
       .from(users)
-      .leftJoin(orders, eq(users.id, orders.customerId))
-      .where(eq(users.role, "customer"))
+      .leftJoin(orders, and(eq(users.id, orders.customerId), eq(orders.restaurantId, session.restaurantId)))
+      .where(and(eq(users.role, "customer"), eq(users.restaurantId, session.restaurantId)))
       .groupBy(users.id)
       .orderBy(desc(users.createdAt));
 
@@ -33,9 +34,13 @@ export async function getCustomers() {
 }
 
 export async function toggleCustomerStatus(userId: string, isActive: boolean) {
-  await requireManagerPermission("staff", "update");
+  const session = await requireManagerPermission("staff", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    await db.update(users).set({ isActive }).where(eq(users.id, userId));
+    const result = await db.update(users).set({ isActive, sessionVersion: sql`${users.sessionVersion} + 1` })
+      .where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId), eq(users.role, "customer")))
+      .returning({ id: users.id });
+    if (!result.length) return { success: false, error: "Customer not found." };
     return { success: true };
   } catch (error) {
     console.error("Failed to toggle customer status:", error);

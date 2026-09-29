@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
-import { getCurrentSession } from "@/server/actions/auth";
+import { requireRole } from "@/lib/auth/session";
 
 export interface ReceiptSettings {
   showLogo:            boolean;
@@ -26,8 +26,8 @@ export interface RestaurantInfo {
 
 export async function getReceiptSettings(): Promise<{ data: ReceiptSettings | null; restaurant: RestaurantInfo | null; error?: string }> {
   try {
-    const session = await getCurrentSession();
-    if (!session || !session.restaurantId) return { data: null, restaurant: null, error: "Unauthorized" };
+    const session = await requireRole(["admin"]);
+    if (!session.restaurantId) return { data: null, restaurant: null, error: "Unauthorized" };
 
     const result = await db
       .select({ 
@@ -71,8 +71,8 @@ export async function updateReceiptSettings(
   data: ReceiptSettings,
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    const session = await getCurrentSession();
-    if (!session || !session.restaurantId) return { success: false, error: "Unauthorized" };
+    const session = await requireRole(["admin"]);
+    if (!session.restaurantId) return { success: false, error: "Unauthorized" };
 
     await db
       .update(restaurants)

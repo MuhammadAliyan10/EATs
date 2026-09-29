@@ -344,6 +344,34 @@
       "when": 1790644289100,
       "tag": "0048_rich_zzzax",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1790653982366,
+      "tag": "0049_open_skaar",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1790654301019,
+      "tag": "0050_next_selene",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1790663424897,
+      "tag": "0051_dry_fat_cobra",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1790664425861,
+      "tag": "0052_broad_phil_sheldon",
+      "breakpoints": true
     }
   ]
 }

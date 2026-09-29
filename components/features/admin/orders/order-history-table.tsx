@@ -34,9 +34,11 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { exportOrderHistoryCsv, type OrderHistoryRow } from "@/server/actions/order-history";
+import { toast } from "sonner";
 
 interface OrderHistoryTableProps {
-  orders: any[];
+  orders: OrderHistoryRow[];
   totalCount: number;
   totalPages: number;
   currentPage: number;
@@ -66,6 +68,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
   const [dateFrom, setDateFrom] = useState(searchParams.get("from") || "");
   const [dateTo, setDateTo] = useState(searchParams.get("to") || "");
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
+  const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
     const currentSearch = searchParams.get("search") || "";
@@ -115,8 +118,8 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
 
     const headers = ["Date", "Time", "Order ID", "Type", "Customer Name", "Customer Phone", "Status", "Payment", "Total"];
     const rows = selectedData.map(o => [
-      format(new Date(o.createdAt), "yyyy-MM-dd"),
-      format(new Date(o.createdAt), "HH:mm:ss"),
+      o.createdAt ? format(new Date(o.createdAt), "yyyy-MM-dd") : "",
+      o.createdAt ? format(new Date(o.createdAt), "HH:mm:ss") : "",
       o.id,
       o.orderType,
       o.customerName || "Walk-in",
@@ -128,7 +131,11 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
 
     const csvContent = [
       headers.join(","),
-      ...rows.map(e => e.map(item => `"${String(item || "").replace(/"/g, '""')}"`).join(","))
+      ...rows.map(e => e.map(item => {
+        const value = String(item ?? "");
+        const safeValue = /^[=+@\-\t\r]/.test(value) ? `'${value}` : value;
+        return `"${safeValue.replace(/"/g, '""')}"`;
+      }).join(","))
     ].join("\n");
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -139,6 +146,29 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const exportFilteredReport = async () => {
+    setIsExporting(true);
+    try {
+      const result = await exportOrderHistoryCsv({ from: dateFrom || undefined, to: dateTo || undefined, status: statusFilter, search: debouncedSearch });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([result.csv], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `order_report_${format(new Date(), "yyyyMMdd_HHmmss")}.csv`;
+      link.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${result.count} orders${result.truncated ? " (first 10,000 rows; narrow the date range for the rest)" : ""}.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not export report.");
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   return (
@@ -185,6 +215,9 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
             />
           </div>
         </div>
+        <Button type="button" variant="outline" size="sm" onClick={exportFilteredReport} disabled={isExporting} className="shrink-0">
+          <Download className="mr-2 h-4 w-4" />{isExporting ? "Preparing…" : "Export filtered report"}
+        </Button>
       </div>
 
       {selectedOrders.length > 0 && (
@@ -265,8 +298,8 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage 
                         />
                       </TableCell>
                       <TableCell className="whitespace-nowrap">
-                        <div className="text-sm font-medium">{format(new Date(order.createdAt), "MMM d, yyyy")}</div>
-                        <div className="text-xs text-muted-foreground">{format(new Date(order.createdAt), "h:mm a")}</div>
+                        <div className="text-sm font-medium">{order.createdAt ? format(new Date(order.createdAt), "MMM d, yyyy") : "—"}</div>
+                        <div className="text-xs text-muted-foreground">{order.createdAt ? format(new Date(order.createdAt), "h:mm a") : "—"}</div>
                       </TableCell>
                       <TableCell>
                         <span className="font-mono text-sm font-bold text-foreground/80">#{order.id.slice(-6).toUpperCase()}</span>

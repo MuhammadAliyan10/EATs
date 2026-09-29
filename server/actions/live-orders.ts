@@ -3,12 +3,12 @@
 import crypto from "crypto";
 import { db } from "@/database/db";
 import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, orderStatusHistory } from "@/database/schema";
-import { inArray, notInArray, eq, asc, desc, and, sql, or, gt } from "drizzle-orm";
+import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { registerShifts } from "@/database/schema";
 import { revalidatePath, unstable_noStore as noStore } from "next/cache";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
-import { logActivity } from "@/server/actions/activity";
+import { writeActivityLog } from "@/server/services/activity";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { z } from "zod";
 import { randomBytes } from "crypto";
@@ -64,10 +64,10 @@ export type LiveOrderProjection = {
     variantName: string | null;
     unitPrice: number;
     subtotal: number;
-    selectedAddOns: any | null;
+    selectedAddOns: typeof orderItems.$inferSelect.selectedAddOns;
     specialInstructions: string | null;
     roundNumber: number;
-    dealSelections: any | null;
+    dealSelections: typeof orderItems.$inferSelect.dealSelections;
   }[];
 };
 
@@ -106,7 +106,7 @@ export async function getLiveOrders(_ts?: number) {
       return { success: true, data: [] as LiveOrderProjection[] };
     }
 
-    const formattedOrders: LiveOrderProjection[] = liveOrdersData.map((row: any) => ({
+    const formattedOrders: LiveOrderProjection[] = liveOrdersData.map((row) => ({
       id: row.id,
       status: row.status,
       orderType: row.orderType,
@@ -134,7 +134,7 @@ export async function getLiveOrders(_ts?: number) {
       tableHallType: null,
       tableZone: null,
       rider: row.rider?.id ? { name: row.rider.name, phone: row.rider.phone } : null,
-      items: (row.items ?? []).map((item: any) => ({
+      items: row.items.map((item) => ({
         id: item.id,
         orderId: item.orderId,
         itemName: item.itemName,
@@ -199,11 +199,11 @@ export async function updateLiveOrderStatus(
       throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
     }
     
-    await logActivity(session.id, "Order Status Updated", "order", orderId, { newStatus, etaMinutes });
+    await writeActivityLog("Order Status Updated", "order", orderId, { newStatus, etaMinutes });
 
     return { success: true };
-  } catch (error: any) {
-    return { success: false, message: error.message };
+  } catch (error: unknown) {
+    return { success: false, message: error instanceof Error ? error.message : "Failed to update order status" };
   }
 }
 
@@ -223,8 +223,8 @@ export async function archiveLiveOrder(orderId: string, currentVersion: number) 
     }
     
     return { success: true, message: "Order archived successfully" };
-  } catch (error: any) {
-    return { success: false, message: error.message };
+  } catch (error: unknown) {
+    return { success: false, message: error instanceof Error ? error.message : "Failed to archive order" };
   }
 }
 
@@ -238,7 +238,7 @@ export async function updateOrderItemStatus(
       .set({ status: newStatus })
       .where(eq(orderItems.id, itemId));
       
-    await logActivity(session.id, "Order Item Status Updated", "order_item", itemId, { newStatus });
+    await writeActivityLog("Order Item Status Updated", "order_item", itemId, { newStatus });
       
     return { success: true };
   } catch (error) {
@@ -268,6 +268,19 @@ export async function appendItemsToOrder(
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
+    const inputSchema = z.array(z.object({
+      menuItemId: z.string().uuid(),
+      variantId: z.string().uuid().nullable().optional(),
+      variantName: z.string().max(100).nullable().optional(),
+      quantity: z.number().int().min(1).max(100),
+      selectedAddOns: z.array(z.object({ id: z.string().uuid() })).max(20).nullable().optional(),
+      specialInstructions: z.string().max(500).nullable().optional(),
+    })).min(1).max(50);
+    const parsed = inputSchema.safeParse(items);
+    if (!parsed.success || parsed.data.reduce((sum, item) => sum + item.quantity, 0) > 200) {
+      return { success: false, message: "Invalid order items." };
+    }
+    const validatedItems = parsed.data;
     // Get current order and items to determine round number and totals
     const currentOrder = await db.query.orders.findFirst({
       where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!)),
@@ -276,25 +289,52 @@ export async function appendItemsToOrder(
 
     if (!currentOrder) throw new Error("Order not found");
 
+    const menuItemIds = [...new Set(validatedItems.map((item) => item.menuItemId))];
+    const [catalogItems, variants, addOns] = await Promise.all([
+      db.select().from(menuItems).where(and(inArray(menuItems.id, menuItemIds), eq(menuItems.restaurantId, session.restaurantId), eq(menuItems.isAvailable, true))),
+      db.select().from(itemVariants).where(and(inArray(itemVariants.menuItemId, menuItemIds), eq(itemVariants.isAvailable, true))),
+      db.select().from(itemAddOns).where(and(inArray(itemAddOns.menuItemId, menuItemIds), eq(itemAddOns.isAvailable, true))),
+    ]);
+    if (catalogItems.length !== menuItemIds.length) return { success: false, message: "One or more items are no longer available." };
+
     const maxRound = Math.max(...currentOrder.items.map(i => i.roundNumber || 1), 1);
     const newRoundNumber = maxRound + 1;
 
     let additionalSubtotal = 0;
 
-    const itemsToInsert = items.map(item => {
-      additionalSubtotal += item.subtotal;
+    const itemsToInsert = validatedItems.map(item => {
+      const catalogItem = catalogItems.find((entry) => entry.id === item.menuItemId)!;
+      let unitPrice = catalogItem.basePrice;
+      let variantName: string | null = null;
+      let variantId: string | null = null;
+      if (item.variantId || item.variantName) {
+        const variant = variants.find((entry) => entry.menuItemId === item.menuItemId &&
+          (item.variantId ? entry.id === item.variantId : entry.name === item.variantName));
+        if (!variant) throw new Error("Selected variant is unavailable.");
+        unitPrice = variant.price;
+        variantName = variant.name;
+        variantId = variant.id;
+      }
+      const selectedAddOns = (item.selectedAddOns ?? []).map((requested) => {
+        const addOn = addOns.find((entry) => entry.id === requested.id && entry.menuItemId === item.menuItemId);
+        if (!addOn) throw new Error("Selected extra is unavailable.");
+        unitPrice += addOn.price;
+        return { id: addOn.id, name: addOn.name, price: addOn.price };
+      });
+      const subtotal = unitPrice * item.quantity;
+      additionalSubtotal += subtotal;
       return {
         orderId,
         menuItemId: item.menuItemId,
-        variantId: item.variantId || null,
-        itemName: item.itemName,
-        variantName: item.variantName || null,
+        variantId,
+        itemName: catalogItem.name,
+        variantName,
         quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        subtotal: item.subtotal,
+        unitPrice,
+        subtotal,
         status: "pending" as OrderItemStatus,
         roundNumber: newRoundNumber,
-        selectedAddOns: item.selectedAddOns,
+        selectedAddOns: selectedAddOns.length ? selectedAddOns : null,
         specialInstructions: item.specialInstructions,
       };
     });
@@ -331,7 +371,7 @@ export async function appendItemsToOrder(
 }
 
 export async function markOrderPaid(orderId: string, currentVersion: number) {
-  const session = await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("finance", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const result = await db.update(orders)
@@ -378,8 +418,9 @@ export async function assignRiderToOrder(orderId: string, currentVersion: number
   try {
     // Fetch rider phone for WhatsApp link generation
     const rider = await db.query.users.findFirst({
-      where: eq(users.id, riderId),
+      where: and(eq(users.id, riderId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider"), eq(users.isActive, true)),
     });
+    if (!rider) return { success: false, error: "Rider not found or inactive." };
 
     const result = await db
       .update(orders)
@@ -708,7 +749,16 @@ const addItemsSchema = z.object({
     quantity: z.number().min(1),
     selectedAddOns: z.array(z.string()).optional(),
     specialInstructions: z.string().optional(),
-    dealSelections: z.array(z.any()).optional().nullable(),
+    dealSelections: z.array(z.object({
+      slotIndex: z.number(),
+      slotId: z.string().optional(),
+      type: z.enum(["fixed_text", "fixed_menu", "variable"]),
+      name: z.string(),
+      menuItemId: z.string().optional(),
+      variantId: z.string().optional(),
+      variantName: z.string().optional(),
+      quantity: z.number(),
+    })).optional().nullable(),
   })),
   /** IDs of existing order_items rows to soft-delete (quantity set to 0 & subtracted). */
   removeItemIds: z.array(z.string()).optional().default([]),
@@ -775,7 +825,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       unitPrice: number;
       selectedAddOns: { id: string; name: string; price: number }[] | null;
       specialInstructions: string | null;
-      dealSelections: any | null;
+      dealSelections: typeof orderItems.$inferInsert.dealSelections;
       subtotal: number;
       status: "pending";
       roundNumber: number;
@@ -913,7 +963,11 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
 
       const shouldMoveToApproved = addedSignificantItems && ["pending", "ready_for_pickup", "delayed"].includes(existingOrder.status);
 
-      const updateData: any = {
+      const updateData: Omit<Partial<typeof orders.$inferInsert>, "subtotal" | "totalAmount" | "orderVersion"> & {
+        subtotal: SQL;
+        totalAmount?: SQL;
+        orderVersion: SQL;
+      } = {
         subtotal: sql`${orders.subtotal} + ${netDelta}`,
         orderVersion: sql<number>`${orders.orderVersion} + 1`,
         updatedAt: new Date(),
@@ -991,7 +1045,7 @@ export async function cancelLiveOrder(orderId: string, currentVersion: number, v
     if (result.length === 0) {
       throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
     }
-    await logActivity(session.id, "Order Cancelled", "order", orderId);
+    await writeActivityLog("Order Cancelled", "order", orderId);
     return { success: true };
   } catch (error) {
     console.error("Error cancelling order:", error);
@@ -1014,7 +1068,7 @@ export async function updateTableNumber(orderId: string, currentVersion: number,
     if (result.length === 0) {
       throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
     }
-    await logActivity(session.id, "Order Table Updated", "order", orderId, { tableNumber });
+    await writeActivityLog("Order Table Updated", "order", orderId, { tableNumber });
     return { success: true };
   } catch (error) {
     console.error("Error updating table number:", error);
@@ -1067,7 +1121,7 @@ export async function removeOrderItem(orderId: string, currentVersion: number, i
       }
     });
     
-    await logActivity(session.id, "Order Item Removed", "order", orderId, { itemId });
+    await writeActivityLog("Order Item Removed", "order", orderId, { itemId });
 
     return { success: true };
   } catch (error) {
@@ -1101,7 +1155,7 @@ export async function rejectLiveOrder(orderId: string, currentVersion: number, r
     if (result.length === 0) {
       throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
     }
-    await logActivity(session.id, "Order Rejected", "order", orderId, { reason });
+    await writeActivityLog("Order Rejected", "order", orderId, { reason });
     return { success: true };
   } catch (error) {
     console.error("Error rejecting order:", error);

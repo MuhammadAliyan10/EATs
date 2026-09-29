@@ -157,7 +157,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
       const compressedFile = await imageCompression(file, options);
       
       toast.loading("Preparing upload...", { id: `upload-${type}` });
-      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size);
+      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "restaurant");
       
       toast.loading("Uploading...", { id: `upload-${type}` });
       const uploadRes = await fetch(presignedUrl, {

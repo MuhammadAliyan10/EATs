@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { db } from "@/database/db";
 import { orders } from "@/database/schema";
-import { desc, eq, or } from "drizzle-orm";
+import { and, desc, eq, or } from "drizzle-orm";
 import { PageHeader } from "@/components/shared/page-header";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { format } from "date-fns";
@@ -32,6 +32,17 @@ export default async function ExceptionsLogPage() {
       </div>
     );
   }
+  if (!session?.restaurantId) {
+    return (
+      <div className="p-8">
+        <Alert variant="destructive" className="rounded-none">
+          <AlertCircle className="h-4 w-4" />
+          <AlertTitle>Access Restricted</AlertTitle>
+          <AlertDescription>No restaurant context is available for this account.</AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
 
   const exceptions = await db
     .select({
@@ -44,13 +55,10 @@ export default async function ExceptionsLogPage() {
       isWaste: orders.isWaste,
     })
     .from(orders)
-    .where(
-      or(
-        eq(orders.status, "cancelled"),
-        eq(orders.status, "rejected"),
-        eq(orders.isWaste, true)
-      )
-    )
+    .where(and(
+      eq(orders.restaurantId, session.restaurantId),
+      or(eq(orders.status, "cancelled"), eq(orders.status, "rejected"), eq(orders.isWaste, true))
+    ))
     .orderBy(desc(orders.createdAt));
 
   return (

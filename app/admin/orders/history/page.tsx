@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { PageHeader } from "@/components/shared/page-header";
 import { OrderHistoryTable } from "@/components/features/admin/orders/order-history-table";
 import { getOrderHistory } from "@/server/actions/order-history";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireManagerPermission } from "@/lib/auth/session";
 
 export const metadata: Metadata = {
   title: "Order History",
@@ -15,7 +15,7 @@ export default async function OrderHistoryPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  await requireAdmin();
+  await requireManagerPermission("orders", "read");
   
   // Await the searchParams in Next.js 15+ 
   const params = await searchParams;

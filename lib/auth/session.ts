@@ -2,6 +2,9 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { hasPermission, type RBACMatrix, type RBACDomain, type RBACAction } from "./rbac";
+import { db } from "@/database/db";
+import { platformAdmins, restaurants, users } from "@/database/schema";
+import { eq } from "drizzle-orm";
 
 export type PlatformRole = "super-admin";
 export type TenantRole = "admin" | "manager" | "kitchen" | "waiter" | "rider" | "customer";
@@ -90,7 +93,38 @@ export async function getSession(): Promise<SessionPayload | null> {
   // Support both old and new cookie names during migration
   const token = cookieStore.get("cc_session")?.value ?? cookieStore.get("cc_admin_session")?.value;
   if (!token) return null;
-  return verifyToken(token);
+  const session = await verifyToken(token);
+  if (!session) return null;
+
+  // Proxy performs only an optimistic signature/role check. Every server-side
+  // session read also checks the source of truth so deactivation, role changes,
+  // tenant reassignment, and explicit revocation take effect immediately.
+  if (session.role === "super-admin") {
+    const admin = await db.query.platformAdmins.findFirst({
+      columns: { isActive: true, sessionVersion: true },
+      where: eq(platformAdmins.id, session.id),
+    });
+    if (!admin?.isActive || admin.sessionVersion !== session.sessionVersion) return null;
+  } else {
+    const [user] = await db.select({
+      role: users.role,
+      restaurantId: users.restaurantId,
+      isActive: users.isActive,
+      sessionVersion: users.sessionVersion,
+      restaurantActive: restaurants.isActive,
+    }).from(users)
+      .leftJoin(restaurants, eq(users.restaurantId, restaurants.id))
+      .where(eq(users.id, session.id))
+      .limit(1);
+    if (
+      !user?.isActive ||
+      !user.restaurantActive ||
+      user.sessionVersion !== session.sessionVersion ||
+      user.role !== session.role ||
+      user.restaurantId !== session.restaurantId
+    ) return null;
+  }
+  return session;
 }
 
 // ── Server-Action Guards ───────────────────────────────────────────────────────

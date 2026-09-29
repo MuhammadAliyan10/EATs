@@ -1,10 +1,23 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, users, registerShifts, orderItems } from "@/database/schema";
-import { requireAdmin } from "@/lib/auth/session";
+import { orders, users, registerShifts, orderItems, orderStatusEnum } from "@/database/schema";
+import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
 import { desc, eq, or, ilike, sql, and, gte, lte } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
+
+const orderHistoryFilters = z.object({
+  page: z.number().int().min(1).max(100_000).default(1),
+  search: z.string().max(120).default(""),
+  status: z.union([z.enum(orderStatusEnum.enumValues), z.literal("all")]).default("all"),
+  dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+export type OrderHistoryRow = Pick<typeof orders.$inferSelect,
+  "id" | "customerName" | "customerPhone" | "orderType" | "status" | "paymentStatus" | "paymentMethod" | "source" | "subtotal" | "deliveryFee" | "discountAmount" | "totalAmount" | "tableId" | "tableNumber" | "deliveryAddress" | "deliveryNotes" | "createdAt" | "updatedAt" | "riderId" | "waiterId" | "waiterName" | "voidReason" | "rejectionReason" | "delayReason" | "createdById"
+> & { creatorRole: typeof users.$inferSelect.role | null; creatorName: string | null };
 
 export interface GetOrderHistoryParams {
   page?: number;
@@ -15,8 +28,11 @@ export interface GetOrderHistoryParams {
 }
 
 export async function getOrderHistory({ page = 1, search = "", status = "all", dateFrom, dateTo }: GetOrderHistoryParams = {}) {
-  const session = await requireAdmin();
+  const session = await requireManagerPermission("orders", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  const parsed = orderHistoryFilters.safeParse({ page, search, status, dateFrom, dateTo });
+  if (!parsed.success) return { success: false as const, error: "Invalid order history filters." };
+  ({ page, search, status, dateFrom, dateTo } = parsed.data);
 
   try {
     const limit = 10;
@@ -24,8 +40,8 @@ export async function getOrderHistory({ page = 1, search = "", status = "all", d
 
     const conditions = [eq(orders.restaurantId, session.restaurantId)];
 
-    if (status && status !== "all") {
-      conditions.push(eq(orders.status, status as any));
+    if (parsed.data.status !== "all") {
+      conditions.push(eq(orders.status, parsed.data.status));
     }
 
     if (dateFrom) {
@@ -110,6 +126,48 @@ export async function getOrderHistory({ page = 1, search = "", status = "all", d
   }
 }
 
+export async function exportOrderHistoryCsv(input: { from?: string; to?: string; status?: string; search?: string }) {
+  const session = await requireManagerPermission("orders", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  const parsed = orderHistoryFilters.pick({ dateFrom: true, dateTo: true, status: true, search: true }).safeParse({
+    dateFrom: input.from, dateTo: input.to, status: input.status ?? "all", search: input.search ?? "",
+  });
+  if (!parsed.success) return { success: false as const, error: "Invalid report filters." };
+
+  const now = new Date();
+  const from = parsed.data.dateFrom ? new Date(`${parsed.data.dateFrom}T00:00:00`) : new Date(now.getTime() - 30 * 86_400_000);
+  const to = parsed.data.dateTo ? new Date(`${parsed.data.dateTo}T23:59:59.999`) : now;
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || from > to || to.getTime() - from.getTime() > 93 * 86_400_000) {
+    return { success: false as const, error: "Choose a valid date range of 93 days or less." };
+  }
+
+  const conditions = [eq(orders.restaurantId, session.restaurantId), gte(orders.createdAt, from), lte(orders.createdAt, to)];
+  if (parsed.data.status !== "all") conditions.push(eq(orders.status, parsed.data.status));
+  if (parsed.data.search) {
+    const pattern = `%${parsed.data.search}%`;
+    const matching = or(ilike(orders.id, pattern), ilike(orders.customerName, pattern), ilike(orders.customerPhone, pattern));
+    if (matching) conditions.push(matching);
+  }
+  const rows = await db.select({
+    id: orders.id, createdAt: orders.createdAt, customerName: orders.customerName, customerPhone: orders.customerPhone,
+    orderType: orders.orderType, source: orders.source, status: orders.status, paymentMethod: orders.paymentMethod,
+    paymentStatus: orders.paymentStatus, subtotal: orders.subtotal, discountAmount: orders.discountAmount,
+    deliveryFee: orders.deliveryFee, totalAmount: orders.totalAmount,
+  }).from(orders).where(and(...conditions)).orderBy(desc(orders.createdAt)).limit(10_001);
+  const truncated = rows.length > 10_000;
+  const quote = (value: string | number | null) => {
+    const text = value === null ? "" : String(value);
+    const safeText = /^[=+@\-\t\r]/.test(text) ? `'${text}` : text;
+    return `"${safeText.replace(/"/g, '""')}"`;
+  };
+  const headers = ["Order ID", "Created At", "Customer", "Phone", "Order Type", "Source", "Status", "Payment Method", "Payment Status", "Subtotal", "Discount", "Delivery Fee", "Total"];
+  const lines = rows.slice(0, 10_000).map((row) => [
+    row.id, row.createdAt?.toISOString() ?? "", row.customerName, row.customerPhone, row.orderType, row.source,
+    row.status, row.paymentMethod, row.paymentStatus, row.subtotal, row.discountAmount, row.deliveryFee, row.totalAmount,
+  ].map(quote).join(","));
+  return { success: true as const, csv: [headers.map(quote).join(","), ...lines].join("\r\n"), count: Math.min(rows.length, 10_000), truncated };
+}
+
 export async function getOrderDetails(orderId: string) {
   const session = await requireAdmin();
   if (!session.restaurantId) throw new Error("No restaurant context");
@@ -140,7 +198,7 @@ export async function getOrderDetails(orderId: string) {
 }
 
 export async function markOrderPaidFromHistory(orderId: string) {
-  const session = await requireAdmin();
+  const session = await requireManagerPermission("finance", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {

@@ -8,6 +8,7 @@ import { verifyPassword } from "@/lib/auth/password";
 import { createSession, deleteSession, getSession, PORTAL_ROUTES, type UserRole, type TenantRole, type SessionPayload } from "@/lib/auth/session";
 import { RBACMatrixSchema, DEFAULT_RBAC_MATRIX } from "@/lib/auth/rbac";
 import { loginSchema, type LoginInput } from "@/lib/validations/auth";
+import { clearLoginAttempts, consumeLoginAttempt } from "@/lib/auth/rate-limit";
 
 const STAFF_ROLES: UserRole[] = ["admin", "manager", "kitchen", "waiter", "rider"];
 
@@ -23,6 +24,40 @@ export interface LoginResponseError {
 
 export type LoginResponse = LoginResponseSuccess | LoginResponseError;
 
+function isMissingRateLimitTable(error: unknown): boolean {
+  const visited = new Set<object>();
+  let current: unknown = error;
+
+  while (typeof current === "object" && current !== null && !visited.has(current)) {
+    visited.add(current);
+    const candidate = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (
+      candidate.code === "42P01" &&
+      typeof candidate.message === "string" &&
+      candidate.message.includes("auth_rate_limits")
+    ) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+
+  return false;
+}
+
+function loginFailureResponse(label: string, error: unknown): LoginResponseError {
+  if (isMissingRateLimitTable(error)) {
+    console.error(`${label}: auth_rate_limits table is missing. Apply the pending database migrations.`);
+    return {
+      error: process.env.NODE_ENV === "development"
+        ? "Database update required: apply the pending migrations, then try again."
+        : "Sign-in is temporarily unavailable. Please contact support.",
+    };
+  }
+
+  console.error(label, error);
+  return { error: "An unexpected error occurred. Please try again later." };
+}
+
 export async function loginStaff(
   data: LoginInput
 ): Promise<LoginResponse> {
@@ -31,6 +66,9 @@ export async function loginStaff(
     if (!parsed.success) return { error: "Invalid input fields." };
 
     const { email, password } = parsed.data;
+    if (!(await consumeLoginAttempt("staff", email))) {
+      return { error: "Too many sign-in attempts. Try again in 15 minutes." };
+    }
 
     const user = await db.query.users.findFirst({
       where: eq(users.email, email),
@@ -90,6 +128,7 @@ export async function loginStaff(
     };
 
     await createSession(payload);
+    try { await clearLoginAttempts("staff", email); } catch (error) { console.error("Unable to clear staff login throttle:", error); }
 
     return {
       success:    true,
@@ -97,8 +136,7 @@ export async function loginStaff(
       restaurantId: user.restaurantId,
     };
   } catch (error) {
-    console.error("[LOGIN_ERROR]", error);
-    return { error: "An unexpected error occurred. Please try again later." };
+    return loginFailureResponse("[LOGIN_ERROR]", error);
   }
 }
 
@@ -129,6 +167,9 @@ export async function loginPlatformAdmin(
     if (!parsed.success) return { error: "Invalid input fields." };
 
     const { email, password } = parsed.data;
+    if (!(await consumeLoginAttempt("platform", email))) {
+      return { error: "Too many sign-in attempts. Try again in 15 minutes." };
+    }
 
     const adminUser = await db.query.platformAdmins.findFirst({
       where: eq(platformAdmins.email, email),
@@ -150,6 +191,7 @@ export async function loginPlatformAdmin(
     };
 
     await createSession(payload);
+    try { await clearLoginAttempts("platform", email); } catch (error) { console.error("Unable to clear platform login throttle:", error); }
 
     return {
       success:    true,
@@ -157,7 +199,6 @@ export async function loginPlatformAdmin(
       restaurantId: null,
     };
   } catch (error) {
-    console.error("[PLATFORM_LOGIN_ERROR]", error);
-    return { error: "An unexpected error occurred. Please try again later." };
+    return loginFailureResponse("[PLATFORM_LOGIN_ERROR]", error);
   }
 }

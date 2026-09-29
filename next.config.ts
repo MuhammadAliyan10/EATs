@@ -1,6 +1,11 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Server Function arguments can contain credentials. Avoid writing them to
+  // development terminal logs during login and other sensitive mutations.
+  logging: {
+    serverFunctions: false,
+  },
   images: {
     remotePatterns: [
       // 1. Your Existing Unsplash Configs

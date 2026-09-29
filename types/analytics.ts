@@ -9,6 +9,8 @@ export interface DashboardKPIs {
   revenueComparison: number; // percentage difference from yesterday
   todayOrdersCount: number;
   pendingOrdersCount: number;
+  overduePendingCount: number;
+  delayedOrdersCount: number;
   averageOrderValue: number;
 }
 

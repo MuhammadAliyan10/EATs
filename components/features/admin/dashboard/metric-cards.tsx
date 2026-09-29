@@ -23,7 +23,7 @@ export function MetricCards({ data }: MetricCardsProps) {
       {/* Today's Revenue — Primary KPI */}
       <Card className="bg-primary text-primary-foreground border-none shadow-md">
         <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
-          <CardTitle className="text-sm font-semibold text-primary-foreground/80">Today's Sales</CardTitle>
+          <CardTitle className="text-sm font-semibold text-primary-foreground/80">Today&apos;s Sales</CardTitle>
           <div className="w-8 h-8 bg-primary-foreground/15 flex items-center justify-center">
             <TrendingUp className="h-4 w-4" />
           </div>
@@ -72,6 +72,8 @@ export function MetricCards({ data }: MetricCardsProps) {
         </CardHeader>
         <CardContent>
           <div className="text-3xl font-black tracking-tight">{data.pendingOrdersCount}</div>
+          {data.overduePendingCount > 0 && <p className="mt-1 text-xs font-semibold text-red-600">{data.overduePendingCount} pending over 5 minutes</p>}
+          {data.delayedOrdersCount > 0 && <p className="mt-1 text-xs font-semibold text-orange-600">{data.delayedOrdersCount} delayed order(s)</p>}
           {data.pendingOrdersCount > 0 ? (
             <Link href="/admin/orders" className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400 mt-2 hover:underline">
               View kitchen board <ArrowRight className="h-3 w-3" />

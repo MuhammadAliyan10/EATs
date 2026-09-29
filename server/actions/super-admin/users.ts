@@ -1,15 +1,27 @@
 "use server";
 
 import { db } from "@/database/db";
-import { getSession, createSession, signToken } from "@/lib/auth/session";
-import { users, restaurants } from "@/database/schema";
-import { eq, ilike, or, and, desc, count, sql, isNull, isNotNull } from "drizzle-orm";
+import { getSession, signToken, verifyToken } from "@/lib/auth/session";
+import { users, restaurants, platformAdmins, activityLog } from "@/database/schema";
+import { eq, ilike, or, and, desc, count, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
 import { redirect } from "next/navigation";
 import type { SessionPayload } from "@/lib/auth/session";
 import { cookies } from "next/headers";
 import { alias } from "drizzle-orm/pg-core";
+import { z } from "zod";
+
+const userRoleSchema = z.enum(["admin", "manager", "kitchen", "waiter", "rider", "customer"]);
+const userIdSchema = z.string().uuid();
+const createAdminUserSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().email().max(255),
+  phone: z.string().trim().min(7).max(20),
+  password: z.string().min(12).max(200),
+  restaurantId: z.string().uuid(),
+  role: z.enum(["admin", "manager"]),
+});
 
 async function checkGodMode() {
   const session = await getSession();
@@ -17,6 +29,17 @@ async function checkGodMode() {
     throw new Error("Unauthorized: God Mode Required");
   }
   return session;
+}
+
+async function logPlatformAction(action: string, targetType: string, targetId: string, metadata: Record<string, string | null> = {}) {
+  const actor = await checkGodMode();
+  await db.insert(activityLog).values({
+    userId: null,
+    action,
+    targetType,
+    targetId,
+    metadata: { ...metadata, actorPlatformAdminId: actor.id },
+  });
 }
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -54,7 +77,14 @@ export async function getGlobalUsers(opts: {
 }) {
   await checkGodMode();
 
-  const { search = "", roleFilter = "all", tenantFilter = "all", page = 1, pageSize = 20 } = opts;
+  const parsed = z.object({
+    search: z.string().max(120).optional(),
+    roleFilter: z.union([userRoleSchema, z.literal("all")]).optional(),
+    tenantFilter: z.union([z.string().uuid(), z.literal("all")]).optional(),
+    page: z.number().int().min(1).max(100_000).optional(),
+    pageSize: z.number().int().min(1).max(100).optional(),
+  }).parse(opts);
+  const { search = "", roleFilter = "all", tenantFilter = "all", page = 1, pageSize = 20 } = parsed;
 
   // Build where conditions dynamically
   const conditions = [];
@@ -69,7 +99,7 @@ export async function getGlobalUsers(opts: {
   }
 
   if (roleFilter !== "all") {
-    conditions.push(eq(users.role, roleFilter as any));
+    conditions.push(eq(users.role, roleFilter));
   }
 
   if (tenantFilter !== "all") {
@@ -127,28 +157,28 @@ export async function getAllRestaurantsForSelect() {
 
 export async function createAdminUser(input: CreateAdminUserInput) {
   await checkGodMode();
+  const parsed = createAdminUserSchema.parse(input);
 
-  if (!input.restaurantId) {
-    throw new Error("You must select a restaurant. There can only be one Super Admin.");
-  }
+  const restaurant = await db.query.restaurants.findFirst({ where: eq(restaurants.id, parsed.restaurantId), columns: { id: true, isActive: true } });
+  if (!restaurant?.isActive) throw new Error("Select an active restaurant before creating its administrator.");
 
   const existing = await db.query.users.findFirst({
-    where: or(eq(users.phone, input.phone), eq(users.email, input.email)),
+    where: or(eq(users.phone, parsed.phone), eq(users.email, parsed.email)),
   });
 
   if (existing) {
     throw new Error(`A user with this phone or email already exists (ID: ${existing.id})`);
   }
 
-  const passwordHash = await hash(input.password, 12);
+  const passwordHash = await hash(parsed.password, 12);
 
   const [newUser] = await db.insert(users).values({
-    name:           input.name,
-    email:          input.email,
-    phone:          input.phone,
+    name:           parsed.name,
+    email:          parsed.email,
+    phone:          parsed.phone,
     passwordHash,
-    role:           input.role,
-    restaurantId:   input.restaurantId,
+    role:           parsed.role,
+    restaurantId:   parsed.restaurantId,
     isActive:       true,
     sessionVersion: 1,
   }).returning();
@@ -159,6 +189,8 @@ export async function createAdminUser(input: CreateAdminUserInput) {
 
 export async function toggleUserActive(userId: string, isActive: boolean) {
   await checkGodMode();
+  userIdSchema.parse(userId);
+  z.boolean().parse(isActive);
 
   const target = await db.query.users.findFirst({ where: eq(users.id, userId) });
   if (!target) throw new Error("User not found");
@@ -167,17 +199,9 @@ export async function toggleUserActive(userId: string, isActive: boolean) {
   }
 
   await db.update(users)
-    .set({ isActive, sessionVersion: isActive ? undefined : users.sessionVersion })
+    .set({ isActive, sessionVersion: sql`${users.sessionVersion} + 1` })
     .where(eq(users.id, userId));
-
-  if (!isActive) {
-    const current = await db.query.users.findFirst({ where: eq(users.id, userId) });
-    if (current) {
-      await db.update(users)
-        .set({ sessionVersion: (current.sessionVersion ?? 0) + 1 })
-        .where(eq(users.id, userId));
-    }
-  }
+  await logPlatformAction(isActive ? "platform.user.activated" : "platform.user.suspended", "user", userId, { restaurantId: target.restaurantId });
 
   revalidatePath("/super-admin/users");
   return { success: true };
@@ -185,26 +209,25 @@ export async function toggleUserActive(userId: string, isActive: boolean) {
 
 export async function updateUserRole(userId: string, role: string) {
   await checkGodMode();
+  userIdSchema.parse(userId);
+  const parsedRole = userRoleSchema.parse(role);
 
   const target = await db.query.users.findFirst({ where: eq(users.id, userId) });
   if (!target) throw new Error("User not found");
   if (target.role === "admin" && target.restaurantId === null) {
     throw new Error("Cannot change role of a super-admin user.");
   }
+  if ((parsedRole === "admin" || parsedRole === "manager") && !target.restaurantId) {
+    throw new Error("Tenant administrator roles require a restaurant assignment.");
+  }
 
   await db.update(users)
     .set({
-      role: role as any,
-      sessionVersion: users.sessionVersion,
+      role: parsedRole,
+      sessionVersion: sql`${users.sessionVersion} + 1`,
     })
     .where(eq(users.id, userId));
-
-  const current = await db.query.users.findFirst({ where: eq(users.id, userId) });
-  if (current) {
-    await db.update(users)
-      .set({ sessionVersion: (current.sessionVersion ?? 0) + 1 })
-      .where(eq(users.id, userId));
-  }
+  await logPlatformAction("platform.user.role_changed", "user", userId, { fromRole: target.role, toRole: parsedRole, restaurantId: target.restaurantId });
 
   revalidatePath("/super-admin/users");
   return { success: true };
@@ -212,6 +235,7 @@ export async function updateUserRole(userId: string, role: string) {
 
 export async function revokeAllSessions(userId: string) {
   await checkGodMode();
+  userIdSchema.parse(userId);
 
   const current = await db.query.users.findFirst({ where: eq(users.id, userId) });
   if (!current) throw new Error("User not found");
@@ -226,6 +250,7 @@ export async function revokeAllSessions(userId: string) {
 
 export async function deleteUser(userId: string) {
   await checkGodMode();
+  userIdSchema.parse(userId);
 
   const target = await db.query.users.findFirst({ where: eq(users.id, userId) });
   if (!target) throw new Error("User not found");
@@ -233,15 +258,18 @@ export async function deleteUser(userId: string) {
     throw new Error("Cannot delete a super-admin user.");
   }
 
-  await db.delete(users).where(eq(users.id, userId));
+  await db.update(users).set({ isActive: false, sessionVersion: sql`${users.sessionVersion} + 1` }).where(eq(users.id, userId));
+  await logPlatformAction("platform.user.deactivated", "user", userId, { restaurantId: target.restaurantId });
   revalidatePath("/super-admin/users");
   return { success: true };
 }
 
 // ─── Impersonation ────────────────────────────────────────────────────────────
 
-export async function impersonateTenantAdmin(restaurantId: string) {
+export async function impersonateTenantAdmin(restaurantId: string, reason: string) {
   const callerSession = await checkGodMode();
+  userIdSchema.parse(restaurantId);
+  const normalizedReason = z.string().trim().min(8).max(500).parse(reason);
 
   const adminUser = await db.query.users.findFirst({
     where: and(
@@ -252,6 +280,7 @@ export async function impersonateTenantAdmin(restaurantId: string) {
   });
 
   if (!adminUser) throw new Error("No active admin user found for this restaurant.");
+  await logPlatformAction("platform.impersonation.started", "restaurant", restaurantId, { reason: normalizedReason, targetAdminId: adminUser.id });
 
   const impersonationPayload: SessionPayload = {
     id:             adminUser.id,
@@ -287,9 +316,26 @@ export async function impersonateTenantAdmin(restaurantId: string) {
 export async function exitImpersonation() {
   const cookieStore = await cookies();
   const returnToken = cookieStore.get("cc_impersonation_return")?.value;
-  if (returnToken) {
-    cookieStore.set("cc_session", returnToken, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 7 * 24 * 60 * 60 });
+  const session = returnToken ? await verifyToken(returnToken) : null;
+  if (!returnToken || !session || session.role !== "super-admin") {
+    cookieStore.delete("cc_session");
     cookieStore.delete("cc_impersonation_return");
+    throw new Error("The original platform admin session is no longer valid. Please sign in again.");
   }
+  const platformAdmin = await db.query.platformAdmins.findFirst({ where: eq(platformAdmins.id, session.id), columns: { isActive: true, sessionVersion: true } });
+  if (!platformAdmin?.isActive || platformAdmin.sessionVersion !== session.sessionVersion) {
+    cookieStore.delete("cc_session");
+    cookieStore.delete("cc_impersonation_return");
+    throw new Error("The original platform admin session is no longer valid. Please sign in again.");
+  }
+  await db.insert(activityLog).values({
+    userId: null,
+    action: "platform.impersonation.ended",
+    targetType: "platform_admin",
+    targetId: session.id,
+    metadata: { actorPlatformAdminId: session.id },
+  });
+  cookieStore.set("cc_session", returnToken, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: 7 * 24 * 60 * 60 });
+  cookieStore.delete("cc_impersonation_return");
   return { redirectTo: "/super-admin/restaurants" };
 }

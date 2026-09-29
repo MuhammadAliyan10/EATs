@@ -4,12 +4,12 @@ import { db } from "@/database/db";
 import { categories, menuItems } from "@/database/schema";
 import { eq, asc, sql, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import type { CategoryFormValues } from "@/lib/validations/category";
+import { categorySchema, type CategoryFormValues } from "@/lib/validations/category";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
 
 export async function getCategoriesWithItemCount() {
-  const session = await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const result = await db
@@ -37,9 +37,12 @@ export async function getCategoriesWithItemCount() {
 }
 
 export async function upsertCategory(data: CategoryFormValues, categoryId?: string) {
-  const session = await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", categoryId ? "update" : "create");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
+    const parsed = categorySchema.safeParse(data);
+    if (!parsed.success) return { success: false, error: "Invalid category details." };
+    data = parsed.data;
     // Check if slug exists
     const existingSlug = await db
       .select({ id: categories.id })
@@ -98,7 +101,7 @@ export async function toggleCategoryStatus(categoryId: string, isActive: boolean
 }
 
 export async function deleteCategory(categoryId: string) {
-  const session = await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", "delete");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Check for linked items

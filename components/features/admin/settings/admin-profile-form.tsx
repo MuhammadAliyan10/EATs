@@ -66,7 +66,7 @@ export function AdminProfileForm({ initialData }: Props) {
       const compressedFile = await imageCompression(file, options);
       
       toast.loading("Preparing upload...", { id: "upload-dp" });
-      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size);
+      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "profile");
       
       toast.loading("Uploading...", { id: "upload-dp" });
       const uploadRes = await fetch(presignedUrl, {

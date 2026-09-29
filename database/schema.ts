@@ -12,11 +12,13 @@ import {
   index,
   real,
   unique,
+  primaryKey,
   check,
   numeric,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { relations } from "drizzle-orm";
+import { DEFAULT_RBAC_MATRIX, type RBACMatrix } from "@/lib/auth/rbac";
 
 // -----------------------------------------------------------------------------
 // Platform-level Enums
@@ -240,6 +242,14 @@ export const platformAdmins = pgTable("platform_admins", {
   updatedAt:      timestamp("updated_at").defaultNow().notNull(),
 });
 
+// Persistent fixed-window counters used to throttle credential guessing across
+// serverless instances. Entries are periodically pruned after their windows end.
+export const authRateLimits = pgTable("auth_rate_limits", {
+  key:             varchar("key", { length: 64 }).primaryKey(),
+  windowStartedAt: timestamp("window_started_at", { withTimezone: true }).defaultNow().notNull(),
+  attemptCount:    integer("attempt_count").default(0).notNull(),
+});
+
 // Granular permission flags per manager (admin has all, kitchen/waiter/rider have none)
 export const staffPermissions = pgTable("staff_permissions", {
   id:                    uuid("id").defaultRandom().primaryKey(),
@@ -247,7 +257,7 @@ export const staffPermissions = pgTable("staff_permissions", {
     .references(() => users.id, { onDelete: "cascade" })
     .notNull()
     .unique(),
-  permissions:           jsonb("permissions").$type<any>().notNull().default({}),
+  permissions:           jsonb("permissions").$type<RBACMatrix>().notNull().default(DEFAULT_RBAC_MATRIX),
   maxDiscountPercentage: integer("max_discount_percentage").default(0).notNull(),
   updatedAt:             timestamp("updated_at").defaultNow(),
 });
@@ -611,12 +621,23 @@ export const orderItems = pgTable(
 );
 export const storeSettings = pgTable("store_settings", {
   key:          varchar("key", { length: 100 }).primaryKey(),
-  // Tenant key — enforced NOT NULL after Classy Crave seed backfill
   restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
   value:        text("value").notNull(),
   updatedAt:    timestamp("updated_at").defaultNow(),
 }, (table) => ({
   tenantIdx:    index("store_settings_tenant_idx").on(table.restaurantId),
+}));
+
+// Tenant-scoped application settings are kept separate from legacy integration
+// settings so existing WhatsApp configuration keeps its original key semantics.
+export const tenantSettings = pgTable("tenant_settings", {
+  key:          varchar("key", { length: 100 }).notNull(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
+  value:        text("value").notNull(),
+  updatedAt:    timestamp("updated_at").defaultNow(),
+}, (table) => ({
+  pk:        primaryKey({ columns: [table.restaurantId, table.key] }),
+  tenantIdx: index("tenant_settings_tenant_idx").on(table.restaurantId),
 }));
 
 export const platformSettings = pgTable("platform_settings", {
@@ -633,6 +654,8 @@ export const reviews = pgTable("reviews", {
   customerName: varchar("customer_name", { length: 120 }).notNull(),
   rating:       integer("rating").notNull(),
   comment:      text("comment"),
+  adminResponse: text("admin_response"),
+  respondedAt:   timestamp("responded_at"),
   createdAt:    timestamp("created_at").defaultNow(),
 });
 

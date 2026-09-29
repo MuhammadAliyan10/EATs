@@ -6,6 +6,7 @@ import { ReceiptBuilderClient } from "./receipt-builder-client";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export const metadata = { title: "Receipt Builder | CMS" };
+export const dynamic = "force-dynamic";
 
 async function ReceiptBuilderPage() {
   const { data, restaurant } = await getReceiptSettings();

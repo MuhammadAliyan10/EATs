@@ -3,7 +3,6 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getRestaurants, toggleRestaurantStatus, bulkToggleRestaurants } from "@/server/actions/super-admin/restaurants";
-import { impersonateTenantAdmin } from "@/server/actions/super-admin/users";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,11 +10,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { RestaurantDialog } from "./restaurant-dialog";
 import { TenantOnboardingWizard } from "@/components/features/super-admin/tenant-onboarding-wizard";
+import { ImpersonationReasonDialog } from "@/components/features/super-admin/impersonation-reason-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import { Search, MoreHorizontal, Edit, CheckCircle2, XCircle, UserPlus2, LogIn } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
-import { useRouter } from "next/navigation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,12 +25,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 export function RestaurantsClient() {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [onboardWizardOpen, setOnboardWizardOpen] = useState(false);
+  const [impersonationTarget, setImpersonationTarget] = useState<{ id: string; name: string } | null>(null);
   const itemsPerPage = 10;
 
   const { data: restaurants = [], isLoading } = useQuery({
@@ -46,7 +45,7 @@ export function RestaurantsClient() {
       queryClient.invalidateQueries({ queryKey: ["super-admin", "restaurants"] });
       toast.success("Status updated");
     },
-    onError: (err: any) => toast.error(err.message || "Failed to update status")
+    onError: (err: unknown) => toast.error(err instanceof Error ? err.message : "Failed to update status")
   });
 
   const bulkToggleMutation = useMutation({
@@ -56,7 +55,7 @@ export function RestaurantsClient() {
       setSelectedIds(new Set());
       toast.success("Bulk status updated");
     },
-    onError: (err: any) => toast.error(err.message || "Failed to bulk update")
+    onError: (err: unknown) => toast.error(err instanceof Error ? err.message : "Failed to bulk update")
   });
 
   // Filtering
@@ -211,16 +210,7 @@ export function RestaurantsClient() {
                         <DropdownMenuContent align="end">
                           <DropdownMenuLabel>Actions</DropdownMenuLabel>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              impersonateTenantAdmin(restaurant.id)
-                                .then(({ redirectTo }) => {
-                                  toast.success("Impersonation active.");
-                                  router.push(redirectTo);
-                                })
-                                .catch(e => toast.error(e instanceof Error ? e.message : "Failed"));
-                            }}
-                          >
+                          <DropdownMenuItem onSelect={() => setImpersonationTarget({ id: restaurant.id, name: restaurant.name })}>
                             <LogIn className="mr-2 h-4 w-4 text-indigo-500" /> Login as Tenant
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
@@ -280,6 +270,7 @@ export function RestaurantsClient() {
         open={onboardWizardOpen}
         onClose={() => setOnboardWizardOpen(false)}
       />
+      <ImpersonationReasonDialog restaurantId={impersonationTarget?.id ?? null} restaurantName={impersonationTarget?.name ?? "the selected restaurant"} open={Boolean(impersonationTarget)} onOpenChange={(open) => { if (!open) setImpersonationTarget(null); }} />
     </div>
   );
 }

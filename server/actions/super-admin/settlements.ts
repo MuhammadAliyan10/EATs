@@ -2,15 +2,17 @@
 
 import { db } from "@/database/db";
 import { getSession } from "@/lib/auth/session";
-import { restaurants, tenantBillingLedger, orders } from "@/database/schema";
+import { restaurants, tenantBillingLedger, orders, activityLog } from "@/database/schema";
 import { eq, desc, and, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 async function checkGodMode() {
   const session = await getSession();
   if (!session || session.role !== "super-admin") {
     throw new Error("Unauthorized: God Mode Required");
   }
+  return session;
 }
 
 export async function getTenantBalances() {
@@ -56,33 +58,36 @@ export async function getTenantBalances() {
 }
 
 export async function settleTenantBalance(restaurantId: string, amountToSettle: number, notes: string) {
-  await checkGodMode();
+  const actor = await checkGodMode();
 
-  if (amountToSettle <= 0) {
-    throw new Error("Settlement amount must be positive.");
-  }
+  const parsed = z.object({ restaurantId: z.string().uuid(), amount: z.number().int().positive().max(100_000_000), notes: z.string().trim().max(1000) }).parse({ restaurantId, amount: amountToSettle, notes });
 
-  // Get current restaurant
-  const restaurant = await db.query.restaurants.findFirst({
-    where: eq(restaurants.id, restaurantId),
+  const newBalance = await db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`settlement:${parsed.restaurantId}`}))`);
+    const [restaurant] = await tx.select({ currentBalance: restaurants.currentBalance })
+      .from(restaurants)
+      .where(eq(restaurants.id, parsed.restaurantId))
+      .limit(1);
+    if (!restaurant) throw new Error("Restaurant not found");
+    const balance = restaurant.currentBalance + parsed.amount;
+    if (!Number.isSafeInteger(balance) || balance > 2_147_483_647) throw new Error("Settlement would exceed the supported balance range.");
+    await tx.insert(tenantBillingLedger).values({
+      restaurantId: parsed.restaurantId,
+      entryType: "settlement",
+      amount: parsed.amount,
+      balanceAfter: balance,
+      description: `Settlement: ${parsed.notes || "No note provided"}`,
+    });
+    await tx.update(restaurants).set({ currentBalance: balance }).where(eq(restaurants.id, parsed.restaurantId));
+    await tx.insert(activityLog).values({
+      userId: null,
+      action: "platform.tenant.settlement_recorded",
+      targetType: "restaurant",
+      targetId: parsed.restaurantId,
+      metadata: { actorPlatformAdminId: actor.id, amount: parsed.amount, note: parsed.notes },
+    });
+    return balance;
   });
-
-  if (!restaurant) throw new Error("Restaurant not found");
-
-  const newBalance = restaurant.currentBalance + amountToSettle;
-
-  // Insert ledger entry for the settlement
-  await db.insert(tenantBillingLedger).values({
-    restaurantId,
-    amount: amountToSettle,
-    balanceAfter: newBalance,
-    description: `Settlement: ${notes}`,
-  });
-
-  // Update restaurant balance
-  await db.update(restaurants)
-    .set({ currentBalance: newBalance })
-    .where(eq(restaurants.id, restaurantId));
 
   revalidatePath("/super-admin/finance/settlements");
   return { success: true, newBalance };

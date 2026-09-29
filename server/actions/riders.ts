@@ -3,12 +3,14 @@
 import { db } from "@/database/db";
 import { users, riderProfiles } from "@/database/schema";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, and } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
+import { getDatabaseErrorDetails } from "@/lib/db-error";
 
 export async function getRiders() {
-  await requireManagerPermission("staff", "update");
+  const session = await requireManagerPermission("staff", "read");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // We need to fetch riders and left join their orders to sum pending cash
     // For simplicity, we can fetch riders and then fetch their pending cash in a separate query,
@@ -28,24 +30,28 @@ export async function getRiders() {
       })
       .from(users)
       .leftJoin(riderProfiles, eq(users.id, riderProfiles.userId))
-      .where(eq(users.role, "rider"));
+      .where(and(eq(users.role, "rider"), eq(users.restaurantId, session.restaurantId)));
 
     // Fetch pending cash for each rider
     const pendingCashQuery = await db.execute(sql`
       SELECT rider_id, SUM(total_amount) as pending_cash 
       FROM orders 
-      WHERE payment_status = 'collected_by_rider' AND rider_id IS NOT NULL 
+      WHERE restaurant_id = ${session.restaurantId} AND payment_status = 'collected_by_rider' AND rider_id IS NOT NULL
       GROUP BY rider_id
     `);
 
-    const pendingCashMap = pendingCashQuery.rows.reduce((acc: any, row: any) => {
-      acc[row.rider_id] = parseFloat(row.pending_cash) || 0;
-      return acc;
-    }, {});
+    const pendingCashMap = new Map<string, number>();
+    for (const row of pendingCashQuery.rows) {
+      const riderId = row.rider_id;
+      const pendingCash = Number(row.pending_cash);
+      if (typeof riderId === "string" && Number.isFinite(pendingCash)) {
+        pendingCashMap.set(riderId, pendingCash);
+      }
+    }
 
     const data = ridersData.map(rider => ({
       ...rider,
-      pendingCash: pendingCashMap[rider.id] || 0,
+      pendingCash: pendingCashMap.get(rider.id) ?? 0,
     }));
 
     return { success: true, data };
@@ -56,12 +62,13 @@ export async function getRiders() {
 }
 
 export async function settleRiderCash(riderUserId: string) {
-  await requireManagerPermission("finance", "read");
+  const session = await requireManagerPermission("finance", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     await db.execute(sql`
       UPDATE orders 
       SET payment_status = 'paid', updated_at = NOW() 
-      WHERE rider_id = ${riderUserId} AND payment_status = 'collected_by_rider'
+      WHERE restaurant_id = ${session.restaurantId} AND rider_id = ${riderUserId} AND payment_status = 'collected_by_rider'
     `);
     
     revalidatePath("/admin/riders");
@@ -73,8 +80,11 @@ export async function settleRiderCash(riderUserId: string) {
 }
 
 export async function updateRiderStatus(userId: string, status: "available" | "busy" | "offline") {
-  await requireManagerPermission("staff", "update");
+  const session = await requireManagerPermission("staff", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
+    const target = await db.query.users.findFirst({ where: and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider")), columns: { id: true } });
+    if (!target) return { success: false, error: "Rider not found." };
     await db
       .insert(riderProfiles)
       .values({
@@ -95,9 +105,13 @@ export async function updateRiderStatus(userId: string, status: "available" | "b
 }
 
 export async function toggleRiderActive(userId: string, isActive: boolean) {
-  await requireManagerPermission("staff", "update");
+  const session = await requireManagerPermission("staff", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    await db.update(users).set({ isActive }).where(eq(users.id, userId));
+    const result = await db.update(users).set({ isActive, sessionVersion: sql`${users.sessionVersion} + 1` })
+      .where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider")))
+      .returning({ id: users.id });
+    if (!result.length) return { success: false, error: "Rider not found." };
     revalidatePath("/admin/riders");
     return { success: true };
   } catch (error) {
@@ -114,7 +128,7 @@ export async function createRider(data: {
   vehiclePlate: string;
   password?: string;
 }) {
-  const session = await requireManagerPermission("staff", "update");
+  const session = await requireManagerPermission("staff", "create");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     // Pre-check for both phone and email before hitting DB constraints
@@ -150,12 +164,13 @@ export async function createRider(data: {
 
     revalidatePath("/admin/riders");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Failed to create rider:", error);
     // Catch any race-condition duplicate that slipped through the pre-check
-    const isDuplicate = error?.code === "23505" || error?.cause?.code === "23505" || error?.message?.includes("duplicate key");
+    const databaseError = getDatabaseErrorDetails(error);
+    const isDuplicate = databaseError.code === "23505" || databaseError.message?.includes("duplicate key");
     if (isDuplicate) {
-      const detail: string = error?.detail ?? error?.cause?.detail ?? "";
+      const detail = databaseError.detail ?? "";
       if (detail.includes("email")) return { success: false, error: "A user with this email address already exists." };
       if (detail.includes("phone")) return { success: false, error: "A user with this phone number already exists." };
       return { success: false, error: "A rider with this phone or email already exists." };

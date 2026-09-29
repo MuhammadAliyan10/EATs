@@ -4,7 +4,7 @@ import { db } from "@/database/db";
 import { inventoryItems } from "@/database/schema";
 import { eq, asc, sql, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import type { InventoryItemFormValues, StockAdjustmentFormValues } from "@/lib/validations/inventory";
+import { inventoryItemSchema, stockAdjustmentSchema, type InventoryItemFormValues, type StockAdjustmentFormValues } from "@/lib/validations/inventory";
 import { requireManagerPermission } from "@/lib/auth/session";
 
 export async function getInventoryItems() {
@@ -24,8 +24,11 @@ export async function getInventoryItems() {
 }
 
 export async function upsertInventoryItem(data: InventoryItemFormValues, itemId?: string) {
-  const session = await requireManagerPermission("inventory", "read");
+  const session = await requireManagerPermission("inventory", itemId ? "update" : "create");
   try {
+    const parsed = inventoryItemSchema.safeParse(data);
+    if (!parsed.success) return { success: false, error: "Invalid inventory details." };
+    data = parsed.data;
     if (itemId) {
       await db.update(inventoryItems)
         .set({
@@ -61,8 +64,11 @@ export async function upsertInventoryItem(data: InventoryItemFormValues, itemId?
 }
 
 export async function adjustStockQuantity(data: StockAdjustmentFormValues) {
-  const session = await requireManagerPermission("inventory", "read");
+  const session = await requireManagerPermission("inventory", "update");
   try {
+    const parsed = stockAdjustmentSchema.safeParse(data);
+    if (!parsed.success) return { success: false, error: "Invalid stock adjustment." };
+    data = parsed.data;
     let updateSql;
     
     if (data.adjustmentType === "add") {
@@ -74,9 +80,11 @@ export async function adjustStockQuantity(data: StockAdjustmentFormValues) {
     }
 
     if (updateSql) {
-      await db.update(inventoryItems)
+      const updated = await db.update(inventoryItems)
         .set({ stockQuantity: updateSql })
-        .where(and(eq(inventoryItems.id, data.inventoryItemId), eq(inventoryItems.restaurantId, session.restaurantId!)));
+        .where(and(eq(inventoryItems.id, data.inventoryItemId), eq(inventoryItems.restaurantId, session.restaurantId!)))
+        .returning({ id: inventoryItems.id });
+      if (!updated.length) return { success: false, error: "Inventory item not found." };
         
       // Optionally log notes here if you add an audit_log table
       // if (data.notes) { ... }
@@ -92,9 +100,10 @@ export async function adjustStockQuantity(data: StockAdjustmentFormValues) {
 }
 
 export async function deleteInventoryItem(itemId: string) {
-  const session = await requireManagerPermission("inventory", "read");
+  const session = await requireManagerPermission("inventory", "delete");
   try {
-    await db.delete(inventoryItems).where(and(eq(inventoryItems.id, itemId), eq(inventoryItems.restaurantId, session.restaurantId!)));
+    const deleted = await db.delete(inventoryItems).where(and(eq(inventoryItems.id, itemId), eq(inventoryItems.restaurantId, session.restaurantId!))).returning({ id: inventoryItems.id });
+    if (!deleted.length) return { success: false, error: "Inventory item not found." };
     
     revalidatePath("/admin/inventory");
     revalidatePath("/admin/dashboard");

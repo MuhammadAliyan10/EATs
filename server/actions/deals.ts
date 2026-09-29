@@ -4,7 +4,7 @@ import { db } from "@/database/db";
 import { deals, dealSlots } from "@/database/schema";
 import { eq, and, gte, or, isNull } from "drizzle-orm";
 import { revalidatePath, unstable_cache } from "next/cache";
-import { requireAdmin, getSession } from "@/lib/auth/session";
+import { requireManagerPermission, getSession } from "@/lib/auth/session";
 import { deleteImageFromR2 } from "@/lib/s3";
 
 const getCachedDeals = (restaurantId: string) => unstable_cache(
@@ -62,7 +62,7 @@ export async function getPublicDeals(tenantId?: string) {
 
 export async function getAllDeals() {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("menu", "read");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
     const allDeals = await db.query.deals.findMany({
@@ -110,7 +110,7 @@ export async function createDeal(data: {
   isActive?: boolean;
 }) {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("menu", "create");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
     const result = await db.transaction(async (tx) => {
@@ -184,7 +184,7 @@ export async function updateDeal(
   }>
 ) {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("menu", "update");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
     const result = await db.transaction(async (tx) => {
@@ -236,7 +236,7 @@ export async function updateDeal(
 
 export async function deleteDeal(id: string) {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("menu", "delete");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
     // Soft Delete

@@ -10,9 +10,9 @@ import {
   updateUserRole,
   revokeAllSessions,
   deleteUser,
-  impersonateTenantAdmin,
   type GlobalUser,
 } from "@/server/actions/super-admin/users";
+import { ImpersonationReasonDialog } from "@/components/features/super-admin/impersonation-reason-dialog";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,7 +52,6 @@ import {
   MoreHorizontal, UserPlus, Search, Users, ShieldCheck, ShieldOff,
   RefreshCw, Trash2, LogIn, Crown, UserX, UserCheck, Filter, ChevronLeft, ChevronRight,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -73,7 +72,7 @@ const createUserSchema = z.object({
   name:         z.string().min(2, "Name must be at least 2 characters"),
   email:        z.string().email("Invalid email"),
   phone:        z.string().min(7, "Phone must be at least 7 digits"),
-  password:     z.string().min(8, "Password must be at least 8 characters"),
+  password:     z.string().min(12, "Password must be at least 12 characters"),
   restaurantId: z.string().min(1, "Select a restaurant"),
   role:         z.enum(["admin", "manager"]),
 });
@@ -83,13 +82,13 @@ type CreateUserFormValues = z.infer<typeof createUserSchema>;
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function UsersClient() {
-  const router = useRouter();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [tenantFilter, setTenantFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const [impersonationTarget, setImpersonationTarget] = useState<{ id: string; name: string } | null>(null);
 
   const queryKey = useMemo(
     () => ["super-admin", "global-users", search, roleFilter, tenantFilter, page],
@@ -138,16 +137,7 @@ export function UsersClient() {
 
   const deleteMutation = useMutation({
     mutationFn: (userId: string) => deleteUser(userId),
-    onSuccess: () => { toast.success("User deleted."); invalidate(); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
-  });
-
-  const impersonateMutation = useMutation({
-    mutationFn: (restaurantId: string) => impersonateTenantAdmin(restaurantId),
-    onSuccess: ({ redirectTo }) => {
-      toast.success("Impersonation active. You now appear as this tenant's admin.");
-      router.push(redirectTo);
-    },
+    onSuccess: () => { toast.success("User deactivated and sessions revoked."); invalidate(); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
   });
 
@@ -259,7 +249,7 @@ export function UsersClient() {
                     onChangeRole={(role) => roleChangeMutation.mutate({ userId: user.id, role })}
                     onRevoke={() => revokeMutation.mutate(user.id)}
                     onDelete={() => deleteMutation.mutate(user.id)}
-                    onImpersonate={() => user.restaurantId && impersonateMutation.mutate(user.restaurantId)}
+                    onImpersonate={() => user.restaurantId && setImpersonationTarget({ id: user.restaurantId, name: user.restaurantName ?? "selected restaurant" })}
                   />
                 ))
               )}
@@ -292,6 +282,7 @@ export function UsersClient() {
         restaurants={restaurants ?? []}
         onSuccess={invalidate}
       />
+      <ImpersonationReasonDialog restaurantId={impersonationTarget?.id ?? null} restaurantName={impersonationTarget?.name ?? "the selected restaurant"} open={Boolean(impersonationTarget)} onOpenChange={(open) => { if (!open) setImpersonationTarget(null); }} />
     </div>
   );
 }
@@ -400,7 +391,7 @@ const UserRow = memo(function UserRow({
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={onDelete} className="text-red-600 focus:text-red-600">
                   <Trash2 className="w-4 h-4 mr-2" />
-                  Delete User
+                  Deactivate Account
                 </DropdownMenuItem>
               </>
             )}
@@ -437,7 +428,7 @@ function CreateAdminDialog({
     onError: (e) => toast.error(e instanceof Error ? e.message : "Failed to create user"),
   });
 
-  function onSubmit(values: any) {
+  function onSubmit(values: CreateUserFormValues) {
     mutation.mutate(values);
   }
 
@@ -457,14 +448,14 @@ function CreateAdminDialog({
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <FormField control={form.control as any} name="name" render={({ field }: any) => (
+              <FormField control={form.control} name="name" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Full Name</FormLabel>
                   <FormControl><Input placeholder="Ali Hassan" {...field} /></FormControl>
                   <FormMessage />
                 </FormItem>
               )} />
-              <FormField control={form.control as any} name="phone" render={({ field }: any) => (
+              <FormField control={form.control} name="phone" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Phone</FormLabel>
                   <FormControl><Input placeholder="+923001234567" {...field} /></FormControl>
@@ -472,22 +463,22 @@ function CreateAdminDialog({
                 </FormItem>
               )} />
             </div>
-            <FormField control={form.control as any} name="email" render={({ field }: any) => (
+            <FormField control={form.control} name="email" render={({ field }) => (
               <FormItem>
                 <FormLabel>Email</FormLabel>
                 <FormControl><Input type="email" placeholder="admin@restaurant.com" {...field} /></FormControl>
                 <FormMessage />
               </FormItem>
             )} />
-            <FormField control={form.control as any} name="password" render={({ field }: any) => (
+            <FormField control={form.control} name="password" render={({ field }) => (
               <FormItem>
                 <FormLabel>Temporary Password</FormLabel>
-                <FormControl><Input type="password" placeholder="Min. 8 characters" {...field} /></FormControl>
+                <FormControl><Input type="password" placeholder="Min. 12 characters" {...field} /></FormControl>
                 <FormMessage />
               </FormItem>
             )} />
             <div className="grid grid-cols-2 gap-4">
-              <FormField control={form.control as any} name="restaurantId" render={({ field }: any) => (
+              <FormField control={form.control} name="restaurantId" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Restaurant</FormLabel>
                   <Select onValueChange={field.onChange} value={field.value}>
@@ -501,7 +492,7 @@ function CreateAdminDialog({
                   <FormMessage />
                 </FormItem>
               )} />
-              <FormField control={form.control as any} name="role" render={({ field }: any) => (
+              <FormField control={form.control} name="role" render={({ field }) => (
                 <FormItem>
                   <FormLabel>Role</FormLabel>
                   <Select onValueChange={field.onChange} value={field.value}>

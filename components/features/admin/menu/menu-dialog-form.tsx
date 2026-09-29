@@ -265,7 +265,7 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                                       toast.loading("Preparing upload...", { id: "upload-toast" });
                                       
                                       // 2. Get Presigned URL
-                                      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size);
+                                      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "menu");
                                       
                                       // 3. Upload directly to R2
                                       toast.loading("Uploading image...", { id: "upload-toast" });

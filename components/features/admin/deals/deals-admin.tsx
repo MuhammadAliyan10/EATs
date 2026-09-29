@@ -45,6 +45,32 @@ interface Deal {
   validFrom?: Date | null; validUntil?: Date | null; isActive: boolean; isArchived?: boolean;
 }
 
+interface DealFormSlot {
+  slotName: string;
+  quantity: number | string;
+  menuItemId?: string | null;
+  categoryId?: string | null;
+  requiredVariantName?: string | null;
+  isTextOnly: boolean;
+  fallbackDisplayName?: string | null;
+  fallbackUnitPrice?: number | string | null;
+}
+
+interface DealFormValues {
+  id?: string;
+  name: string;
+  description: string;
+  imageUrl: string;
+  dealType: "combo" | "event";
+  eventLabel: string;
+  originalPrice: number | string;
+  dealPrice: number | string;
+  slots: DealFormSlot[];
+  validFrom?: string;
+  validUntil?: string;
+  isActive: boolean;
+}
+
 export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDeals: Deal[]; menuItems: MenuItem[]; categories: Category[] }) {
   const [deals, setDeals] = useState<Deal[]>(initialDeals);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -55,7 +81,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   const [isUploading, setIsUploading] = useState(false);
   const [isDeleting, setIsDeleting] = useState<string | null>(null);
 
-  const form = useForm<any>({ 
+  const form = useForm<DealFormValues>({
     defaultValues: { 
       name: "", description: "", imageUrl: "", dealType: "combo", 
       eventLabel: "", originalPrice: 0, dealPrice: 0, slots: [], isActive: true 
@@ -72,7 +98,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
     if (watchedSlots && Array.isArray(watchedSlots)) {
       watchedSlots.forEach((slot) => {
         if (!slot) return;
-        const qty = parseInt(slot.quantity) || 1;
+        const qty = Number.parseInt(String(slot.quantity), 10) || 1;
         let maxItemPrice = 0;
         
         // Fixed text slot
@@ -110,7 +136,12 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   
   const openEdit = (deal: Deal) => {
     form.reset({ 
-      ...deal, 
+      ...deal,
+      description: deal.description ?? "",
+      imageUrl: deal.imageUrl ?? "",
+      eventLabel: deal.eventLabel ?? "",
+      validFrom: deal.validFrom?.toISOString(),
+      validUntil: deal.validUntil?.toISOString(),
       originalPrice: deal.originalPrice, 
       dealPrice: deal.dealPrice,
       slots: deal.slots.map(s => ({
@@ -118,7 +149,9 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
         menuItemId: s.menuItemId || "none",
         categoryId: s.categoryId || "none",
         isTextOnly: s.isTextOnly || false,
-        requiredVariantName: s.requiredVariantName || ""
+        requiredVariantName: s.requiredVariantName || "",
+        fallbackDisplayName: s.fallbackDisplayName || "",
+        fallbackUnitPrice: s.fallbackUnitPrice ?? 0,
       }))
     });
     
@@ -131,29 +164,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
     setDialogOpen(true);
   };
 
-  const handleSave = async (data: {
-    id?: string;
-    name: string;
-    description?: string | null;
-    dealType: "combo" | "event";
-    eventLabel?: string | null;
-    imageUrl?: string | null;
-    isActive: boolean;
-    validFrom?: string | null;
-    validUntil?: string | null;
-    originalPrice?: string | number;
-    dealPrice?: string | number;
-    slots: {
-      slotName: string;
-      quantity: string | number;
-      menuItemId?: string | null;
-      categoryId?: string | null;
-      requiredVariantName?: string | null;
-      isTextOnly?: boolean;
-      fallbackDisplayName?: string | null;
-      fallbackUnitPrice?: number | string | null;
-    }[];
-  }) => {
+  const handleSave = async (data: DealFormValues) => {
     setIsSaving(true);
     // Clean up slots before saving
     const cleanSlots = data.slots.map((s) => ({
@@ -222,8 +233,10 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
   };
 
   const watchedType = form.watch("dealType");
-  const currentOriginalPrice = form.watch("originalPrice");
-  const currentDealPrice = form.watch("dealPrice");
+  const currentOriginalPrice = Number(form.watch("originalPrice")) || 0;
+  const currentDealPrice = Number(form.watch("dealPrice")) || 0;
+  const validFrom = form.watch("validFrom");
+  const validUntil = form.watch("validUntil");
   
   const discountPercent = currentOriginalPrice > 0 
     ? Math.round(((currentOriginalPrice - currentDealPrice) / currentOriginalPrice) * 100) 
@@ -382,7 +395,9 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                     
                     <div className="col-span-10 md:col-span-3 space-y-2">
                       <Label className="text-sm font-medium">Type</Label>
-                      <Select value={watchedType} onValueChange={v => form.setValue("dealType", v)}>
+                      <Select value={watchedType} onValueChange={v => {
+                        if (v === "combo" || v === "event") form.setValue("dealType", v);
+                      }}>
                         <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="combo">Combo Package</SelectItem>
@@ -435,7 +450,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                             const compressedFile = await imageCompression(file, options);
                             
                             toast.loading("Preparing upload...", { id: "upload-toast" });
-                            const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size);
+                            const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "menu");
                             
                             toast.loading("Uploading image...", { id: "upload-toast" });
                             const uploadRes = await fetch(presignedUrl, {
@@ -496,13 +511,13 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                             )}
                           >
                             <CalendarIcon className="mr-2 h-4 w-4" />
-                            {form.watch("validFrom") ? format(new Date(form.watch("validFrom")), "PPP") : <span>Pick a date</span>}
+                            {validFrom ? format(new Date(validFrom), "PPP") : <span>Pick a date</span>}
                           </Button>
                         </PopoverTrigger>
                         <PopoverContent className="w-auto p-0">
                           <Calendar
                             mode="single"
-                            selected={form.watch("validFrom") ? new Date(form.watch("validFrom")) : undefined}
+                            selected={validFrom ? new Date(validFrom) : undefined}
                             onSelect={(date) => form.setValue("validFrom", date?.toISOString())}
                           />
                         </PopoverContent>
@@ -520,13 +535,13 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                             )}
                           >
                             <CalendarIcon className="mr-2 h-4 w-4" />
-                            {form.watch("validUntil") ? format(new Date(form.watch("validUntil")), "PPP") : <span>Pick a date</span>}
+                            {validUntil ? format(new Date(validUntil), "PPP") : <span>Pick a date</span>}
                           </Button>
                         </PopoverTrigger>
                         <PopoverContent className="w-auto p-0">
                           <Calendar
                             mode="single"
-                            selected={form.watch("validUntil") ? new Date(form.watch("validUntil")) : undefined}
+                            selected={validUntil ? new Date(validUntil) : undefined}
                             onSelect={(date) => form.setValue("validUntil", date?.toISOString())}
                           />
                         </PopoverContent>
@@ -564,7 +579,7 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                     <div className="text-center py-10 text-muted-foreground bg-muted/10 border border-dashed">
                       <PackageOpen className="w-8 h-8 mx-auto mb-2 opacity-20" />
                       <p className="font-medium text-sm">No slots added yet.</p>
-                      <p className="text-[11px] mt-1 px-4">A Deal requires at least one slot (e.g. "1x Zinger Burger" or "1x Any Medium Pizza").</p>
+                      <p className="text-[11px] mt-1 px-4">A Deal requires at least one slot (for example, 1x Zinger Burger or 1x Any Medium Pizza).</p>
                     </div>
                   ) : (
                     <div className="space-y-3">

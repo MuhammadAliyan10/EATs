@@ -25,7 +25,7 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
     }
 
     // 1.5. Validate Store Status
-    const isStoreOpen = await getStoreStatus();
+    const isStoreOpen = await getStoreStatus(STORE_CONSTANTS.RESTAURANT_ID);
     if (!isStoreOpen) {
       return { success: false, error: "The restaurant is currently closed. We are not accepting new orders at this time." };
     }
@@ -354,4 +354,3 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
     return { success: false, error: "Failed to process order. Please try again." };
   }
 }
-

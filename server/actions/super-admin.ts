@@ -1,9 +1,10 @@
 "use server";
 
 import { db } from "@/database/db";
-import { restaurants, orders, tenantBillingLedger, users } from "@/database/schema";
+import { restaurants, orders, tenantBillingLedger, users, menuItems, tenantSettings } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
-import { eq, sum, lt, desc, gte, count, ne } from "drizzle-orm";
+import { eq, sum, lt, desc, gte, count, ne, and, isNotNull, sql } from "drizzle-orm";
+import { businessHoursSchema } from "@/lib/store-hours";
 
 export async function getDashboardMetrics() {
   const session = await getSession();
@@ -133,4 +134,38 @@ export async function getDashboardMetrics() {
     recentLedger,
     recentOrders,
   };
+}
+
+export async function getTenantReadiness() {
+  const session = await getSession();
+  if (!session || session.role !== "super-admin") throw new Error("Unauthorized: God Mode Required");
+
+  const [tenantRows, adminCounts, menuCounts, hoursRows] = await Promise.all([
+    db.select({ id: restaurants.id, name: restaurants.name, isActive: restaurants.isActive, contactName: restaurants.contactName, contactPhone: restaurants.contactPhone, contactEmail: restaurants.contactEmail }).from(restaurants).orderBy(desc(restaurants.createdAt)),
+    db.select({ tenantId: users.restaurantId, total: sql<number>`count(*)` }).from(users)
+      .where(and(isNotNull(users.restaurantId), eq(users.role, "admin"), eq(users.isActive, true)))
+      .groupBy(users.restaurantId),
+    db.select({ tenantId: menuItems.restaurantId, total: sql<number>`count(*)` }).from(menuItems)
+      .where(eq(menuItems.isArchived, false)).groupBy(menuItems.restaurantId),
+    db.select({ restaurantId: tenantSettings.restaurantId, value: tenantSettings.value }).from(tenantSettings).where(eq(tenantSettings.key, "business_hours")),
+  ]);
+
+  const admins = new Map(adminCounts.map((row) => [row.tenantId, Number(row.total)]));
+  const menus = new Map(menuCounts.map((row) => [row.tenantId, Number(row.total)]));
+  const configuredHours = new Set(hoursRows.flatMap((row) => {
+    try {
+      const hours = businessHoursSchema.safeParse(JSON.parse(row.value));
+      return hours.success && hours.data.enabled ? [row.restaurantId] : [];
+    } catch { return []; }
+  }));
+  const allReadiness = tenantRows.map((tenant) => {
+    const issues: string[] = [];
+    if (tenant.isActive && (admins.get(tenant.id) ?? 0) === 0) issues.push("No active restaurant admin");
+    if (tenant.isActive && (menus.get(tenant.id) ?? 0) === 0) issues.push("Menu is empty");
+    if (tenant.isActive && !configuredHours.has(tenant.id)) issues.push("Business hours not configured");
+    if (tenant.isActive && (!tenant.contactPhone || !tenant.contactName)) issues.push("Restaurant contact is incomplete");
+    return { id: tenant.id, name: tenant.name, isActive: tenant.isActive, issues };
+  }).filter((tenant) => tenant.issues.length > 0 || !tenant.isActive);
+
+  return { tenants: allReadiness.slice(0, 12), attentionCount: allReadiness.filter((tenant) => tenant.isActive && tenant.issues.length > 0).length };
 }

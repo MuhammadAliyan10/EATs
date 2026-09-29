@@ -8,7 +8,7 @@ import { revalidatePath } from "next/cache";
 import { STORE_CONSTANTS } from "@/lib/constants";
 
 export async function getCurrentShift() {
-  const session = await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("finance", "read");
   
   const activeShift = await db.query.registerShifts.findFirst({
     where: and(
@@ -54,44 +54,39 @@ export async function getCurrentShift() {
 }
 
 export async function openShift(startingFloat: number) {
-  const session = await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("finance", "update");
+  if (!Number.isSafeInteger(startingFloat) || startingFloat < 0 || startingFloat > 100_000_000) return { success: false, error: "Invalid starting float." };
 
   try {
     if (!session.restaurantId) throw new Error("No restaurant context");
 
-    const existing = await db.query.registerShifts.findFirst({
-      where: and(
-        eq(registerShifts.restaurantId, session.restaurantId),
-        eq(registerShifts.status, "open"),
-      )
+    const newShift = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`register:${session.restaurantId}`}))`);
+      const existing = await tx.query.registerShifts.findFirst({
+        where: and(eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open")),
+      });
+      if (existing) return null;
+      const [created] = await tx.insert(registerShifts).values({
+        restaurantId: session.restaurantId!, openedById: session.id, startingFloat,
+        expectedCash: startingFloat, status: "open",
+      }).returning();
+      return created;
     });
-
-    if (existing) {
-      throw new Error("A shift is already open. Close it first.");
-    }
-
-    if (!session.restaurantId) throw new Error("No restaurant context");
-
-    const [newShift] = await db.insert(registerShifts).values({
-      restaurantId:  session.restaurantId,
-      openedById:    session.id,
-      startingFloat: startingFloat,
-      expectedCash:  startingFloat,
-      status: "open"
-    }).returning();
+    if (!newShift) return { success: false, error: "A shift is already open. Close it first." };
 
     revalidatePath("/admin/dashboard");
     revalidatePath("/admin/finance");
     return { success: true, data: newShift };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error opening shift:", error);
-    return { success: false, error: error.message || "Failed to open shift" };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to open shift" };
   }
 }
 
 export async function closeShift(shiftId: string, actualCash: number, notes?: string) {
-  const session = await requireManagerPermission("orders", "update");
+  const session = await requireManagerPermission("finance", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  if (!Number.isSafeInteger(actualCash) || actualCash < 0 || actualCash > 100_000_000 || (notes && notes.length > 2000)) return { success: false, error: "Invalid register closing details." };
 
   try {
     const shift = await db.query.registerShifts.findFirst({
@@ -129,8 +124,9 @@ export async function closeShift(shiftId: string, actualCash: number, notes?: st
         notes: notes || null,
         status: "closed"
       })
-      .where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId)))
+      .where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId), eq(registerShifts.status, "open")))
       .returning();
+    if (!closedShift) return { success: false, error: "Shift is no longer open." };
 
     // Fetch Void & Waste stats during this shift for Z-Report
     const voidOrders = await db.query.orders.findMany({
@@ -163,8 +159,8 @@ export async function closeShift(shiftId: string, actualCash: number, notes?: st
         voidCount: voidOrders.length
       } 
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error closing shift:", error);
-    return { success: false, error: error.message || "Failed to close shift" };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to close shift" };
   }
 }

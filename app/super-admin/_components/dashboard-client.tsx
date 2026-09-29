@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { getDashboardMetrics } from "@/server/actions/super-admin";
+import { getDashboardMetrics, getTenantReadiness } from "@/server/actions/super-admin";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,7 @@ import {
   CheckCircle2, XCircle, AlertCircle, Clock, ArrowUpRight,
   ArrowRight, Zap, Package, Activity,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -24,7 +25,7 @@ type DashboardData = Awaited<ReturnType<typeof getDashboardMetrics>>;
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const STATUS_CONFIG: Record<string, { label: string; color: string; icon: any }> = {
+const STATUS_CONFIG: Record<string, { label: string; color: string; icon: LucideIcon }> = {
   pending:    { label: "Pending",    color: "bg-amber-100 text-amber-700 border-amber-200",   icon: Clock },
   preparing:  { label: "Preparing",  color: "bg-blue-100 text-blue-700 border-blue-200",     icon: Package },
   ready:      { label: "Ready",      color: "bg-violet-100 text-violet-700 border-violet-200", icon: Zap },
@@ -47,7 +48,7 @@ function KpiCard({
   title: string;
   value: string;
   sub: string;
-  icon: any;
+  icon: LucideIcon;
   iconColor: string;
   trend?: { value: string; positive: boolean };
 }) {
@@ -83,6 +84,11 @@ export function DashboardClient() {
     queryFn: () => getDashboardMetrics(),
     staleTime: 2 * 60 * 1000,
     refetchInterval: 5 * 60 * 1000,
+  });
+  const readinessQuery = useQuery({
+    queryKey: ["super-admin", "tenant-readiness"],
+    queryFn: () => getTenantReadiness(),
+    staleTime: 5 * 60 * 1000,
   });
 
   if (isLoading || !data) return <DashboardSkeleton />;
@@ -142,6 +148,30 @@ export function DashboardClient() {
           trend={{ value: `+${metrics.ordersYesterday}`, positive: metrics.ordersYesterday > 0 }}
         />
       </div>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-base">Tenant launch readiness</CardTitle>
+            <CardDescription>Active restaurants missing setup needed to take orders reliably.</CardDescription>
+          </div>
+          <Button variant="outline" size="sm" asChild><Link href="/super-admin/restaurants">Review tenants</Link></Button>
+        </CardHeader>
+        <CardContent>
+          {readinessQuery.isLoading ? <div className="space-y-2"><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div> : readinessQuery.data?.tenants.length ? (
+            <div className="space-y-2">
+              {readinessQuery.data.tenants.map((tenant) => <div key={tenant.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+                <span className="font-medium">{tenant.name}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {!tenant.isActive && <Badge variant="secondary">Suspended</Badge>}
+                  {tenant.issues.map((issue) => <Badge key={issue} variant="outline" className="border-amber-400 text-amber-800">{issue}</Badge>)}
+                </div>
+              </div>)}
+              {readinessQuery.data.attentionCount > readinessQuery.data.tenants.length && <p className="pt-2 text-sm text-muted-foreground">Showing {readinessQuery.data.tenants.length} tenant records requiring attention.</p>}
+            </div>
+          ) : <p className="text-sm text-muted-foreground">No setup issues found for active tenants.</p>}
+        </CardContent>
+      </Card>
 
       {/* Second Row: Users + Order Status */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

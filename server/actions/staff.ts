@@ -3,10 +3,13 @@
 import { db } from "@/database/db";
 import { users, staffPermissions } from "@/database/schema";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
-import { eq, inArray, sql, and } from "drizzle-orm";
+import { eq, inArray, sql, and, type SQL } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { DEFAULT_RBAC_MATRIX, RBACMatrixSchema } from "@/lib/auth/rbac";
+import { getDatabaseErrorDetails } from "@/lib/db-error";
+
+type StaffUpdatePayload = Omit<Partial<typeof users.$inferInsert>, "sessionVersion"> & { sessionVersion: SQL };
 
 export type StaffMember = {
   id: string;
@@ -112,6 +115,9 @@ export async function createStaff(data: CreateStaffInput) {
   if (data.role === "admin" && session.role !== "admin") {
     return { success: false, error: "Only an admin can create another admin account." };
   }
+  if (data.role === "manager" && session.role !== "admin") {
+    return { success: false, error: "Only an admin can create manager accounts." };
+  }
 
   try {
     // Pre-check for both phone and email
@@ -160,11 +166,12 @@ export async function createStaff(data: CreateStaffInput) {
 
     revalidatePath("/admin/staff");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Failed to create staff:", error);
-    const isDupe = error?.code === "23505" || error?.cause?.code === "23505" || error?.message?.includes("duplicate key");
+    const details = getDatabaseErrorDetails(error);
+    const isDupe = details.code === "23505" || details.message?.includes("duplicate key") === true;
     if (isDupe) {
-      const detail: string = error?.detail ?? error?.cause?.detail ?? "";
+      const detail = details.detail ?? "";
       if (detail.includes("email")) return { success: false, error: "A user with this email address already exists." };
       return { success: false, error: "A user with this phone or email already exists." };
     }
@@ -175,6 +182,14 @@ export async function createStaff(data: CreateStaffInput) {
 export async function updateStaffPermissions(userId: string, data: CreateStaffInput) {
   const session = await requireManagerPermission("staff", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  const targetBeforeUpdate = await db.query.users.findFirst({
+    where: and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)),
+    columns: { id: true, role: true },
+  });
+  if (!targetBeforeUpdate) return { success: false, error: "User not found." };
+  if (session.role !== "admin" && (data.role === "manager" || targetBeforeUpdate.role === "manager" || targetBeforeUpdate.role === "admin")) {
+    return { success: false, error: "Only an admin can change manager or admin accounts." };
+  }
   // Only admins can promote to or modify another admin
   if (data.role === "admin" && session.role !== "admin") {
     return { success: false, error: "Only an admin can assign the Admin role." };
@@ -182,7 +197,7 @@ export async function updateStaffPermissions(userId: string, data: CreateStaffIn
 
   try {
     await db.transaction(async (tx) => {
-      const updatePayload: Record<string, any> = {
+      const updatePayload: StaffUpdatePayload = {
         name: data.name,
         phone: data.phone,
         email: data.email || null,
@@ -235,11 +250,12 @@ export async function updateStaffPermissions(userId: string, data: CreateStaffIn
 
     revalidatePath("/admin/staff");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Failed to update staff:", error);
-    const isDupe = error?.code === "23505" || error?.cause?.code === "23505" || error?.message?.includes("duplicate key");
+    const details = getDatabaseErrorDetails(error);
+    const isDupe = details.code === "23505" || details.message?.includes("duplicate key") === true;
     if (isDupe) {
-      const detail: string = error?.detail ?? error?.cause?.detail ?? "";
+      const detail = details.detail ?? "";
       if (detail.includes("email")) return { success: false, error: "A user with this email address already exists." };
       return { success: false, error: "A user with this phone or email already exists." };
     }
@@ -264,7 +280,7 @@ export async function repairManagerPermissions() {
     
     // Find all managers
     const managers = await db.query.users.findMany({
-      where: eq(users.role, "manager"),
+      where: and(eq(users.role, "manager"), eq(users.restaurantId, session.restaurantId)),
       with: { staffPermissions: true },
     });
     
@@ -292,7 +308,7 @@ export async function repairManagerPermissions() {
     }
     
     return { success: true, message: `Repaired permissions for ${repaired} managers.` };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Failed to repair manager permissions:", error);
     return { success: false, error: "Failed to repair permissions." };
   }

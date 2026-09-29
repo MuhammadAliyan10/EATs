@@ -1,13 +1,37 @@
 "use server";
 
 import { db } from "@/database/db";
-import { coupons } from "@/database/schema";
-import { eq, and } from "drizzle-orm";
+import { coupons, menuItems } from "@/database/schema";
+import { eq, and, inArray, isNull, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth/session";
+import { requireManagerPermission } from "@/lib/auth/session";
+import { STORE_CONSTANTS } from "@/lib/constants";
+import { z } from "zod";
+import { getDatabaseErrorDetails } from "@/lib/db-error";
+
+const couponInputSchema = z.object({
+  code: z.string().trim().min(2).max(50).regex(/^[A-Za-z0-9_-]+$/),
+  description: z.string().trim().max(255).optional(),
+  discountType: z.enum(["flat", "percent"]),
+  discountValue: z.number().int().positive().max(100_000_000),
+  applicableItemIds: z.array(z.string().uuid()).max(500).optional(),
+  minOrderAmount: z.number().int().nonnegative().max(100_000_000).optional(),
+  maxUses: z.number().int().positive().max(10_000_000).optional(),
+  validFrom: z.date().optional(),
+  validUntil: z.date().optional(),
+  isActive: z.boolean().optional(),
+}).superRefine((value, ctx) => {
+  if (value.discountType === "percent" && value.discountValue > 100) {
+    ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Percentage discount cannot exceed 100." });
+  }
+  if (value.validFrom && value.validUntil && value.validFrom > value.validUntil) {
+    ctx.addIssue({ code: "custom", path: ["validUntil"], message: "End date must be after start date." });
+  }
+});
 
 export interface CouponValidationResult {
   valid: boolean;
+  couponId?: string;
   discountType?: "flat" | "percent";
   discountValue?: number;
   applicableItemIds?: string[] | null;
@@ -23,11 +47,15 @@ export async function validateCoupon(
   orderTotal: number
 ): Promise<CouponValidationResult> {
   try {
+    if (!/^[A-Za-z0-9_-]{2,50}$/.test(code) || !Number.isSafeInteger(orderTotal) || orderTotal < 0 || !STORE_CONSTANTS.RESTAURANT_ID) {
+      return { valid: false, message: "Invalid coupon code" };
+    }
     const coupon = await db.query.coupons.findFirst({
-      where: eq(coupons.code, code.toUpperCase().trim()),
+      where: and(eq(coupons.code, code.toUpperCase().trim()), eq(coupons.restaurantId, STORE_CONSTANTS.RESTAURANT_ID)),
     });
 
     if (!coupon) return { valid: false, message: "Invalid coupon code" };
+    if (coupon.restaurantId !== STORE_CONSTANTS.RESTAURANT_ID) return { valid: false, message: "Invalid coupon code" };
     if (!coupon.isActive) return { valid: false, message: "This coupon is no longer active" };
 
     const now = new Date();
@@ -47,6 +75,7 @@ export async function validateCoupon(
 
     return {
       valid: true,
+      couponId: coupon.id,
       discountType: coupon.discountType as "flat" | "percent",
       discountValue: coupon.discountValue,
       applicableItemIds: coupon.applicableItemIds as string[] | null,
@@ -80,17 +109,19 @@ export async function calculateCouponDiscount(
   }
 }
 
-/** Increments coupon usedCount after successful order */
+/** Records one use after a successful order. The update is atomic and tenant scoped. */
 export async function incrementCouponUsage(code: string) {
+  const restaurantId = STORE_CONSTANTS.RESTAURANT_ID;
+  if (!restaurantId || !/^[A-Za-z0-9_-]{2,50}$/.test(code)) return;
   try {
-    const coupon = await db.query.coupons.findFirst({
-      where: eq(coupons.code, code.toUpperCase().trim()),
-    });
-    if (!coupon) return;
-    await db
-      .update(coupons)
-      .set({ usedCount: coupon.usedCount + 1 })
-      .where(eq(coupons.id, coupon.id));
+    await db.update(coupons)
+      .set({ usedCount: sql`${coupons.usedCount} + 1` })
+      .where(and(
+        eq(coupons.code, code.toUpperCase().trim()),
+        eq(coupons.restaurantId, restaurantId),
+        eq(coupons.isActive, true),
+        or(isNull(coupons.maxUses), sql`${coupons.usedCount} < ${coupons.maxUses}`),
+      ));
   } catch (error) {
     console.error("Failed to increment coupon usage:", error);
   }
@@ -100,7 +131,7 @@ export async function incrementCouponUsage(code: string) {
 
 export async function listCoupons() {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("coupons", "read");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
     const data = await db.query.coupons.findMany({
@@ -127,13 +158,23 @@ export async function createCoupon(data: {
   isActive?: boolean;
 }) {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("coupons", "create");
     if (!session.restaurantId) throw new Error("No restaurant context");
+
+    const parsed = couponInputSchema.safeParse(data);
+    if (!parsed.success) return { success: false, error: "Invalid coupon details." };
+    if (parsed.data.applicableItemIds?.length) {
+      const ownedItems = await db.select({ id: menuItems.id }).from(menuItems).where(and(
+        eq(menuItems.restaurantId, session.restaurantId),
+        inArray(menuItems.id, parsed.data.applicableItemIds),
+      ));
+      if (ownedItems.length !== new Set(parsed.data.applicableItemIds).size) return { success: false, error: "One or more coupon items are invalid." };
+    }
 
     const result = await db
       .insert(coupons)
       .values({
-        ...data,
+        ...parsed.data,
         restaurantId: session.restaurantId,
         code: data.code.toUpperCase().trim(),
         isActive: data.isActive ?? true,
@@ -141,8 +182,8 @@ export async function createCoupon(data: {
       .returning();
     revalidatePath("/admin/coupons");
     return { success: true, data: result[0] };
-  } catch (error: any) {
-    if (error?.message?.includes("unique")) {
+  } catch (error: unknown) {
+    if (getDatabaseErrorDetails(error).message?.includes("unique")) {
       return { success: false, error: "A coupon with this code already exists" };
     }
     console.error("Error creating coupon:", error);
@@ -166,12 +207,22 @@ export async function updateCoupon(
   }>
 ) {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("coupons", "update");
     if (!session.restaurantId) throw new Error("No restaurant context");
+
+    const parsed = couponInputSchema.partial().safeParse(data);
+    if (!parsed.success) return { success: false, error: "Invalid coupon details." };
+    if (parsed.data.applicableItemIds?.length) {
+      const ownedItems = await db.select({ id: menuItems.id }).from(menuItems).where(and(
+        eq(menuItems.restaurantId, session.restaurantId),
+        inArray(menuItems.id, parsed.data.applicableItemIds),
+      ));
+      if (ownedItems.length !== new Set(parsed.data.applicableItemIds).size) return { success: false, error: "One or more coupon items are invalid." };
+    }
 
     const result = await db
       .update(coupons)
-      .set({ ...data, code: data.code?.toUpperCase().trim() })
+      .set({ ...parsed.data, code: parsed.data.code?.toUpperCase().trim() })
       .where(and(eq(coupons.id, id), eq(coupons.restaurantId, session.restaurantId)))
       .returning();
     revalidatePath("/admin/coupons");
@@ -184,7 +235,7 @@ export async function updateCoupon(
 
 export async function deleteCoupon(id: string) {
   try {
-    const session = await requireAdmin();
+    const session = await requireManagerPermission("coupons", "delete");
     if (!session.restaurantId) throw new Error("No restaurant context");
 
     await db.delete(coupons).where(and(eq(coupons.id, id), eq(coupons.restaurantId, session.restaurantId)));

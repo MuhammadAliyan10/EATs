@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { requireAdmin } from "@/lib/auth/session";
-import { getStoreStatus, getAllSettings } from "@/server/actions/settings";
+import { getStoreStatus, getAllSettings, getBusinessHours } from "@/server/actions/settings";
 import { PageHeader } from "@/components/shared/page-header";
 import { StoreStatusToggle } from "@/components/features/admin/dashboard/store-status-toggle";
 import { SettingsForm } from "@/components/features/admin/settings/settings-form";
@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Store, ShieldCheck, Info } from "lucide-react";
+import { BusinessHoursEditor } from "@/components/features/admin/settings/business-hours-editor";
 
 export const metadata: Metadata = {
   title: "Settings",
@@ -17,8 +18,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   await requireAdmin();
-  const isStoreOpen = await getStoreStatus();
-  const settingsRes = await getAllSettings();
+  const [isStoreOpen, settingsRes, businessHours] = await Promise.all([getStoreStatus(), getAllSettings(), getBusinessHours()]);
   const settings = settingsRes.success ? (settingsRes.data || {}) : {};
 
   return (
@@ -72,6 +72,7 @@ export default async function SettingsPage() {
           </Card>
 
           <SettingsForm initialSettings={settings} />
+          <BusinessHoursEditor initialHours={businessHours} />
         </TabsContent>
 
         <TabsContent value="system" className="space-y-6 focus-visible:outline-none focus-visible:ring-0">

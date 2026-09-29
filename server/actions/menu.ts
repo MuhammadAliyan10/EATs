@@ -5,7 +5,7 @@ import { db } from "@/database/db";
 import { menuItems, itemVariants, itemAddOns, categories } from "@/database/schema";
 import { eq, ilike, and, desc, sql, inArray } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
-import type { MenuItemValues } from "@/lib/validations/menu";
+import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { deleteImageFromR2 } from "@/lib/s3";
@@ -128,9 +128,17 @@ export async function getPaginatedMenu(page = 1, limit = 10, search = "", catego
 }
 
 export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
-  const session = await requireManagerPermission("menu", "update");
+  const session = await requireManagerPermission("menu", itemId ? "update" : "create");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
+    const parsed = menuItemSchema.safeParse(data);
+    if (!parsed.success) return { success: false, error: "Invalid menu item details." };
+    data = parsed.data;
+    const category = await db.query.categories.findFirst({
+      columns: { id: true },
+      where: and(eq(categories.id, data.categoryId), eq(categories.restaurantId, session.restaurantId)),
+    });
+    if (!category) return { success: false, error: "Category not found in this restaurant." };
     const slug = slugify(data.name);
     let targetItemId = itemId;
 

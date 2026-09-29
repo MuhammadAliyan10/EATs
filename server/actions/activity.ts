@@ -12,7 +12,7 @@ export type ActivityLogEntry = {
   action: string;
   targetType: string | null;
   targetId: string | null;
-  metadata: any | null;
+  metadata: unknown | null;
   createdAt: Date | null;
 };
 
@@ -21,6 +21,10 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
   if (!session) throw new Error("UNAUTHORIZED: No session.");
   if (session.role !== "super-admin" && session.role !== "admin") {
     throw new Error("UNAUTHORIZED: Insufficient permissions.");
+  }
+
+  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return { success: false, error: "Invalid pagination." };
   }
 
   try {
@@ -74,21 +78,5 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
   } catch (error) {
     console.error("Failed to fetch activity logs:", error);
     return { success: false, error: "Failed to fetch activity logs." };
-  }
-}
-
-export async function logActivity(userId: string | undefined, action: string, targetType?: string, targetId?: string, metadata?: any) {
-  try {
-    if (!userId) return; // Don't log if system or unauthenticated
-    await db.insert(activityLog).values({
-      userId,
-      action,
-      targetType: targetType || null,
-      targetId: targetId || null,
-      metadata: metadata || null,
-    });
-  } catch (error) {
-    console.error("Failed to log activity:", error);
-    // Non-blocking error
   }
 }
