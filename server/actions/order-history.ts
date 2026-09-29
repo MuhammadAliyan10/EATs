@@ -3,7 +3,7 @@
 import { db } from "@/database/db";
 import { orders, users, registerShifts, orderStatusHistory, orderStatusEnum, orderTypeEnum, paymentStatusEnum } from "@/database/schema";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { desc, eq, or, ilike, sql, and, gte, lte } from "drizzle-orm";
+import { desc, eq, or, ilike, sql, and, gte, lte, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { alias } from "drizzle-orm/pg-core";
@@ -12,7 +12,7 @@ const orderHistoryFilterFields = {
   page: z.number().int().min(1).max(100_000).default(1),
   pageSize: z.union([z.literal(10), z.literal(25), z.literal(50)]).default(25),
   search: z.string().max(120).default(""),
-  status: z.union([z.enum(orderStatusEnum.enumValues), z.literal("all")]).default("all"),
+  status: z.union([z.enum(orderStatusEnum.enumValues), z.literal("cancelled_rejected"), z.literal("all")]).default("all"),
   paymentStatus: z.union([z.enum(paymentStatusEnum.enumValues), z.literal("all")]).default("all"),
   orderType: z.union([z.enum(orderTypeEnum.enumValues), z.literal("all")]).default("all"),
   dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -57,7 +57,9 @@ export async function getOrderHistory({ page = 1, pageSize = 25, search = "", st
 
     const conditions = [eq(orders.restaurantId, session.restaurantId)];
 
-    if (parsed.data.status !== "all") {
+    if (parsed.data.status === "cancelled_rejected") {
+      conditions.push(inArray(orders.status, ["cancelled", "rejected"]));
+    } else if (parsed.data.status !== "all") {
       conditions.push(eq(orders.status, parsed.data.status));
     }
     if (parsed.data.paymentStatus !== "all") conditions.push(eq(orders.paymentStatus, parsed.data.paymentStatus));
@@ -163,7 +165,11 @@ export async function exportOrderHistoryCsv(input: { from?: string; to?: string;
   }
 
   const conditions = [eq(orders.restaurantId, session.restaurantId), gte(orders.createdAt, from), lte(orders.createdAt, to)];
-  if (parsed.data.status !== "all") conditions.push(eq(orders.status, parsed.data.status));
+  if (parsed.data.status === "cancelled_rejected") {
+    conditions.push(inArray(orders.status, ["cancelled", "rejected"]));
+  } else if (parsed.data.status !== "all") {
+    conditions.push(eq(orders.status, parsed.data.status));
+  }
   if (parsed.data.paymentStatus !== "all") conditions.push(eq(orders.paymentStatus, parsed.data.paymentStatus));
   if (parsed.data.orderType !== "all") conditions.push(eq(orders.orderType, parsed.data.orderType));
   if (parsed.data.search) {

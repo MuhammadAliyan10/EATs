@@ -20,7 +20,7 @@ export type TableStatus = {
 };
 
 const tableInputSchema = z.object({
-  name: z.string().trim().min(1).max(50),
+  name: z.string().trim().min(1).max(20),
   capacity: z.number().int().min(1).max(50),
   hallType: z.enum(["general", "family"]),
   tableZone: z.enum(["general", "outdoor", "family"]),
@@ -187,6 +187,7 @@ export async function transferTable(orderId: string, currentVersion: number, new
         .for("update");
       if (!table) throw new Error("Target table not found or inactive");
       destinationTableName = table.name;
+      if (destinationTableName.length > 20) throw new Error("This table name is too long for order records. Rename it to 20 characters or fewer before transferring orders.");
 
       const [order] = await tx.select().from(orders)
         .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)))

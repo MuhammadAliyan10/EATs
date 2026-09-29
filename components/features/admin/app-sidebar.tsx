@@ -86,7 +86,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
   const { data: liveOrdersResult } = useQuery({
     queryKey: ["live-orders", restaurantId],
     queryFn: async () => {
-      const result = await getLiveOrders(Date.now());
+      const result = await getLiveOrders();
       if (!result.success) throw new Error(result.error || "Failed to load live orders.");
       return result;
     },

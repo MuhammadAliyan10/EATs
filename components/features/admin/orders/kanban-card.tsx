@@ -42,12 +42,21 @@ interface KanbanCardProps {
   restaurantId: string;
   role: "admin" | "manager" | "kitchen" | "cashier";
   isOverlay?: boolean;
-  borderColor?: string;
   onStatusChange?: (id: string, status: OrderStatus) => void;
 }
 
-const SAFE_BG_CLASSES = "bg-amber-400 dark:bg-amber-500 bg-blue-400 dark:bg-blue-500 bg-purple-400 dark:bg-purple-500 bg-emerald-400 dark:bg-emerald-500 bg-indigo-400 dark:bg-indigo-500 text-white";
-const getBgColor = (borderClass: string) => borderClass.replace(/border-/g, "bg-");
+const getOrderStatusColor = (status: OrderStatus) => {
+  switch (status) {
+    case "pending": return "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-900/40 dark:text-amber-200 dark:border-amber-700";
+    case "approved": return "bg-blue-100 text-blue-800 border-blue-300 dark:bg-blue-900/40 dark:text-blue-200 dark:border-blue-700";
+    case "preparing": return "bg-purple-100 text-purple-800 border-purple-300 dark:bg-purple-900/40 dark:text-purple-200 dark:border-purple-700";
+    case "ready_for_pickup": return "bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-200 dark:border-emerald-700";
+    case "out_for_delivery": return "bg-indigo-100 text-indigo-800 border-indigo-300 dark:bg-indigo-900/40 dark:text-indigo-200 dark:border-indigo-700";
+    case "delayed": return "bg-rose-100 text-rose-800 border-rose-300 dark:bg-rose-900/40 dark:text-rose-200 dark:border-rose-700";
+    case "delivered": return "bg-zinc-200 text-zinc-800 border-zinc-300 dark:bg-zinc-800 dark:text-zinc-100 dark:border-zinc-600";
+    default: return "bg-muted text-foreground border-border";
+  }
+};
 
 const getOrderTypeColor = (type: string) => {
   switch (type) {
@@ -113,7 +122,7 @@ function formatPhone(phone: string | null) {
 // ─── Print receipt helper removed (now imported from print-invoice-button.tsx) ───
 
 export const KanbanCard = React.memo(function KanbanCard({
-  order, restaurantId, role, isOverlay, borderColor = "border-border", onStatusChange,
+  order, restaurantId, role, isOverlay, onStatusChange,
 }: KanbanCardProps) {
   const [isSheetOpen, setIsSheetOpen]           = useState(false);
   const [isTableEditing, setIsTableEditing]     = useState(false);
@@ -281,27 +290,20 @@ export const KanbanCard = React.memo(function KanbanCard({
   });
 
   // ── Helpers ───────────────────────────────────────────────────────────────────
-  const [isPrintingReceipt, setIsPrintingReceipt] = useState(false);
-  const [isPrintingKitchenSlip, setIsPrintingKitchenSlip] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
   const printReceipt = async () => {
-    setIsPrintingReceipt(true);
     try {
       const { data: settings, restaurant } = await getReceiptSettings();
       buildAndPrintFromData(order, settings, restaurant);
     } catch {
       buildAndPrintFromData(order);
-    } finally {
-      setIsPrintingReceipt(false);
     }
   };
 
   const printKitchenSlip = () => {
-    setIsPrintingKitchenSlip(true);
     setTimeout(() => {
       buildAndPrintKOTFromData(order);
-      setIsPrintingKitchenSlip(false);
     }, 0);
   };
 
@@ -490,7 +492,7 @@ export const KanbanCard = React.memo(function KanbanCard({
                     <Badge variant="outline" className={cn("uppercase font-black tracking-widest text-[9px] px-1.5 py-0", getOrderTypeColor(order.orderType))}>
                       {order.orderType.replace("_", " ")}
                     </Badge>
-                    <Badge variant="outline" className={cn("uppercase font-black tracking-widest text-[9px] px-1.5 py-0 border", borderColor)}>
+                    <Badge variant="outline" className={cn("uppercase font-black tracking-widest text-[9px] px-1.5 py-0", getOrderStatusColor(order.status))}>
                       {order.status.replace(/_/g, " ")}
                     </Badge>
                     {isUpdated && (
@@ -906,6 +908,16 @@ export const KanbanCard = React.memo(function KanbanCard({
                         {isDeliveryReadyNoRider && <span className="ml-2 text-[10px] opacity-70">(assign rider first)</span>}
                       </Button>
                     )}
+                    {order.status === "preparing" && (
+                      <Button
+                        variant="outline"
+                        className="w-full h-9 text-xs font-semibold"
+                        onClick={() => { onStatusChange?.(order.id, "delayed"); setIsSheetOpen(false); }}
+                      >
+                        <AlertCircle className="w-3.5 h-3.5 mr-2 text-amber-600" />
+                        Mark as Delayed
+                      </Button>
+                    )}
                     {order.status === "delivered" && (
                       <Button
                         variant="secondary"
@@ -941,13 +953,7 @@ export const KanbanCard = React.memo(function KanbanCard({
             <span className={cn("font-black tracking-tight leading-none", isKitchen ? "text-3xl" : "text-xl")}>#{order.id}</span>
             <div className="flex items-center gap-1.5 shrink-0">
               {order.status === "pending" && (
-                (() => {
-                  if (!order.createdAt) return null;
-                  const diffMins = (Date.now() - new Date(order.createdAt).getTime()) / 60000;
-                  if (diffMins > 15) return <div className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" title="> 15 mins" />;
-                  if (diffMins > 5) return <div className="w-2.5 h-2.5 rounded-full bg-amber-500" title="5-15 mins" />;
-                  return <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" title="< 5 mins" />;
-                })()
+                order.createdAt ? <PendingOrderAgeIndicator createdAt={order.createdAt} /> : null
               )}
               <div className="text-xs font-bold bg-muted/80 text-muted-foreground border border-black/5 dark:border-white/5 px-2 py-0.5 rounded whitespace-nowrap">
                 <LiveTime date={order.createdAt || new Date()} /> ago
@@ -962,7 +968,7 @@ export const KanbanCard = React.memo(function KanbanCard({
 
           {/* Row 2: Status + Type — always on ONE line, no wrap */}
           <div className="flex items-center gap-2 px-4 py-2 border-b border-black/5 dark:border-white/5">
-            <Badge className={cn("text-[11px] uppercase font-black tracking-widest px-2.5 py-0.5 text-white hover:text-white border-0 shrink-0", getBgColor(borderColor))}>
+            <Badge className={cn("text-[11px] uppercase font-black tracking-widest px-2.5 py-0.5 border shrink-0", getOrderStatusColor(order.status))}>
               {order.status === "delivered" && order.orderType === "dine_in" ? "Served" : order.status.replace(/_/g, " ")}
             </Badge>
             <Badge variant="outline" className={cn("text-[11px] uppercase font-black tracking-widest px-2.5 py-0.5 shrink-0", getOrderTypeColor(order.orderType))}>
@@ -1210,24 +1216,43 @@ export const KanbanCard = React.memo(function KanbanCard({
     prevProps.order.items.length === nextProps.order.items.length &&
     prevProps.order.rider?.name === nextProps.order.rider?.name &&
     prevProps.isOverlay === nextProps.isOverlay &&
-    prevProps.role === nextProps.role &&
-    prevProps.borderColor === nextProps.borderColor
+    prevProps.role === nextProps.role
   );
 });
 
 function LiveTime({ date }: { date: Date | string }) {
-  const [timeStr, setTimeStr] = useState("");
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => { setMounted(true); }, []);
+  const [timeStr, setTimeStr] = useState<string | null>(null);
 
   useEffect(() => {
     const update = () => setTimeStr(formatDistanceToNow(new Date(date)).replace("about ", ""));
-    update();
+    const initialUpdate = window.setTimeout(update, 0);
     const interval = setInterval(update, 30000);
-    return () => clearInterval(interval);
+    return () => {
+      window.clearTimeout(initialUpdate);
+      clearInterval(interval);
+    };
   }, [date]);
 
-  if (!mounted) return <span>{formatDistanceToNow(new Date(date)).replace("about ", "")}</span>;
-  return <span>{timeStr}</span>;
+  return <span>{timeStr ?? "just now"}</span>;
+}
+
+function PendingOrderAgeIndicator({ createdAt }: { createdAt: Date }) {
+  const timestamp = createdAt.getTime();
+  const [now, setNow] = useState<number | null>(null);
+
+  useEffect(() => {
+    const update = () => setNow(Date.now());
+    const initialUpdate = window.setTimeout(update, 0);
+    const interval = window.setInterval(update, 30000);
+    return () => {
+      window.clearTimeout(initialUpdate);
+      window.clearInterval(interval);
+    };
+  }, [timestamp]);
+
+  if (now === null) return null;
+  const diffMinutes = (now - timestamp) / 60000;
+  if (diffMinutes > 15) return <div className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" title="> 15 mins" />;
+  if (diffMinutes > 5) return <div className="w-2.5 h-2.5 rounded-full bg-amber-500" title="5-15 mins" />;
+  return <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" title="< 5 mins" />;
 }

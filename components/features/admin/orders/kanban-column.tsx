@@ -55,7 +55,7 @@ export function KanbanColumn({ status, orders, restaurantId, role, onStatusChang
       >
         <SortableContext items={orders.map(o => o.id)} strategy={verticalListSortingStrategy}>
           {orders.map((order) => (
-            <KanbanCard key={order.id} order={order} restaurantId={restaurantId} role={role} borderColor={config.borderColor} onStatusChange={onStatusChange} />
+            <KanbanCard key={order.id} order={order} restaurantId={restaurantId} role={role} onStatusChange={onStatusChange} />
           ))}
         </SortableContext>
         

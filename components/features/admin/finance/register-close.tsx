@@ -13,11 +13,9 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
-  Receipt,
   Wallet,
   CreditCard,
   TrendingUp,
-  Clock,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -26,6 +24,7 @@ import { Separator } from "@/components/ui/separator";
 import {
   Dialog,
   DialogContent,
+  DialogClose,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -135,8 +134,6 @@ function Section({
 // ─── Payment method breakdown row ─────────────────────────────────────────────
 function MethodRow({ method, paid, orderCount }: { method: string; paid: number; orderCount: number }) {
   const c = methodCls(method);
-  const total = paid;
-  const paidPct = 100;
 
   return (
     <div className="flex items-center gap-4 px-5 py-3 hover:bg-muted/20 transition-colors">
@@ -151,7 +148,7 @@ function MethodRow({ method, paid, orderCount }: { method: string; paid: number;
         <div className="h-1.5 bg-muted rounded-full overflow-hidden">
           <div
             className="h-full bg-emerald-500 rounded-full transition-all"
-            style={{ width: `${paidPct}%` }}
+            style={{ width: "100%" }}
           />
         </div>
         <p className="text-[10px] text-muted-foreground mt-0.5">{orderCount} order{orderCount !== 1 ? "s" : ""}</p>
@@ -167,7 +164,7 @@ function MethodRow({ method, paid, orderCount }: { method: string; paid: number;
 }
 
 // ─── Rider card ───────────────────────────────────────────────────────────────
-function RiderCard({ entry, onCollected }: { entry: RiderCashEntry; onCollected: (riderId: string) => void }) {
+function RiderCard({ entry, onCollected, onRefresh }: { entry: RiderCashEntry; onCollected: (riderId: string) => void; onRefresh: () => void }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const initials = entry.riderName.charAt(0).toUpperCase();
@@ -182,6 +179,7 @@ function RiderCard({ entry, onCollected }: { entry: RiderCashEntry; onCollected:
         onCollected(entry.riderId);
       } else {
         toast.error("Some orders could not be marked paid — try again");
+        onRefresh();
       }
     });
   };
@@ -242,7 +240,7 @@ function RiderCard({ entry, onCollected }: { entry: RiderCashEntry; onCollected:
 }
 
 // ─── Waiter card ──────────────────────────────────────────────────────────────
-function WaiterCard({ entry, onCollected }: { entry: WaiterCashEntry; onCollected: (waiterId: string) => void }) {
+function WaiterCard({ entry, onCollected, onRefresh }: { entry: WaiterCashEntry; onCollected: (waiterId: string) => void; onRefresh: () => void }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const initials = entry.waiterName.charAt(0).toUpperCase();
@@ -256,6 +254,7 @@ function WaiterCard({ entry, onCollected }: { entry: WaiterCashEntry; onCollecte
         onCollected(entry.waiterId);
       } else {
         toast.error("Some orders could not be marked paid — try again");
+        onRefresh();
       }
     });
   };
@@ -325,8 +324,12 @@ function AllClear({ label }: { label: string }) {
 
 // ─── Main component ───────────────────────────────────────────────────────────
 export function RegisterClose({ data }: { data: RegisterCloseData }) {
-  const router = useRouter();
   if (!data.shift) return null;
+  return <RegisterCloseContent data={data} shift={data.shift} />;
+}
+
+function RegisterCloseContent({ data, shift }: { data: RegisterCloseData; shift: NonNullable<RegisterCloseData["shift"]> }) {
+  const router = useRouter();
 
   const [riderCash, setRiderCash] = useState<RiderCashEntry[]>(data.riderCash);
   const [waiterCash, setWaiterCash] = useState<WaiterCashEntry[]>(data.waiterCash);
@@ -334,6 +337,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
   const [actualCash, setActualCash] = useState("");
   const [notes, setNotes] = useState("");
   const [closing, startClosing] = useTransition();
+  const [closedExpectedCash, setClosedExpectedCash] = useState<number | null>(null);
 
   // The initial uncollected cash when the page loads
   const [initialRiderCash] = useState(() => data.riderCash.reduce((s, r) => s + r.totalCash, 0));
@@ -349,21 +353,21 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
   
   // Cash in register is Gross minus what is STILL outstanding
   const cashInRegister = grossCashSales - cashWithRiders - cashWithWaiters;
-  const expectedCash = data.shift.startingFloat + cashInRegister;
+  const expectedCash = shift.startingFloat + cashInRegister;
+  const reportExpectedCash = closedExpectedCash ?? expectedCash;
   const everythingClear = cashWithRiders === 0 && cashWithWaiters === 0;
 
   const handleCloseRegister = () => {
-    const shift = data.shift;
-    if (!shift) return;
     const cash = Number(actualCash);
-    if (isNaN(cash) || cash < 0 || actualCash.trim() === "") {
-      toast.error("Please enter a valid actual cash amount.");
+    if (!Number.isSafeInteger(cash) || cash < 0 || cash > 100_000_000 || actualCash.trim() === "") {
+      toast.error("Enter a whole cash amount between Rs. 0 and Rs. 100,000,000.");
       return;
     }
     
     startClosing(async () => {
-      const res = await closeRegister(shift.id, cash, expectedCash, notes);
+      const res = await closeRegister(shift.id, cash, notes);
       if (res.success) {
+        setClosedExpectedCash(res.data?.expectedCash ?? expectedCash);
         toast.success("Register closed successfully. Printing Z-Report...");
         
         // Give the DOM a tiny fraction to stabilize, then trigger the print dialog
@@ -396,7 +400,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
           <p className="text-3xl font-black tracking-tight leading-none text-emerald-700 dark:text-emerald-400 tabular-nums">
             Rs.&nbsp;{data.totalPaidSales.toLocaleString()}
           </p>
-          <p className="text-xs text-muted-foreground">All confirmed payments today</p>
+          <p className="text-xs text-muted-foreground">Cash + digital payments confirmed this shift</p>
         </div>
 
         {/* Expected Cash in register */}
@@ -408,9 +412,9 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
             </div>
           </div>
           <p className="text-3xl font-black tracking-tight leading-none tabular-nums">
-            Rs.&nbsp;{Math.max(0, expectedCash).toLocaleString()}
+            Rs.&nbsp;{expectedCash.toLocaleString()}
           </p>
-          <p className="text-xs text-muted-foreground">Float + Cash Sales - Withheld</p>
+          <p className="text-xs text-muted-foreground">Physical drawer cash, including starting float</p>
         </div>
 
         {/* Digital payments */}
@@ -436,7 +440,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
         )}>
           <div className="flex items-center justify-between">
             <span className={cn("text-[10px] font-black uppercase tracking-widest", data.totalUnpaidCredit > 0 ? "text-rose-500" : "text-emerald-600")}>
-              Credit / Unpaid
+              Unpaid order value
             </span>
             <div className={cn("p-1.5 rounded-none", data.totalUnpaidCredit > 0 ? "bg-rose-100 text-rose-600 dark:bg-rose-900/50" : "bg-emerald-100 text-emerald-600 dark:bg-emerald-900/50")}>
               {data.totalUnpaidCredit > 0 ? <AlertTriangle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
@@ -446,7 +450,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
             Rs.&nbsp;{data.totalUnpaidCredit.toLocaleString()}
           </p>
           <p className="text-xs text-muted-foreground">
-            Total unpaid sales/credit
+            Excludes cash still held by counter staff
           </p>
         </div>
       </div>
@@ -504,7 +508,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
             <AllClear label="All rider cash accounted for. Nothing outstanding." />
           ) : (
             riderCash.map(entry => (
-              <RiderCard key={entry.riderId} entry={entry} onCollected={handleRiderCollected} />
+              <RiderCard key={entry.riderId} entry={entry} onCollected={handleRiderCollected} onRefresh={() => router.refresh()} />
             ))
           )}
         </Section>
@@ -531,7 +535,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
             <AllClear label="All counter cash reconciled." />
           ) : (
             waiterCash.map(entry => (
-              <WaiterCard key={entry.waiterId} entry={entry} onCollected={handleWaiterCollected} />
+              <WaiterCard key={entry.waiterId} entry={entry} onCollected={handleWaiterCollected} onRefresh={() => router.refresh()} />
             ))
           )}
         </Section>
@@ -553,18 +557,19 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
             <RecRow label="Cash with riders (not yet collected)"        amount={cashWithRiders}        sign="-" muted={cashWithRiders === 0} />
             <RecRow label="Cash with waiters / counter (not returned)"  amount={cashWithWaiters}       sign="-" muted={cashWithWaiters === 0} />
             <Separator className="my-1 bg-primary/15" />
-            <RecRow label="Cash from sales in register"                 amount={Math.max(0, cashInRegister)} sign="=" />
-            <RecRow label="Starting Float"                              amount={data.shift.startingFloat} sign="+" />
+            <RecRow label="Cash from sales in register"                 amount={cashInRegister} sign="=" />
+            <RecRow label="Starting Float"                              amount={shift.startingFloat} sign="+" />
             <Separator className="my-1 bg-primary/15" />
-            <RecRow label="Total Expected Cash in Drawer"               amount={Math.max(0, expectedCash)} sign="=" />
+            <RecRow label="Total Expected Cash in Drawer"               amount={expectedCash} sign="=" />
           </div>
         </div>
 
         {/* Close Actions */}
-        <div className="flex justify-end pt-4 pb-12">
+        <div className="flex flex-col items-end gap-2 pt-4 pb-12">
+          {!everythingClear && <p className="text-sm text-amber-700">Reconcile cash held by riders and counter staff before closing.</p>}
           <Dialog>
             <DialogTrigger asChild>
-              <Button size="lg" className="rounded-none font-bold uppercase tracking-wider h-12 px-8">
+              <Button size="lg" disabled={!everythingClear || closing} className="rounded-none font-bold uppercase tracking-wider h-12 px-8">
                 Close Register
               </Button>
             </DialogTrigger>
@@ -579,7 +584,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
               <div className="py-4 space-y-4">
                 <div className="bg-muted/50 p-4 flex items-center justify-between border border-border">
                   <span className="font-semibold text-sm">Shift Started</span>
-                  <Badge variant="outline" className="rounded-none">{format(new Date(data.shift.openedAt), "MMM d, yyyy h:mm a")}</Badge>
+                  <Badge variant="outline" className="rounded-none">{format(new Date(shift.openedAt), "MMM d, yyyy h:mm a")}</Badge>
                 </div>
                 
                 <div className="space-y-2">
@@ -590,7 +595,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
                     <span className="absolute left-4 top-1/2 -translate-y-1/2 font-black text-muted-foreground">Rs.</span>
                     <Input 
                       id="actual"
-                      type="number" 
+                      type="number" min="0" max="100000000" step="1"
                       placeholder="Enter exact drawer amount..." 
                       value={actualCash}
                       onChange={(e) => setActualCash(e.target.value)}
@@ -616,16 +621,10 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
               </div>
               
               <DialogFooter>
-                {/* Note: In shadcn Dialog, there is an automatic 'X' to close, but we can also provide a cancel button if we want. We'll use DialogClose if we wanted to, but we rely on the DialogTrigger / default open state handling. Since we just have a Cancel button we can just style it. */}
-                <Button variant="ghost" className="rounded-none font-bold" onClick={(e) => {
-                  // Hack to close dialog by dispatching Escape
-                  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
-                }}>
-                  Keep Shift Open
-                </Button>
+                <DialogClose asChild><Button variant="ghost" className="rounded-none font-bold">Keep Shift Open</Button></DialogClose>
                 <Button 
                   onClick={handleCloseRegister} 
-                  disabled={closing || !actualCash.trim()}
+                  disabled={closing || !everythingClear || !actualCash.trim()}
                   className="rounded-none font-bold"
                 >
                   {closing && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
@@ -664,13 +663,10 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
       <div className="hidden print:block register-print-slip">
         {/* ── Header ── */}
         <div style={{ textAlign: "center", marginBottom: "8px" }}>
-          <img
-            src={`${typeof window !== "undefined" ? window.location.origin : ""}/slip/FullLogo.png`}
-            alt="Header"
-            loading="eager"
-            style={{ width: "100%", display: "block", margin: "0 auto 8px" }}
-          />
           <div style={{ borderBottom: "2px dashed #000", margin: "6px 0" }} />
+          <div style={{ fontSize: "20px", fontWeight: "900", margin: "8px 0", overflowWrap: "anywhere" }}>
+            {data.restaurantName || "Restaurant"}
+          </div>
           <div style={{ fontSize: "16px", fontWeight: "900", letterSpacing: "2px" }}>
             END OF SHIFT REPORT
           </div>
@@ -681,7 +677,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
         <div style={{ marginBottom: "8px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", margin: "3px 0" }}>
             <span style={{ fontWeight: "700" }}>Shift Opened:</span>
-            <span>{format(new Date(data.shift.openedAt), "dd/MM/yyyy hh:mm a")}</span>
+            <span>{format(new Date(shift.openedAt), "dd/MM/yyyy hh:mm a")}</span>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", margin: "3px 0" }}>
             <span style={{ fontWeight: "700" }}>Printed:</span>
@@ -701,7 +697,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
             <span style={{ fontWeight: "900" }}>Rs {data.totalPaidSales.toLocaleString()}</span>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", margin: "4px 0", fontSize: "13px" }}>
-            <span style={{ fontWeight: "700" }}>Unpaid / Credit</span>
+            <span style={{ fontWeight: "700" }}>Unpaid order value</span>
             <span style={{ fontWeight: "900" }}>Rs {data.totalUnpaidCredit.toLocaleString()}</span>
           </div>
         </div>
@@ -751,7 +747,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
 
           <div style={{ display: "flex", justifyContent: "space-between", margin: "3px 0" }}>
             <span>Starting Float</span>
-            <span style={{ fontWeight: "800" }}>Rs {data.shift.startingFloat.toLocaleString()}</span>
+            <span style={{ fontWeight: "800" }}>Rs {shift.startingFloat.toLocaleString()}</span>
           </div>
           <div style={{ display: "flex", justifyContent: "space-between", margin: "3px 0" }}>
             <span>(+) Cash Sales</span>
@@ -769,7 +765,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
           <div style={{ borderTop: "1px dashed #000", marginTop: "4px", paddingTop: "4px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", margin: "3px 0", fontSize: "13px", fontWeight: "900" }}>
               <span>Expected Cash</span>
-              <span>Rs {Math.max(0, expectedCash).toLocaleString()}</span>
+              <span>Rs {reportExpectedCash.toLocaleString()}</span>
             </div>
           </div>
 
@@ -782,7 +778,7 @@ export function RegisterClose({ data }: { data: RegisterCloseData }) {
               <span style={{ fontWeight: "700" }}>Variance</span>
               <span style={{ fontWeight: "900" }}>
                 {actualCash
-                  ? `Rs ${(Number(actualCash) - expectedCash).toLocaleString()} ${(Number(actualCash) - expectedCash) >= 0 ? "(OVER)" : "(SHORT)"}`
+                  ? `Rs ${(Number(actualCash) - reportExpectedCash).toLocaleString()} ${(Number(actualCash) - reportExpectedCash) >= 0 ? "(OVER)" : "(SHORT)"}`
                   : "____________"}
               </span>
             </div>

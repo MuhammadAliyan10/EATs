@@ -11,10 +11,31 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Calculator, Lock, Unlock } from "lucide-react";
 
+type CurrentShift = {
+  id: string;
+  openedAt: Date;
+  startingFloat: number;
+  expectedCash: number;
+  cashSales: number;
+};
+type ClosedShift = {
+  id: string;
+  openedAt: Date;
+  startingFloat: number;
+  expectedCash: number;
+  actualCash: number | null;
+  variance: number | null;
+  cashSales: number;
+  totalVoidAmount: number;
+  totalWasteAmount: number;
+  voidCount: number;
+  restaurantName: string;
+};
+
 export function ShiftManager() {
   const [isOpen, setIsOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [shiftData, setShiftData] = useState<any>(null);
+  const [shiftData, setShiftData] = useState<CurrentShift | null>(null);
   
   const [floatAmount, setFloatAmount] = useState("");
   const [actualCash, setActualCash] = useState("");
@@ -22,13 +43,19 @@ export function ShiftManager() {
 
   const fetchShift = async () => {
     const res = await getCurrentShift();
-    if (res.success) {
+    if (res.success && res.data) {
       setShiftData(res.data);
     }
   };
 
   useEffect(() => {
-    fetchShift();
+    let active = true;
+    getCurrentShift().then((res) => {
+      if (active && res.success) setShiftData(res.data);
+    }).catch(() => {
+      if (active) toast.error("Could not load the current register shift.");
+    });
+    return () => { active = false; };
   }, []);
 
   const handleOpenShift = async () => {
@@ -50,6 +77,7 @@ export function ShiftManager() {
   };
 
   const handleCloseShift = async () => {
+    if (!shiftData) return;
     const cash = parseInt(actualCash);
     if (isNaN(cash) || cash < 0) {
       toast.error("Please enter the exact physical cash counted in the drawer.");
@@ -60,7 +88,7 @@ export function ShiftManager() {
     if (res.success) {
       toast.success("Shift closed and Z-Report generated!");
       // Here you would trigger Z-Report printing
-      generateZReportPrint(res.data);
+      if (res.data) generateZReportPrint(res.data);
       fetchShift();
       setIsOpen(false);
     } else {
@@ -69,7 +97,18 @@ export function ShiftManager() {
     setLoading(false);
   };
 
-  const generateZReportPrint = (data: any) => {
+  const generateZReportPrint = (data: ClosedShift) => {
+    const restaurantTitle = data.restaurantName || "Restaurant";
+    const escapedRestaurantTitle = restaurantTitle.replace(/[&<>"']/g, (character: string) => {
+      switch (character) {
+        case "&": return "&amp;";
+        case "<": return "&lt;";
+        case ">": return "&gt;";
+        case '"': return "&quot;";
+        case "'": return "&#39;";
+        default: return character;
+      }
+    });
     const iframe = document.createElement('iframe');
     iframe.style.display = 'none';
     document.body.appendChild(iframe);
@@ -103,7 +142,7 @@ export function ShiftManager() {
         </head>
         <body>
           <div class="text-center" style="margin-bottom: 8px;">
-            <img src="${window.location.origin}/slip/FullLogo.png" alt="Header" style="width: 100%; display: block; margin: 0 auto 8px;" />
+            <div class="font-black" style="font-size: 20px; margin: 8px 0; overflow-wrap: anywhere;">${escapedRestaurantTitle}</div>
             <div class="border-b"></div>
             <div style="font-size: 16px; font-weight: 900; letter-spacing: 2px;">END OF SHIFT REPORT</div>
             <div class="border-b"></div>
@@ -143,12 +182,12 @@ export function ShiftManager() {
             </div>
             <div class="flex-between">
               <span class="font-black" style="font-size: 12px;">Actual Cash Counted</span>
-              <span class="font-black" style="font-size: 12px;">Rs ${data.actualCash.toLocaleString()}</span>
+              <span class="font-black" style="font-size: 12px;">Rs ${(data.actualCash ?? 0).toLocaleString()}</span>
             </div>
             <div class="border-b"></div>
             <div class="flex-between">
               <span class="font-black" style="font-size: 13px;">Variance</span>
-              <span class="font-black" style="font-size: 13px;">Rs ${data.variance.toLocaleString()}</span>
+              <span class="font-black" style="font-size: 13px;">Rs ${(data.variance ?? 0).toLocaleString()}</span>
             </div>
           </div>
           

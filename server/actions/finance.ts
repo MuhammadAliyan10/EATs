@@ -2,8 +2,8 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, users } from "@/database/schema";
-import { and, gte, lte, eq, ne, notInArray, or, sql, desc, inArray, isNotNull } from "drizzle-orm";
+import { orders, users, restaurants } from "@/database/schema";
+import { and, gte, lte, eq, ne, notInArray, or, sql, desc, inArray, isNotNull, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { startOfDay, endOfDay, addDays, differenceInCalendarDays, format, isValid, parseISO } from "date-fns";
@@ -102,6 +102,8 @@ export interface PaymentMethodTotal {
 export interface RegisterCloseData {
   /** The current active shift information */
   shift?: { id: string; openedAt: Date; closedAt: Date | null; startingFloat: number; status: string };
+  /** Current tenant name, used on the printed shift report. */
+  restaurantName?: string;
   /** Total cash that should be in-store (paid Cash + paid COD collected at counter) */
   totalCashPaid: number;
   /** Total digital payments confirmed paid (JazzCash, EasyPaisa, Card, Bank) */
@@ -268,8 +270,8 @@ export async function getFinancialSummary(params: {
       .leftJoin(ridersAlias,  eq(orders.riderId,  ridersAlias.id))
       .leftJoin(waitersAlias, eq(orders.waiterId, waitersAlias.id))
       .where(and(rangeCondition, eq(orders.paymentStatus, "unpaid"), inArray(orders.status, [...ACTIVE_STATUSES])))
-      .orderBy(desc(orders.createdAt))
-      .limit(50);
+      .orderBy(desc(orders.createdAt), desc(orders.id))
+      .limit(5);
 
     // ── Register Close data ────────────────────────────────────────────────────
     // "Today" for register purposes = the active date range (defaults to today)
@@ -436,8 +438,8 @@ export async function getFinancialSummary(params: {
       })
       .from(orders)
       .where(and(rangeCondition, inArray(orders.status, [...LOST_STATUSES])))
-      .orderBy(desc(orders.createdAt))
-      .limit(25);
+      .orderBy(desc(orders.createdAt), desc(orders.id))
+      .limit(5);
 
     return {
       success: true,
@@ -538,7 +540,7 @@ export async function openRegister(startingFloat: number) {
   }
 }
 
-export async function closeRegister(shiftId: string, actualCash: number, _expectedCash: number, notes?: string) {
+export async function closeRegister(shiftId: string, actualCash: number, notes?: string) {
   const session = await requireManagerPermission("finance", "update");
   if (!session?.id) return { success: false, error: "Unauthorized" };
   if (!session.restaurantId) throw new Error("No restaurant context");
@@ -549,8 +551,33 @@ export async function closeRegister(shiftId: string, actualCash: number, _expect
     const closedShift = await db.transaction(async (tx) => {
       const [shift] = await tx.select().from(registerShifts).where(and(
         eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open"),
-      )).limit(1);
+      )).limit(1).for("update");
       if (!shift) return null;
+      const closedAt = new Date();
+      const [outstandingCash] = await tx.select({ amount: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)` })
+        .from(orders)
+        .where(and(
+          eq(orders.restaurantId, session.restaurantId!),
+          gte(orders.createdAt, shift.openedAt),
+          lte(orders.createdAt, closedAt),
+          inArray(orders.status, [...ACTIVE_STATUSES]),
+          or(
+            and(
+              eq(orders.paymentStatus, "collected_by_rider"),
+              eq(orders.orderType, "delivery"),
+              inArray(orders.paymentMethod, ["Cash", "COD"]),
+              isNotNull(orders.riderId),
+            ),
+            and(
+              eq(orders.paymentStatus, "unpaid"),
+              inArray(orders.orderType, ["dine_in", "pickup"]),
+              inArray(orders.paymentMethod, ["Cash", "COD"]),
+              isNotNull(orders.waiterId),
+            ),
+          ),
+        ));
+      if (Number(outstandingCash.amount) > 0) return { kind: "blocked" as const };
+
       const [cashResult] = await tx.select({ amount: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)` })
         .from(orders)
         .where(and(
@@ -558,19 +585,23 @@ export async function closeRegister(shiftId: string, actualCash: number, _expect
           eq(orders.paymentStatus, "paid"),
           inArray(orders.paymentMethod, ["Cash", "COD"]),
           gte(orders.updatedAt, shift.openedAt),
+          lte(orders.updatedAt, closedAt),
         ));
       const expected = shift.startingFloat + Number(cashResult.amount);
       const [updated] = await tx.update(registerShifts).set({
-        status: "closed", closedById: session.id, closedAt: new Date(), actualCash,
+        status: "closed", closedById: session.id, closedAt, actualCash,
         expectedCash: expected, variance: actualCash - expected, notes: notes || null,
       }).where(and(
         eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open"),
       )).returning();
-      return updated ?? null;
+      return updated ? { kind: "closed" as const, shift: updated } : null;
     });
     if (!closedShift) return { success: false, error: "Register shift not found or already closed." };
+    if (closedShift.kind === "blocked") {
+      return { success: false, error: "Reconcile cash held by riders and counter staff before closing this shift." };
+    }
 
-    return { success: true, data: closedShift };
+    return { success: true, data: closedShift.shift };
   } catch (error) {
     console.error("Close register error:", error);
     return { success: false, error: "Failed to close register" };
@@ -596,11 +627,15 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
       eq(orders.restaurantId, session.restaurantId),
       gte(orders.updatedAt, shift.openedAt),
       shift.closedAt ? lte(orders.updatedAt, shift.closedAt) : undefined,
-      inArray(orders.status, [...ACTIVE_STATUSES])
     );
 
-    // Used for unpaid orders (rolling balance regardless of creation date)
-    const unpaidCondition = and(eq(orders.restaurantId, session.restaurantId), inArray(orders.status, [...ACTIVE_STATUSES]));
+    // Outstanding cash and unpaid totals belong to this shift's order window.
+    const unpaidCondition = and(
+      eq(orders.restaurantId, session.restaurantId),
+      gte(orders.createdAt, shift.openedAt),
+      lte(orders.createdAt, new Date()),
+      inArray(orders.status, [...ACTIVE_STATUSES]),
+    );
 
     const CASH_METHODS    = ["Cash", "COD"]                          as const;
     const DIGITAL_METHODS = ["JazzCash", "EasyPaisa", "Card", "Bank"] as const;
@@ -613,7 +648,8 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
       paidBreakdownRows,
       riderCashRows,
       waiterCashRows,
-      unpaidTotals
+      unpaidTotals,
+      restaurantRows,
     ] = await Promise.all([
       // 1. Paid totals per payment method
       db.select({
@@ -635,7 +671,7 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
         paymentMethod: orders.paymentMethod,
       })
         .from(orders)
-        .leftJoin(riderCashAlias, eq(orders.riderId, riderCashAlias.id))
+        .leftJoin(riderCashAlias, and(eq(orders.riderId, riderCashAlias.id), eq(riderCashAlias.restaurantId, session.restaurantId)))
         .where(and(
           unpaidCondition,
           isNotNull(orders.riderId),
@@ -655,7 +691,7 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
         orderType:    orders.orderType,
       })
         .from(orders)
-        .leftJoin(waiterCashAlias, eq(orders.waiterId, waiterCashAlias.id))
+        .leftJoin(waiterCashAlias, and(eq(orders.waiterId, waiterCashAlias.id), eq(waiterCashAlias.restaurantId, session.restaurantId)))
         .where(and(
           unpaidCondition,
           isNotNull(orders.waiterId),
@@ -670,7 +706,16 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
         total: sql<number>`COALESCE(SUM(${orders.totalAmount}), 0)`,
       })
       .from(orders)
-      .where(and(unpaidCondition, eq(orders.paymentStatus, "unpaid")))
+      .where(and(
+        unpaidCondition,
+        eq(orders.paymentStatus, "unpaid"),
+        or(
+          inArray(orders.paymentMethod, [...DIGITAL_METHODS]),
+          and(inArray(orders.paymentMethod, [...CASH_METHODS]), isNull(orders.waiterId)),
+        ),
+      )),
+      db.select({ name: restaurants.name }).from(restaurants)
+        .where(eq(restaurants.id, session.restaurantId)).limit(1),
     ]);
 
     // ── Build payment method totals (PAID ONLY) ─────────────────────────────
@@ -736,6 +781,7 @@ export async function getRegisterCloseData(shiftId: string): Promise<{ success: 
           startingFloat: shift.startingFloat,
           status: shift.status,
         },
+        restaurantName: restaurantRows[0]?.name ?? session.restaurantName,
         totalCashPaid,
         totalDigitalPaid,
         cashWithRiders,
@@ -757,21 +803,26 @@ export async function markOrderPaid(orderId: string): Promise<{ success: boolean
   const session = await requireManagerPermission("finance", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const activeShift = await db.query.registerShifts.findFirst({
-      where: and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId)),
+    return await db.transaction(async (tx) => {
+      const [activeShift] = await tx.select({ id: registerShifts.id }).from(registerShifts).where(and(
+        eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId!),
+      )).limit(1).for("update");
+      if (!activeShift) return { success: false, error: "Cannot reconcile cash because no register shift is open." };
+
+      const [updatedOrder] = await tx.update(orders)
+        .set({ paymentStatus: "paid", updatedAt: new Date() })
+        .where(and(
+          eq(orders.id, orderId),
+          eq(orders.restaurantId, session.restaurantId!),
+          inArray(orders.status, [...ACTIVE_STATUSES]),
+          inArray(orders.paymentMethod, ["Cash", "COD"]),
+          or(eq(orders.paymentStatus, "unpaid"), eq(orders.paymentStatus, "collected_by_rider")),
+        ))
+        .returning({ id: orders.id });
+      return updatedOrder
+        ? { success: true }
+        : { success: false, error: "This order is no longer awaiting cash reconciliation." };
     });
-
-    if (!activeShift) {
-      return { success: false, error: "Cannot mark order as paid. No active register shift is open." };
-    }
-
-    await db.update(orders)
-      .set({ 
-        paymentStatus: "paid",
-        updatedAt: new Date()
-      })
-      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)));
-    return { success: true };
   } catch (error) {
     console.error("Mark paid error:", error);
     return { success: false, error: "Failed to mark order as paid" };

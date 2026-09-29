@@ -16,8 +16,8 @@ export function OpenRegisterScreen() {
 
   const handleOpen = () => {
     const amount = Number(floatAmount);
-    if (isNaN(amount) || amount < 0) {
-      toast.error("Please enter a valid starting float amount");
+    if (!Number.isSafeInteger(amount) || amount < 0 || amount > 100_000_000) {
+      toast.error("Enter a whole amount between Rs. 0 and Rs. 100,000,000.");
       return;
     }
 
@@ -56,7 +56,7 @@ export function OpenRegisterScreen() {
                 Rs.
               </span>
               <Input 
-                type="number" 
+              type="number" min="0" max="100000000" step="1"
                 placeholder="0" 
                 value={floatAmount}
                 onChange={(e) => setFloatAmount(e.target.value)}

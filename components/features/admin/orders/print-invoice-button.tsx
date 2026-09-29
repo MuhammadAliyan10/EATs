@@ -21,15 +21,14 @@ export function buildAndPrintFromData(
   const receiptHtml = renderToStaticMarkup(
     <ReceiptLayout order={order} settings={settings} restaurant={restaurant ?? null} />,
   );
-  const html = `<!doctype html><html><head><meta charset="utf-8"/><title>Receipt ${order.id}</title><style>
-    @page{margin:0;size:80mm 297mm}*{box-sizing:border-box}html,body{margin:0;padding:0;width:80mm;background:#fff;color:#000;font-family:monospace,sans-serif;line-height:1.3}.receipt-layout{width:80mm!important;padding:4mm!important}
-  </style></head><body>${receiptHtml}</body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"/><meta name="color-scheme" content="light"/><title>Receipt ${order.id}</title></head><body>${receiptHtml}</body></html>`;
 
   const iframe = document.createElement("iframe");
   iframe.title = `Receipt ${order.id}`;
   iframe.style.position = "fixed";
-  iframe.style.width = "0";
-  iframe.style.height = "0";
+  iframe.style.left = "-10000px";
+  iframe.style.width = "80mm";
+  iframe.style.height = "100vh";
   iframe.style.border = "0";
   document.body.appendChild(iframe);
   const documentForPrint = iframe.contentWindow?.document;
@@ -41,11 +40,58 @@ export function buildAndPrintFromData(
   documentForPrint.open();
   documentForPrint.write(html);
   documentForPrint.close();
-  iframe.contentWindow?.focus();
-  window.setTimeout(() => {
-    iframe.contentWindow?.print();
-    window.setTimeout(() => iframe.remove(), 1_000);
-  }, 250);
+
+  const printWindow = iframe.contentWindow;
+  if (!printWindow) {
+    iframe.remove();
+    toast.error("Could not prepare the receipt for printing.");
+    return;
+  }
+
+  const printStyles = documentForPrint.createElement("style");
+  printStyles.textContent = `
+    @page { size: 80mm 297mm; margin: 0; }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { width: 80mm; margin: 0; padding: 0; background: #fff; color: #000; }
+    body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; line-height: 1.3; }
+    .receipt-layout { width: 80mm !important; min-height: 0 !important; padding: 4mm !important; box-shadow: none !important; }
+    .receipt-layout section { break-inside: avoid; }
+    img { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  `;
+  documentForPrint.head.append(printStyles);
+
+  const stylesheetLinks = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href]'));
+  const loadStylesheet = (source: HTMLLinkElement) => new Promise<void>((resolve) => {
+    const link = documentForPrint.createElement("link");
+    link.rel = "stylesheet";
+    link.href = source.href;
+    if (source.media) link.media = source.media;
+    link.onload = () => resolve();
+    link.onerror = () => resolve();
+    documentForPrint.head.append(link);
+    if (link.sheet) resolve();
+  });
+
+  const removeFrame = () => window.setTimeout(() => iframe.remove(), 60_000);
+  printWindow.addEventListener("afterprint", () => iframe.remove(), { once: true });
+
+  void (async () => {
+    await Promise.race([
+      Promise.all(stylesheetLinks.map(loadStylesheet)),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 3_000)),
+    ]);
+    const images = Array.from(documentForPrint.images);
+    await Promise.race([
+      Promise.all(images.map((image) => image.decode().catch(() => undefined))),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 2_000)),
+    ]);
+    printWindow.focus();
+    printWindow.print();
+    removeFrame();
+  })().catch(() => {
+    iframe.remove();
+    toast.error("Could not prepare the receipt for printing.");
+  });
 }
 
 // ─── Mark as Paid button ──────────────────────────────────────────────────────

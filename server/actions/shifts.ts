@@ -1,11 +1,10 @@
 "use server";
 
 import { db } from "@/database/db";
-import { registerShifts, orders } from "@/database/schema";
-import { eq, and, sql, desc, inArray } from "drizzle-orm";
-import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
+import { registerShifts, orders, restaurants } from "@/database/schema";
+import { eq, and, sql, desc } from "drizzle-orm";
+import { requireManagerPermission } from "@/lib/auth/session";
 import { revalidatePath } from "next/cache";
-import { STORE_CONSTANTS } from "@/lib/constants";
 
 export async function getCurrentShift() {
   const session = await requireManagerPermission("finance", "read");
@@ -145,6 +144,8 @@ export async function closeShift(shiftId: string, actualCash: number, notes?: st
 
     const totalVoidAmount = voidOrders.filter(o => !o.isWaste).reduce((sum, o) => sum + o.totalAmount, 0);
     const totalWasteAmount = voidOrders.filter(o => o.isWaste).reduce((sum, o) => sum + o.totalAmount, 0);
+    const [restaurant] = await db.select({ name: restaurants.name }).from(restaurants)
+      .where(eq(restaurants.id, session.restaurantId)).limit(1);
 
     revalidatePath("/admin/dashboard");
     revalidatePath("/admin/finance");
@@ -156,7 +157,8 @@ export async function closeShift(shiftId: string, actualCash: number, notes?: st
         cashSales,
         totalVoidAmount,
         totalWasteAmount,
-        voidCount: voidOrders.length
+        voidCount: voidOrders.length,
+        restaurantName: restaurant?.name ?? session.restaurantName,
       } 
     };
   } catch (error: unknown) {

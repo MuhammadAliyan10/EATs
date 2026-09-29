@@ -105,7 +105,7 @@ export function ReceiptLayout({
           {isDineIn && row("Table", order?.tableNumber ? `Table ${order.tableNumber}` : "Table N/A")}
           {row("Order #", order ? `#${order.id.slice(-6).toUpperCase()}` : receiptId)}
           {row("Date", format(new Date(createdAt), "dd MMM yyyy, hh:mm a"))}
-          {row("Type", orderType.replace(/_/g, " "))}
+          {row("Type", orderType.replace(/_/g, " ").toUpperCase())}
           {row("Payment", `${order?.paymentMethod ?? "COD"} · ${(order?.paymentStatus ?? "unpaid").toUpperCase()}`)}
         </div>;
       case "customerInfo":

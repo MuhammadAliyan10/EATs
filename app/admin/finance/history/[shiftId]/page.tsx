@@ -136,16 +136,17 @@ export default async function ShiftDetailsPage({ params }: { params: Promise<{ s
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card className="rounded-none bg-primary/5 border-primary/20">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-bold text-primary uppercase tracking-wider">Total Shift Gross Sales</CardTitle>
+          <CardTitle className="text-sm font-bold text-primary uppercase tracking-wider">Shift order value</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-black text-primary">Rs. {aggregates.totalGross.toLocaleString()}</div>
+            <p className="mt-1 text-xs text-muted-foreground">Excludes cancelled, rejected, and refunded orders.</p>
           </CardContent>
         </Card>
         
         <Card className="rounded-none bg-green-500/5 border-green-500/20">
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-bold text-green-700 uppercase tracking-wider">Total Orders Processed</CardTitle>
+            <CardTitle className="text-sm font-bold text-green-700 uppercase tracking-wider">Orders in shift</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-black text-green-700">{orders.length}</div>
@@ -244,7 +245,16 @@ export default async function ShiftDetailsPage({ params }: { params: Promise<{ s
                   <TableCell>{o.customerName || "Walk-in"}</TableCell>
                   <TableCell className="capitalize">{o.orderType.replace("_", " ")}</TableCell>
                   <TableCell className="capitalize">{o.status.replace("_", " ")}</TableCell>
-                  <TableCell>{o.paymentMethod || "N/A"}</TableCell>
+                  <TableCell>
+                    <div>{o.paymentMethod || "N/A"}</div>
+                    <span className={`mt-1 inline-flex px-1.5 py-0.5 text-xs font-medium ${
+                      o.paymentStatus === "paid" ? "bg-emerald-50 text-emerald-700" :
+                      o.paymentStatus === "collected_by_rider" ? "bg-amber-50 text-amber-700" :
+                      o.paymentStatus === "refunded" ? "bg-slate-100 text-slate-700" : "bg-rose-50 text-rose-700"
+                    }`}>
+                      {o.paymentStatus === "collected_by_rider" ? "With rider" : o.paymentStatus.replaceAll("_", " ")}
+                    </span>
+                  </TableCell>
                   <TableCell className="text-right font-bold">Rs. {o.totalAmount.toLocaleString()}</TableCell>
                 </TableRow>
               ))

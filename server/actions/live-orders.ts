@@ -4,11 +4,9 @@ import crypto from "crypto";
 import { db } from "@/database/db";
 import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts } from "@/database/schema";
 import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, isNull, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { unstable_noStore as noStore } from "next/cache";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
 import { writeActivityLog } from "@/server/services/activity";
-import { STORE_CONSTANTS } from "@/lib/constants";
 import { z } from "zod";
 import { canTransition } from "@/lib/orders/fsm";
 
@@ -112,7 +110,7 @@ function validateDealSnapshot(
   });
 }
 
-export async function getLiveOrders(_ts?: number) {
+export async function getLiveOrders() {
   const session = await requireManagerPermission("orders", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
   noStore();
@@ -507,7 +505,10 @@ export async function getStaffWaiters() {
 
 const manualOrderSchema = z.object({
   orderType: z.enum(["delivery", "pickup", "dine_in"]),
-  customerPhone: z.string().trim().max(20).optional(),
+  customerPhone: z.string().trim().max(20).optional().refine(
+    (value) => !value || /^(03|923|\+923)[0-9]{9}$/.test(value.replace(/\s+/g, "")),
+    { message: "Phone must be in format 03XXXXXXXXX or 923XXXXXXXXX." },
+  ),
   customerName: z.string().trim().max(120).optional(),
   deliveryAddress: z.string().trim().max(1000).optional(),
   deliveryNotes: z.string().trim().max(1000).optional(),
@@ -730,7 +731,7 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
         if (occupied) throw new Error("Selected table is already occupied.");
       }
 
-      let finalWaiterId = validated.waiterId || (session.role === "waiter" ? session.id : null);
+      const finalWaiterId = validated.waiterId || (session.role === "waiter" ? session.id : null);
       if (finalWaiterId) {
         const [waiter] = await tx.select({ id: users.id }).from(users)
           .where(and(eq(users.id, finalWaiterId), eq(users.restaurantId, session.restaurantId), eq(users.role, "waiter"), eq(users.isActive, true))).limit(1);

@@ -88,9 +88,9 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl font-bold tracking-tight">Order #{order.id.toUpperCase()}</h1>
-              <Badge variant="outline" className={statusStyles[order.status] ?? ""}>{order.status.replace(/_/g, " ")}</Badge>
+              <Badge variant="outline" className={statusStyles[order.status] ?? ""}>{order.status.replace(/_/g, " ").toUpperCase()}</Badge>
               <Badge className={order.paymentStatus === "paid" ? "bg-emerald-600 text-white hover:bg-emerald-600" : "bg-amber-600 text-white hover:bg-amber-600"}>
-                {order.paymentStatus.replace(/_/g, " ")}
+                {order.paymentStatus.replace(/_/g, " ").toUpperCase()}
               </Badge>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -163,7 +163,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               {order.discountAmount > 0 && <DetailLine label={order.couponCode ? `Discount · ${order.couponCode}` : "Discount"}><span className="text-emerald-700 dark:text-emerald-400">− {money(order.discountAmount)}</span></DetailLine>}
               <Separator />
               <DetailLine label="Total charged"><span className="text-lg font-bold text-foreground">{money(order.totalAmount)}</span></DetailLine>
-              <DetailLine label="Payment status"><span className="capitalize">{order.paymentStatus.replace(/_/g, " ")}</span></DetailLine>
+              <DetailLine label="Payment status">{order.paymentStatus.replace(/_/g, " ").toUpperCase()}</DetailLine>
             </CardContent>
           </Card>
         </div>
@@ -195,7 +195,7 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
           <Card className="rounded-xl shadow-sm">
             <CardHeader className="pb-3"><CardTitle className="text-base">Status history</CardTitle><CardDescription>Recorded order updates, newest first</CardDescription></CardHeader>
             <CardContent className="px-5 pb-5">
-              {order.statusHistory.length ? <ol className="space-y-4">{order.statusHistory.map((entry) => <li key={entry.id} className="relative border-l border-border pl-4 last:border-l-transparent"><span className="absolute -left-1 top-1 h-2 w-2 rounded-full bg-primary" /><p className="text-sm font-medium capitalize">{entry.fromStatus ? `${entry.fromStatus.replace(/_/g, " ")} → ` : "Created as "}{entry.toStatus.replace(/_/g, " ")}</p><p className="mt-1 text-xs text-muted-foreground">{format(new Date(entry.createdAt), "MMM d, yyyy · h:mm a")} · {entry.actorName || "System"}{entry.actorRole ? ` (${entry.actorRole})` : ""}</p><Badge variant="outline" className="mt-1 text-[10px] capitalize">{entry.source.replace(/_/g, " ")}</Badge></li>)}</ol> : <p className="text-sm text-muted-foreground">No status updates were recorded for this order.</p>}
+              {order.statusHistory.length ? <ol className="space-y-4">{order.statusHistory.map((entry) => <li key={entry.id} className="relative border-l border-border pl-4 last:border-l-transparent"><span className="absolute -left-1 top-1 h-2 w-2 rounded-full bg-primary" /><p className="text-sm font-medium">{entry.fromStatus ? `${entry.fromStatus.replace(/_/g, " ").toUpperCase()} → ` : "Created as "}{entry.toStatus.replace(/_/g, " ").toUpperCase()}</p><p className="mt-1 text-xs text-muted-foreground">{format(new Date(entry.createdAt), "MMM d, yyyy · h:mm a")} · {entry.actorName || "System"}{entry.actorRole ? ` (${entry.actorRole})` : ""}</p><Badge variant="outline" className="mt-1 text-[10px]">{entry.source.replace(/_/g, " ").toUpperCase()}</Badge></li>)}</ol> : <p className="text-sm text-muted-foreground">No status updates were recorded for this order.</p>}
             </CardContent>
           </Card>
 

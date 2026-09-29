@@ -25,8 +25,8 @@ const methodConfig = {
   collected: { label: "Received", color: "hsl(221 83% 53%)" },
 } satisfies ChartConfig;
 
-const fulfillmentConfig = {
-  orderValue: { label: "Order value", color: "hsl(265 83% 58%)" },
+const discountConfig = {
+  discounts: { label: "Discounts", color: "#f97316" },
 } satisfies ChartConfig;
 
 const methodColors: Record<string, string> = {
@@ -59,7 +59,6 @@ function ChartPanel({ title, description, children, className = "" }: {
 }
 
 export function FinanceCharts({ dailyRevenue, paymentBreakdown, stats }: FinanceChartsProps) {
-  const totalOrderValue = stats.deliveryRevenue + stats.pickupRevenue + stats.dineInRevenue;
   const totalCollected = paymentBreakdown.reduce((sum, entry) => sum + entry.collected, 0);
   const paymentStatus = [
     { key: "received", label: "Received by restaurant", amount: stats.paidAmount },
@@ -67,12 +66,6 @@ export function FinanceCharts({ dailyRevenue, paymentBreakdown, stats }: Finance
     { key: "riders", label: "With riders, awaiting handover", amount: stats.cashWithRiders },
   ];
   const trackedPayments = paymentStatus.reduce((sum, item) => sum + item.amount, 0);
-  const orderTypes = [
-    { label: "Delivery", orderValue: stats.deliveryRevenue, orders: stats.deliveryOrders, color: "#4f46e5" },
-    { label: "Pickup", orderValue: stats.pickupRevenue, orders: stats.pickupOrders, color: "#f59e0b" },
-    { label: "Dine-in", orderValue: stats.dineInRevenue, orders: stats.dineInOrders, color: "#10b981" },
-  ];
-
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
       <ChartPanel
@@ -188,7 +181,28 @@ export function FinanceCharts({ dailyRevenue, paymentBreakdown, stats }: Finance
         )}
       </ChartPanel>
 
-      <ChartPanel title="Money received by method" description="Restaurant receipts from orders marked paid.">
+      <ChartPanel title="Discounts given by day" description="See how much was taken off order totals each day.">
+        {stats.totalDiscounts === 0 ? (
+          <div className="flex h-56 items-center justify-center rounded-lg bg-muted/30 text-sm text-muted-foreground">No discounts in this date range.</div>
+        ) : (
+          <ChartContainer config={discountConfig} className="h-56 w-full">
+            <BarChart data={dailyRevenue} margin={{ top: 8, right: 12, left: 4, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
+              <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={24} tick={{ fontSize: 11 }} tickFormatter={(value: string) => format(parseISO(value), "MMM d")} />
+              <YAxis tickLine={false} axisLine={false} width={58} tick={{ fontSize: 11 }} tickFormatter={(value: number) => compactMoney(value)} />
+              <ChartTooltip
+                content={<ChartTooltipContent
+                  labelFormatter={(label) => format(parseISO(String(label)), "EEEE, MMM d, yyyy")}
+                  formatter={(value) => <span className="font-semibold">{money(Number(value))}</span>}
+                />}
+              />
+              <Bar dataKey="discounts" fill="var(--color-discounts)" radius={[5, 5, 0, 0]} maxBarSize={32} />
+            </BarChart>
+          </ChartContainer>
+        )}
+      </ChartPanel>
+
+      <ChartPanel title="Money received by method" description="Restaurant receipts from orders marked paid." className="xl:col-span-2">
         {paymentBreakdown.length === 0 || totalCollected === 0 ? (
           <div className="flex h-64 items-center justify-center rounded-lg bg-muted/30 text-sm text-muted-foreground">No payments recorded in this period.</div>
         ) : (
@@ -204,31 +218,6 @@ export function FinanceCharts({ dailyRevenue, paymentBreakdown, stats }: Finance
                 {paymentBreakdown.map((item) => (
                   <Cell key={item.method} fill={methodColors[item.method] ?? "#64748b"} />
                 ))}
-              </Bar>
-            </BarChart>
-          </ChartContainer>
-        )}
-      </ChartPanel>
-
-      <ChartPanel title="Order value by type" description="Compare delivery, pickup, and dine-in totals and order counts." className="xl:col-span-2">
-        {totalOrderValue === 0 ? (
-          <div className="flex h-64 items-center justify-center rounded-lg bg-muted/30 text-sm text-muted-foreground">No orders to compare.</div>
-        ) : (
-          <ChartContainer config={fulfillmentConfig} className="h-72 w-full">
-            <BarChart data={orderTypes} margin={{ top: 8, right: 20, left: 8, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
-              <XAxis dataKey="label" tickLine={false} axisLine={false} tick={{ fontSize: 12 }} />
-              <YAxis tickLine={false} axisLine={false} width={66} tick={{ fontSize: 11 }} tickFormatter={(value: number) => compactMoney(value)} />
-              <ChartTooltip
-                content={<ChartTooltipContent labelKey="label" formatter={(value, _name, item) => (
-                  <div className="space-y-0.5">
-                    <p className="font-semibold">{money(Number(value))}</p>
-                    <p className="text-muted-foreground">{item.payload.orders} orders</p>
-                  </div>
-                )} />}
-              />
-              <Bar dataKey="orderValue" fill="var(--color-orderValue)" radius={[5, 5, 0, 0]} maxBarSize={76}>
-                {orderTypes.map((item) => <Cell key={item.label} fill={item.color} />)}
               </Bar>
             </BarChart>
           </ChartContainer>

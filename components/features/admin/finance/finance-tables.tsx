@@ -3,7 +3,7 @@
 
 import { useTransition, useOptimistic } from "react";
 import { format } from "date-fns";
-import { CheckCircle2, Loader2, XCircle, AlertTriangle } from "lucide-react";
+import { ArrowRight, CheckCircle2, Loader2, XCircle, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -47,7 +47,7 @@ function UnpaidTable({ initialOrders }: { initialOrders: UnpaidOrder[] }) {
             <Badge variant="destructive" className="text-xs font-bold">{orders.length}</Badge>
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {orders.length === 50 ? "Latest 50 orders · " : `${orders.length} orders · `}
+            {orders.length === 5 ? "Latest 5 orders · " : `${orders.length} recent orders · `}
             Shown total: <span className="font-bold text-rose-600 dark:text-rose-400">Rs. {totalUnpaid.toLocaleString()}</span>
           </p>
         </div>
@@ -108,6 +108,11 @@ function UnpaidTable({ initialOrders }: { initialOrders: UnpaidOrder[] }) {
           ))}
         </div>
       )}
+      <div className="border-t border-border/60 px-6 py-3">
+        <Link href="/admin/orders/history?payment=unpaid" className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline">
+          View all unpaid orders <ArrowRight className="h-4 w-4" />
+        </Link>
+      </div>
     </div>
   );
 }
@@ -125,7 +130,7 @@ function LostTable({ orders }: { orders: LostOrder[] }) {
             <Badge className="text-xs font-bold bg-amber-500 text-white border-0">{orders.length}</Badge>
           </h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            {orders.length === 25 ? "Latest 25 orders · " : `${orders.length} orders · `}
+            {orders.length === 5 ? "Latest 5 orders · " : `${orders.length} recent orders · `}
             Shown order value: <span className="font-bold text-amber-600 dark:text-amber-400">Rs. {totalLost.toLocaleString()}</span>
           </p>
         </div>
@@ -184,6 +189,11 @@ function LostTable({ orders }: { orders: LostOrder[] }) {
           ))}
         </div>
       )}
+      <div className="border-t border-border/60 px-6 py-3">
+        <Link href="/admin/orders/history?status=cancelled_rejected" className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline">
+          View all cancelled and rejected orders <ArrowRight className="h-4 w-4" />
+        </Link>
+      </div>
     </div>
   );
 }

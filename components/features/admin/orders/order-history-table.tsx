@@ -224,6 +224,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage,
               <SelectItem value="ready_for_pickup">Ready for pickup</SelectItem><SelectItem value="delayed">Delayed</SelectItem>
               <SelectItem value="out_for_delivery">Out for delivery</SelectItem><SelectItem value="delivered">Delivered</SelectItem>
               <SelectItem value="rejected">Rejected</SelectItem><SelectItem value="cancelled">Cancelled</SelectItem>
+              <SelectItem value="cancelled_rejected">Cancelled &amp; rejected</SelectItem>
             </SelectContent>
           </Select>
           <Select value={paymentFilter} onValueChange={setPaymentFilter}>

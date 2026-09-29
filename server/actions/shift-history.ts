@@ -2,7 +2,7 @@
 
 import { db } from "@/database/db";
 import { orders, registerShifts, users } from "@/database/schema";
-import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
+import { requireManagerPermission } from "@/lib/auth/session";
 import { and, eq, gte, lte, desc } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
@@ -28,8 +28,8 @@ export async function getShiftDetails(shiftId: string) {
         closedByName: closedByAlias.name,
       })
       .from(registerShifts)
-      .leftJoin(openedByAlias, eq(openedByAlias.id, registerShifts.openedById))
-      .leftJoin(closedByAlias, eq(closedByAlias.id, registerShifts.closedById))
+      .leftJoin(openedByAlias, and(eq(openedByAlias.id, registerShifts.openedById), eq(openedByAlias.restaurantId, session.restaurantId!)))
+      .leftJoin(closedByAlias, and(eq(closedByAlias.id, registerShifts.closedById), eq(closedByAlias.restaurantId, session.restaurantId!)))
       .where(and(eq(registerShifts.id, shiftId), eq(registerShifts.restaurantId, session.restaurantId!)));
 
     if (shiftRows.length === 0) {
@@ -58,8 +58,8 @@ export async function getShiftDetails(shiftId: string) {
         waiterName: waitersAlias.name,
       })
       .from(orders)
-      .leftJoin(ridersAlias, eq(orders.riderId, ridersAlias.id))
-      .leftJoin(waitersAlias, eq(orders.waiterId, waitersAlias.id))
+      .leftJoin(ridersAlias, and(eq(orders.riderId, ridersAlias.id), eq(ridersAlias.restaurantId, session.restaurantId!)))
+      .leftJoin(waitersAlias, and(eq(orders.waiterId, waitersAlias.id), eq(waitersAlias.restaurantId, session.restaurantId!)))
       .where(
         and(
           eq(orders.restaurantId, session.restaurantId!),
@@ -80,33 +80,35 @@ export async function getShiftDetails(shiftId: string) {
     const unpaidWaitersMap = new Map<string, { name: string, amount: number, orders: string[] }>();
 
     for (const o of boundedOrders) {
-      if (["cancelled", "rejected"].includes(o.status)) continue;
-      
-      totalGross += o.totalAmount;
-      
+      if (o.paymentStatus === "refunded") continue;
+      const isLost = ["cancelled", "rejected"].includes(o.status);
       if (o.paymentStatus === "paid") {
         if (o.paymentMethod === "Cash" || o.paymentMethod === "COD") {
           cashCollected += o.totalAmount;
         } else {
           digitalCollected += o.totalAmount;
         }
-      } else {
-        // Unpaid logic
-        if ((o.paymentMethod === "Cash" || o.paymentMethod === "COD") && o.orderType === "delivery" && o.riderId) {
-          cashWithRiders += o.totalAmount;
-          const current = unpaidRidersMap.get(o.riderId) || { name: o.riderName || "Unknown", amount: 0, orders: [] };
-          current.amount += o.totalAmount;
-          current.orders.push(o.id.slice(-6).toUpperCase());
-          unpaidRidersMap.set(o.riderId, current);
-        } else if ((o.paymentMethod === "Cash" || o.paymentMethod === "COD") && ["dine_in", "pickup"].includes(o.orderType) && o.waiterId) {
-          cashWithWaiters += o.totalAmount;
-          const current = unpaidWaitersMap.get(o.waiterId) || { name: o.waiterName || "Unknown", amount: 0, orders: [] };
-          current.amount += o.totalAmount;
-          current.orders.push(o.id.slice(-6).toUpperCase());
-          unpaidWaitersMap.set(o.waiterId, current);
-        } else {
-          unpaidCredit += o.totalAmount;
-        }
+        if (!isLost) totalGross += o.totalAmount;
+        continue;
+      }
+
+      if (isLost) continue;
+      totalGross += o.totalAmount;
+      if (o.paymentStatus === "collected_by_rider" && (o.paymentMethod === "Cash" || o.paymentMethod === "COD") && o.orderType === "delivery" && o.riderId) {
+        // The customer paid the rider; this money is still outside the register.
+        cashWithRiders += o.totalAmount;
+        const current = unpaidRidersMap.get(o.riderId) || { name: o.riderName || "Unknown", amount: 0, orders: [] };
+        current.amount += o.totalAmount;
+        current.orders.push(o.id.slice(-6).toUpperCase());
+        unpaidRidersMap.set(o.riderId, current);
+      } else if (o.paymentStatus === "unpaid" && (o.paymentMethod === "Cash" || o.paymentMethod === "COD") && ["dine_in", "pickup"].includes(o.orderType) && o.waiterId) {
+        cashWithWaiters += o.totalAmount;
+        const current = unpaidWaitersMap.get(o.waiterId) || { name: o.waiterName || "Unknown", amount: 0, orders: [] };
+        current.amount += o.totalAmount;
+        current.orders.push(o.id.slice(-6).toUpperCase());
+        unpaidWaitersMap.set(o.waiterId, current);
+      } else if (o.paymentStatus === "unpaid") {
+        unpaidCredit += o.totalAmount;
       }
     }
 

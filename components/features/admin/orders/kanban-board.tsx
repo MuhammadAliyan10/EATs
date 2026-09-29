@@ -10,10 +10,8 @@ import {
   useSensor,
   useSensors,
   DragStartEvent,
-  DragOverEvent,
   DragEndEvent,
 } from "@dnd-kit/core";
-import { SortableContext, arrayMove, horizontalListSortingStrategy } from "@dnd-kit/sortable";
 import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { getLiveOrders, updateLiveOrderStatus, OrderStatus, LiveOrderProjection } from "@/server/actions/live-orders";
@@ -22,7 +20,7 @@ import { KanbanCard } from "./kanban-card";
 import { ManualOrderDialog } from "./manual-order-dialog";
 import { ShiftManager } from "../finance/shift-manager";
 import { toast } from "sonner";
-import { Loader2, Plus, Volume2, VolumeX, Clock } from "lucide-react";
+import { Plus, Volume2, VolumeX, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
@@ -74,6 +72,7 @@ interface LiveOrdersBoardProps {
 }
 
 type LiveOrdersCache = { success: boolean; data?: LiveOrderProjection[]; truncated?: boolean };
+const EMPTY_ORDERS: LiveOrderProjection[] = [];
 
 const KITCHEN_COLUMNS: OrderStatus[] = ["approved", "preparing", "ready_for_pickup", "delayed"];
 const ADMIN_COLUMNS: OrderStatus[] = [
@@ -97,8 +96,11 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
 
   // Persist muted preference
   useEffect(() => {
-    try { setIsMuted(localStorage.getItem("orders-alerts-muted") === "true"); } catch { /* Storage may be unavailable. */ }
-    mutePreferenceLoaded.current = true;
+    const timeout = window.setTimeout(() => {
+      try { setIsMuted(localStorage.getItem("orders-alerts-muted") === "true"); } catch { /* Storage may be unavailable. */ }
+      mutePreferenceLoaded.current = true;
+    }, 0);
+    return () => window.clearTimeout(timeout);
   }, []);
   useEffect(() => {
     if (!mutePreferenceLoaded.current) return;
@@ -116,14 +118,13 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
   const searchParams = useSearchParams();
 
   const searchQuery = searchParams.get("search") || "";
-  const [searchInput, setSearchInput] = useState(searchQuery);
+  const [searchDraft, setSearchDraft] = useState({ query: searchQuery, value: searchQuery });
+  const searchInput = searchDraft.query === searchQuery ? searchDraft.value : searchQuery;
   const deferredSearchQuery = useDeferredValue(searchInput);
   const typeFilter = searchParams.get("type") || "all";
   const searchParamsValue = searchParams.toString();
 
-  const setSearchQuery = (val: string) => setSearchInput(val);
-
-  useEffect(() => setSearchInput(searchQuery), [searchQuery]);
+  const setSearchQuery = (value: string) => setSearchDraft({ query: searchQuery, value });
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams(searchParamsValue);
@@ -146,7 +147,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
   const { data: result, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["live-orders", restaurantId],
     queryFn: async () => {
-      const response = await getLiveOrders(Date.now());
+      const response = await getLiveOrders();
       if (!response.success) throw new Error(response.error || "Failed to load orders.");
       return response;
     },
@@ -159,7 +160,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
     refetchIntervalInBackground: false, // stop polling when tab is hidden
   });
 
-  const orders = result?.data || [];
+  const orders = result?.data ?? EMPTY_ORDERS;
 
   const filteredOrders = useMemo(() => {
     let filtered = orders;
