@@ -1,8 +1,8 @@
 import { db } from "@/database/db";
 import { orders, orderItems, menuItems, categories, inventoryItems } from "@/database/schema";
-import { eq, and, gte, lt, desc, sql, ne } from "drizzle-orm";
-import { startOfDay, endOfDay, subDays } from "date-fns";
-import { formatInTimeZone } from "date-fns-tz";
+import { eq, and, gte, lt, desc, sql, notInArray } from "drizzle-orm";
+import { addDays, subDays } from "date-fns";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { unstable_cache } from "next/cache";
 import { requireAdmin } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
@@ -29,18 +29,19 @@ export async function getDashboardKPIs(): Promise<DashboardKPIs> {
   return tenantCache("dashboard-kpis", restaurantId, async () => {
     const now = new Date();
     const overdueCutoff = new Date(now.getTime() - 5 * 60_000);
-    const todayStart = startOfDay(now);
-    const todayEnd = endOfDay(now);
-    const yesterdayStart = startOfDay(subDays(now, 1));
-    const yesterdayEnd = endOfDay(subDays(now, 1));
+    const timeZone = "Asia/Karachi";
+    const todayDate = formatInTimeZone(now, timeZone, "yyyy-MM-dd");
+    const todayStart = fromZonedTime(`${todayDate}T00:00:00`, timeZone);
+    const todayEnd = addDays(todayStart, 1);
+    const yesterdayStart = subDays(todayStart, 1);
     const [todayStatsRaw, yesterdayStatsRaw, operationsStats] = await Promise.all([
       db.select({
-        revenue: sql<number>`coalesce(sum(case when ${orders.status} != 'cancelled' then ${orders.totalAmount} else 0 end), 0)::int`,
-        count: sql<number>`count(${orders.id})::int`,
+        revenue: sql<number>`coalesce(sum(case when ${orders.status} not in ('cancelled', 'rejected') then ${orders.totalAmount} else 0 end), 0)::int`,
+        count: sql<number>`count(*) filter (where ${orders.status} not in ('cancelled', 'rejected'))::int`,
         pendingCount: sql<number>`coalesce(sum(case when ${orders.status} in ('pending', 'approved') then 1 else 0 end), 0)::int`,
       }).from(orders).where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, todayStart), lt(orders.createdAt, todayEnd))),
-      db.select({ revenue: sql<number>`coalesce(sum(case when ${orders.status} != 'cancelled' then ${orders.totalAmount} else 0 end), 0)::int` })
-        .from(orders).where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, yesterdayStart), lt(orders.createdAt, yesterdayEnd))),
+      db.select({ revenue: sql<number>`coalesce(sum(case when ${orders.status} not in ('cancelled', 'rejected') then ${orders.totalAmount} else 0 end), 0)::int` })
+        .from(orders).where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, yesterdayStart), lt(orders.createdAt, todayStart))),
       db.select({
         overduePendingCount: sql<number>`count(case when ${orders.status} = 'pending' and ${orders.createdAt} < ${overdueCutoff} then 1 end)::int`,
         delayedOrdersCount: sql<number>`count(case when ${orders.status} = 'delayed' then 1 end)::int`,
@@ -52,7 +53,7 @@ export async function getDashboardKPIs(): Promise<DashboardKPIs> {
     const pendingOrdersCount = todayStatsRaw[0]?.pendingCount ?? 0;
     return {
       todayRevenue,
-      revenueComparison: yesterdayRevenue > 0 ? ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100 : todayRevenue > 0 ? 100 : 0,
+      revenueComparison: yesterdayRevenue > 0 ? ((todayRevenue - yesterdayRevenue) / yesterdayRevenue) * 100 : null,
       todayOrdersCount,
       pendingOrdersCount,
       overduePendingCount: operationsStats[0]?.overduePendingCount ?? 0,
@@ -66,8 +67,10 @@ export async function getWeeklyRevenueTrend(): Promise<WeeklyRevenuePoint[]> {
   const restaurantId = await requireTenantPermission("orders", "read");
   if (!restaurantId) return [];
   return tenantCache("dashboard-weekly-trend", restaurantId, async () => {
-    const sevenDaysAgo = startOfDay(subDays(new Date(), 6));
     const timeZone = "Asia/Karachi";
+    const todayDate = formatInTimeZone(new Date(), timeZone, "yyyy-MM-dd");
+    const pakistanTodayStart = fromZonedTime(`${todayDate}T00:00:00`, timeZone);
+    const sevenDaysAgo = subDays(pakistanTodayStart, 6);
     // Use a trusted SQL literal so the SELECT and GROUP BY don't compile the
     // same timezone as different bind parameters (which PostgreSQL treats as
     // different grouping expressions).
@@ -77,7 +80,7 @@ export async function getWeeklyRevenueTrend(): Promise<WeeklyRevenuePoint[]> {
       revenue: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::int`,
       orders: sql<number>`count(${orders.id})::int`,
     }).from(orders)
-      .where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, sevenDaysAgo), ne(orders.status, "cancelled")))
+      .where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, sevenDaysAgo), notInArray(orders.status, ["cancelled", "rejected"])))
       .groupBy(sql`1`)
       .orderBy(sql`min(${orders.createdAt})`);
     return Array.from({ length: 7 }, (_, index) => {
@@ -93,7 +96,7 @@ export async function getTopSellingItems(limit = 5): Promise<TopSellingItem[]> {
   const restaurantId = await requireTenantPermission("menu", "read");
   if (!restaurantId) return [];
   const safeLimit = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 20) : 5;
-  return tenantCache(`dashboard-top-selling-${safeLimit}`, restaurantId, () => db.select({
+  return tenantCache(`dashboard-top-selling-30d-${safeLimit}`, restaurantId, () => db.select({
     id: menuItems.id,
     name: menuItems.name,
     categoryName: categories.name,
@@ -103,7 +106,7 @@ export async function getTopSellingItems(limit = 5): Promise<TopSellingItem[]> {
     .innerJoin(menuItems, eq(orderItems.menuItemId, menuItems.id))
     .innerJoin(categories, eq(menuItems.categoryId, categories.id))
     .innerJoin(orders, eq(orderItems.orderId, orders.id))
-    .where(and(eq(orders.restaurantId, restaurantId), eq(menuItems.restaurantId, restaurantId), ne(orders.status, "cancelled")))
+    .where(and(eq(orders.restaurantId, restaurantId), eq(menuItems.restaurantId, restaurantId), gte(orders.createdAt, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)), notInArray(orders.status, ["cancelled", "rejected"])))
     .groupBy(menuItems.id, menuItems.name, categories.name)
     .orderBy(sql`sum(${orderItems.quantity}) desc`)
     .limit(safeLimit));
@@ -158,11 +161,11 @@ export async function getLowStockAlerts(limit = 5): Promise<LowStockAlert[]> {
 export async function getOrderSourceDistribution(): Promise<OrderSourceData[]> {
   const restaurantId = await requireTenantPermission("orders", "read");
   if (!restaurantId) return [];
-  return tenantCache("dashboard-order-sources", restaurantId, () => db.select({
+  return tenantCache("dashboard-order-sources-30d", restaurantId, () => db.select({
     source: orders.source,
     revenue: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::int`,
     orders: sql<number>`count(${orders.id})::int`,
   }).from(orders)
-    .where(and(eq(orders.restaurantId, restaurantId), ne(orders.status, "cancelled")))
+    .where(and(eq(orders.restaurantId, restaurantId), gte(orders.createdAt, new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)), notInArray(orders.status, ["cancelled", "rejected"])))
     .groupBy(orders.source));
 }

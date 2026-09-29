@@ -1,164 +1,130 @@
 "use server";
 
 import { db } from "@/database/db";
-import { restaurants, orders, tenantBillingLedger, users } from "@/database/schema";
+import { restaurants, orders } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
-import { eq, sum, count, desc, gte, lt, and } from "drizzle-orm";
+import { and, count, desc, eq, gte, lt, notInArray, sql } from "drizzle-orm";
 
-export async function getMatrixAnalytics(periodDays: number = 90) {
+const excludedStatuses: ("cancelled" | "rejected")[] = ["cancelled", "rejected"];
+
+function percentChange(current: number, previous: number): number | null {
+  return previous > 0 ? ((current - previous) / previous) * 100 : null;
+}
+
+function pakistanDayKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Karachi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+export async function getMatrixAnalytics(periodDays = 90) {
   const session = await getSession();
   if (!session || session.role !== "super-admin") {
-    throw new Error("Unauthorized: God Mode Required");
+    throw new Error("Unauthorized: Super admin access required");
   }
 
-  const oneYearAgo   = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
-  const periodStart  = new Date(Date.now() - periodDays * 24 * 60 * 60 * 1000);
-  const prevPeriodStart = new Date(Date.now() - periodDays * 2 * 24 * 60 * 60 * 1000);
+  const allowedPeriods = [30, 60, 90, 180] as const;
+  const safePeriod = allowedPeriods.includes(periodDays as (typeof allowedPeriods)[number]) ? periodDays : 90;
+  const now = new Date();
+  const periodStart = new Date(now.getTime() - safePeriod * 24 * 60 * 60 * 1000);
+  const previousStart = new Date(now.getTime() - safePeriod * 2 * 24 * 60 * 60 * 1000);
+  const yearStart = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+  const currentPeriodWhere = gte(orders.createdAt, periodStart);
+  const currentValidOrdersWhere = and(currentPeriodWhere, notInArray(orders.status, excludedStatuses));
+  const previousPeriodWhere = and(gte(orders.createdAt, previousStart), lt(orders.createdAt, periodStart));
 
-  const [allOrders, allTenants, allLedger, prevPeriodOrders, ordersByTenant] = await Promise.all([
-    db.query.orders.findMany({
-      columns: { totalAmount: true, createdAt: true, orderType: true, deliveryDistanceKm: true, deliveryFee: true, status: true, restaurantId: true },
-      where: gte(orders.createdAt, oneYearAgo),
-    }),
-    db.query.restaurants.findMany({
-      columns: { id: true, name: true, isActive: true, createdAt: true, maxDeliveryRadiusKm: true, subscriptionTier: true, commissionRate: true },
-    }),
-    db.query.tenantBillingLedger.findMany({
-      columns: { amount: true, createdAt: true },
-      where: gte(tenantBillingLedger.createdAt, oneYearAgo),
-    }),
-    // Previous period for MoM comparison
-    db.query.orders.findMany({
-      columns: { totalAmount: true, status: true },
-      where: and(gte(orders.createdAt, prevPeriodStart), lt(orders.createdAt, periodStart)),
-    }),
-    // Per-tenant GMV
-    db.select({ name: restaurants.name, gmv: sum(orders.totalAmount), orderCount: count() })
-      .from(orders)
-      .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
-      .groupBy(restaurants.name)
-      .orderBy(desc(sum(orders.totalAmount)))
-      .limit(8),
+  const [currentSummaryRows, previousSummaryRows, dailyRows, orderTypes, statuses, topTenants, newTenantRows, tenantsAtStart, tenantCounts] = await Promise.all([
+    db.select({
+      gmv: sql<number>`coalesce(sum(case when ${orders.status} not in ('cancelled', 'rejected') then ${orders.totalAmount} else 0 end), 0)::int`,
+      orderCount: sql<number>`count(*) filter (where ${orders.status} not in ('cancelled', 'rejected'))::int`,
+      delivered: sql<number>`count(*) filter (where ${orders.status} = 'delivered')::int`,
+      resolved: sql<number>`count(*) filter (where ${orders.status} in ('delivered', 'cancelled', 'rejected'))::int`,
+    }).from(orders).where(currentPeriodWhere),
+    db.select({
+      gmv: sql<number>`coalesce(sum(case when ${orders.status} not in ('cancelled', 'rejected') then ${orders.totalAmount} else 0 end), 0)::int`,
+      orderCount: sql<number>`count(*) filter (where ${orders.status} not in ('cancelled', 'rejected'))::int`,
+      delivered: sql<number>`count(*) filter (where ${orders.status} = 'delivered')::int`,
+      resolved: sql<number>`count(*) filter (where ${orders.status} in ('delivered', 'cancelled', 'rejected'))::int`,
+    }).from(orders).where(previousPeriodWhere),
+    db.select({
+      date: sql<string>`to_char(date_trunc('day', ${orders.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Karachi'), 'YYYY-MM-DD')`,
+      gmv: sql<number>`coalesce(sum(case when ${orders.status} not in ('cancelled', 'rejected') then ${orders.totalAmount} else 0 end), 0)::int`,
+      orderCount: sql<number>`count(*) filter (where ${orders.status} not in ('cancelled', 'rejected'))::int`,
+    }).from(orders).where(gte(orders.createdAt, periodStart)).groupBy(sql`1`).orderBy(sql`1`),
+    db.select({ orderType: orders.orderType, orderCount: count() }).from(orders)
+      .where(currentValidOrdersWhere).groupBy(orders.orderType).orderBy(desc(count())),
+    db.select({ status: orders.status, orderCount: count() }).from(orders)
+      .where(gte(orders.createdAt, periodStart)).groupBy(orders.status).orderBy(desc(count())),
+    db.select({ id: restaurants.id, name: restaurants.name, gmv: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::int`, orderCount: count() })
+      .from(orders).innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
+      .where(and(gte(orders.createdAt, periodStart), notInArray(orders.status, excludedStatuses)))
+      .groupBy(restaurants.id, restaurants.name).orderBy(desc(sql`sum(${orders.totalAmount})`)).limit(8),
+    db.select({ month: sql<string>`to_char(date_trunc('month', ${restaurants.createdAt}), 'YYYY-MM')`, count: count() })
+      .from(restaurants).where(gte(restaurants.createdAt, yearStart)).groupBy(sql`1`).orderBy(sql`1`),
+    db.select({ count: count() }).from(restaurants).where(lt(restaurants.createdAt, yearStart)),
+    db.select({
+      total: count(),
+      active: sql<number>`count(*) filter (where ${restaurants.isActive} = true)::int`,
+    }).from(restaurants),
   ]);
 
-  const currentPeriodOrders = allOrders.filter(o => o.createdAt && o.createdAt >= periodStart);
+  const current = currentSummaryRows[0] ?? { gmv: 0, orderCount: 0, delivered: 0, resolved: 0 };
+  const previous = previousSummaryRows[0] ?? { gmv: 0, orderCount: 0, delivered: 0, resolved: 0 };
+  const currentGmv = Number(current.gmv);
+  const prevGmv = Number(previous.gmv);
+  const currentOrders = Number(current.orderCount);
+  const prevOrders = Number(previous.orderCount);
+  const currentAov = currentOrders > 0 ? currentGmv / currentOrders : 0;
+  const prevAov = prevOrders > 0 ? prevGmv / prevOrders : 0;
+  const currentResolved = Number(current.resolved);
+  const previousResolved = Number(previous.resolved);
+  const currentRate = currentResolved > 0 ? (Number(current.delivered) / currentResolved) * 100 : 0;
+  const prevRate = previousResolved > 0 ? (Number(previous.delivered) / previousResolved) * 100 : 0;
 
-  // ── Period KPIs ────────────────────────────────────────────────────────────
-  const currentGmv   = currentPeriodOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
-  const prevGmv      = prevPeriodOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
-  const currentOrders = currentPeriodOrders.length;
-  const prevOrders   = prevPeriodOrders.length;
-  const currentAov   = currentOrders > 0 ? currentGmv / currentOrders : 0;
-  const prevAov      = prevOrders > 0 ? prevGmv / prevOrders : 0;
-
-  const currentDelivered = currentPeriodOrders.filter(o => o.status === "delivered").length;
-  const prevDelivered    = prevPeriodOrders.filter(o => o.status === "delivered").length;
-  const currentRate      = currentOrders > 0 ? (currentDelivered / currentOrders) * 100 : 0;
-  const prevRate         = prevOrders > 0 ? (prevDelivered / prevOrders) * 100 : 0;
-
-  const gmvDelta      = prevGmv > 0      ? ((currentGmv - prevGmv) / prevGmv) * 100         : 0;
-  const ordersDelta   = prevOrders > 0   ? ((currentOrders - prevOrders) / prevOrders) * 100 : 0;
-  const aovDelta      = prevAov > 0      ? ((currentAov - prevAov) / prevAov) * 100           : 0;
-  const rateDelta     = prevRate > 0     ? ((currentRate - prevRate) / prevRate) * 100         : 0;
-
-  // ── 12-month timeline ──────────────────────────────────────────────────────
-  const months = Array.from({ length: 12 }, (_, i) => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - (11 - i));
-    return { label: d.toLocaleDateString("en-US", { month: "short", year: "2-digit" }), year: d.getFullYear(), month: d.getMonth() };
+  const dailyByDate = new Map(dailyRows.map((row) => [row.date, { gmv: Number(row.gmv), orders: Number(row.orderCount) }]));
+  const dailyData = Array.from({ length: safePeriod }, (_, index) => {
+    const date = new Date(now);
+    date.setDate(now.getDate() - (safePeriod - index - 1));
+    const key = pakistanDayKey(date);
+    return { date: date.toLocaleDateString("en-PK", { month: "short", day: "numeric", timeZone: "Asia/Karachi" }), gmv: dailyByDate.get(key)?.gmv ?? 0, orders: dailyByDate.get(key)?.orders ?? 0 };
   });
 
-  const monthlyRevenue = months.map(m => {
-    const mo = allOrders.filter(o => o.createdAt?.getFullYear() === m.year && o.createdAt?.getMonth() === m.month);
-    const ml = allLedger.filter(l => l.createdAt?.getFullYear() === m.year && l.createdAt?.getMonth() === m.month);
-    const gmv     = mo.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
-    const revenue = ml.filter(l => l.amount < 0).reduce((s, l) => s + Math.abs(l.amount), 0);
-    const orderCount = mo.length;
-    const aov     = orderCount > 0 ? gmv / orderCount : 0;
-    return { month: m.label, gmv, revenue, orderCount, aov: Math.round(aov) };
+  const monthlyCounts = new Map(newTenantRows.map((row) => [row.month, Number(row.count)]));
+  let cumulative = Number(tenantsAtStart[0]?.count ?? 0);
+  const tenantGrowth = Array.from({ length: 12 }, (_, index) => {
+    const monthDate = new Date(yearStart.getFullYear(), yearStart.getMonth() + index, 1);
+    const key = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, "0")}`;
+    const onboarded = monthlyCounts.get(key) ?? 0;
+    cumulative += onboarded;
+    return { month: monthDate.toLocaleDateString("en-PK", { month: "short", timeZone: "UTC" }), onboarded, cumulative };
   });
 
-  // ── Daily (last 30 days) ───────────────────────────────────────────────────
-  const dailyData = Array.from({ length: 30 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (29 - i));
-    const dateStr = d.toISOString().split("T")[0];
-    const dayOrders = allOrders.filter(o => (o.createdAt as Date)?.toISOString().startsWith(dateStr));
-    const gmv = dayOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0);
-    return { date: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }), gmv, orders: dayOrders.length };
-  });
-
-  // ── Tenant growth ──────────────────────────────────────────────────────────
-  const tenantGrowth = months.map(m => ({
-    month: m.label,
-    onboarded: allTenants.filter(t => t.createdAt?.getFullYear() === m.year && t.createdAt?.getMonth() === m.month).length,
-    cumulative: allTenants.filter(t => {
-      const cd = t.createdAt; if (!cd) return false;
-      return cd.getFullYear() < m.year || (cd.getFullYear() === m.year && cd.getMonth() <= m.month);
-    }).length,
+  const orderTypeData = orderTypes.map((row) => ({
+    name: (row.orderType ?? "Other").replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+    value: Number(row.orderCount),
   }));
-
-  // ── Order type breakdown ───────────────────────────────────────────────────
-  const typeMap: Record<string, number> = {};
-  allOrders.forEach(o => { const k = o.orderType ?? "unknown"; typeMap[k] = (typeMap[k] ?? 0) + 1; });
-  const orderTypeData = Object.entries(typeMap).map(([name, value]) => ({
-    name: name.charAt(0).toUpperCase() + name.slice(1).replace("_", " "),
-    value,
-  }));
-
-  // ── Status breakdown ───────────────────────────────────────────────────────
-  const statusMap: Record<string, number> = {};
-  currentPeriodOrders.forEach(o => { statusMap[o.status] = (statusMap[o.status] ?? 0) + 1; });
-  const statusBreakdown = Object.entries(statusMap).map(([status, count]) => ({ status, count }));
-
-  // ── Top tenants ────────────────────────────────────────────────────────────
-  const topTenants = ordersByTenant.map(t => ({ name: t.name ?? "Unknown", gmv: Number(t.gmv ?? 0), orderCount: Number(t.orderCount ?? 0) }));
-
-  // ── Cumulative ─────────────────────────────────────────────────────────────
-  let rGmv = 0, rRev = 0;
-  const cumulativeRevenue = monthlyRevenue.map(m => {
-    rGmv += m.gmv; rRev += m.revenue;
-    return { month: m.month, cumulativeGmv: rGmv, cumulativeRevenue: rRev };
-  });
-
-  // ── Delivery economics ─────────────────────────────────────────────────────
-  const orderEconomics = allOrders
-    .filter(o => o.orderType === "delivery" && o.deliveryDistanceKm !== null)
-    .slice(-150)
-    .map(o => ({ distance: Number(o.deliveryDistanceKm ?? 0), fee: o.deliveryFee ?? 0, value: Number(o.totalAmount ?? 0) }));
-
-  // ── Health radar ───────────────────────────────────────────────────────────
-  const activeTenants = allTenants.filter(t => t.isActive).length;
-  const avgRadius     = allTenants.reduce((s, t) => s + Number(t.maxDeliveryRadiusKm ?? 0), 0) / (allTenants.length || 1);
-  const avgAov        = allOrders.length > 0 ? allOrders.reduce((s, o) => s + Number(o.totalAmount ?? 0), 0) / allOrders.length : 0;
-  const deliveredAll  = allOrders.filter(o => o.status === "delivered").length;
-  const completionRate = allOrders.length > 0 ? (deliveredAll / allOrders.length) * 100 : 0;
-
-  const platformHealth = [
-    { metric: "AOV",            value: Math.min(100, Math.round((avgAov / 5000) * 100)) },
-    { metric: "Active Tenants", value: Math.min(100, Math.round((activeTenants / (allTenants.length || 1)) * 100)) },
-    { metric: "Coverage",       value: Math.min(100, Math.round((avgRadius / 15) * 100)) },
-    { metric: "Fulfillment",    value: Math.round(completionRate) },
-    { metric: "Monetization",   value: Math.min(100, Math.round(((rRev / (rGmv || 1)) * 100) * 10)) },
-  ];
+  const statusBreakdown = statuses.map((row) => ({ status: row.status.replaceAll("_", " "), count: Number(row.orderCount) }));
+  const topTenantData = topTenants.map((row) => ({ id: row.id, name: row.name, gmv: Number(row.gmv), orderCount: Number(row.orderCount) }));
 
   return {
     kpis: {
-      currentGmv, prevGmv, gmvDelta,
-      currentOrders, prevOrders, ordersDelta,
-      currentAov, prevAov, aovDelta,
-      currentRate, prevRate, rateDelta,
+      currentGmv, prevGmv, gmvDelta: percentChange(currentGmv, prevGmv),
+      currentOrders, prevOrders, ordersDelta: percentChange(currentOrders, prevOrders),
+      currentAov, prevAov, aovDelta: percentChange(currentAov, prevAov),
+      currentRate, prevRate, rateDelta: percentChange(currentRate, prevRate),
+      currentResolved, prevResolved: previousResolved,
     },
-    monthlyRevenue,
     dailyData,
     tenantGrowth,
     orderTypeData,
     statusBreakdown,
-    topTenants,
-    cumulativeRevenue,
-    orderEconomics,
-    platformHealth,
-    activeTenants,
-    totalTenants: allTenants.length,
+    topTenants: topTenantData,
+    activeTenants: Number(tenantCounts[0]?.active ?? 0),
+    totalTenants: Number(tenantCounts[0]?.total ?? cumulative),
   };
 }

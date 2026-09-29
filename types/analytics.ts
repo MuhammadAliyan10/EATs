@@ -6,7 +6,7 @@ export type OrderStatus = Order["status"];
 
 export interface DashboardKPIs {
   todayRevenue: number;
-  revenueComparison: number; // percentage difference from yesterday
+  revenueComparison: number | null; // null when yesterday had no sales to compare
   todayOrdersCount: number;
   pendingOrdersCount: number;
   overduePendingCount: number;

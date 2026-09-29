@@ -1,6 +1,5 @@
 // components/features/admin/dashboard/metric-cards.tsx
 import { TrendingUp, TrendingDown, ShoppingBag, Receipt, AlertCircle, ArrowRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import type { DashboardKPIs } from "@/types/analytics";
 import { cn } from "@/lib/utils";
@@ -16,7 +15,7 @@ interface MetricCardsProps {
 }
 
 export function MetricCards({ data }: MetricCardsProps) {
-  const isPositive = data.revenueComparison >= 0;
+  const isPositive = data.revenueComparison === null || data.revenueComparison >= 0;
 
   return (
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -35,10 +34,10 @@ export function MetricCards({ data }: MetricCardsProps) {
               "inline-flex items-center gap-0.5 text-xs font-bold px-1.5 py-0.5 rounded",
               isPositive ? "bg-primary-foreground/20 text-primary-foreground" : "bg-red-500/30 text-red-100"
             )}>
-              {isPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-              {Math.abs(data.revenueComparison).toFixed(1)}%
+              {data.revenueComparison !== null && (isPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />)}
+              {data.revenueComparison === null ? (data.todayRevenue > 0 ? "New sales today" : "No sales yesterday") : `${Math.abs(data.revenueComparison).toFixed(1)}%`}
             </span>
-            <span className="text-xs text-primary-foreground/70">vs yesterday</span>
+            {data.revenueComparison !== null && <span className="text-xs text-primary-foreground/70">vs yesterday</span>}
           </div>
         </CardContent>
       </Card>
@@ -58,7 +57,7 @@ export function MetricCards({ data }: MetricCardsProps) {
             "text-sm font-semibold",
             data.pendingOrdersCount > 0 ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"
           )}>
-            Active Orders
+            Orders waiting
           </CardTitle>
           <div className={cn(
             "w-8 h-8  flex items-center justify-center",
@@ -101,14 +100,14 @@ export function MetricCards({ data }: MetricCardsProps) {
       {/* Average Ticket Size */}
       <Card className="shadow-sm">
         <CardHeader className="flex flex-row items-center justify-between pb-2 space-y-0">
-          <CardTitle className="text-sm font-semibold text-muted-foreground">Avg. Ticket Size</CardTitle>
+          <CardTitle className="text-sm font-semibold text-muted-foreground">Average order</CardTitle>
           <div className="w-8 h-8 bg-muted flex items-center justify-center">
             <Receipt className="h-4 w-4 text-muted-foreground" />
           </div>
         </CardHeader>
         <CardContent>
           <div className="text-3xl font-black tracking-tight">Rs. {data.averageOrderValue.toLocaleString()}</div>
-          <span className="text-xs text-muted-foreground mt-2 block">Average spend per order</span>
+          <span className="text-xs text-muted-foreground mt-2 block">Average spend on orders today</span>
         </CardContent>
       </Card>
     </div>

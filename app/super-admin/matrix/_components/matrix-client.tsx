@@ -1,448 +1,181 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getMatrixAnalytics } from "@/server/actions/super-admin/matrix";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/shared/page-header";
 import { RefreshButton } from "../../_components/refresh-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/utils";
-import {
-  AreaChart, Area, BarChart, Bar, LineChart, Line,
-  ComposedChart, PieChart, Pie, Cell, RadarChart, Radar,
-  PolarGrid, PolarAngleAxis, PolarRadiusAxis,
-  ScatterChart, Scatter, XAxis, YAxis, CartesianGrid,
-  Tooltip, Legend, ResponsiveContainer,
-} from "recharts";
-import {
-  TrendingUp, TrendingDown, ShoppingBag, Banknote, Percent, Star,
-  ArrowUpRight, ArrowDownRight, Store, Users,
-} from "lucide-react";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, ShoppingBag, Store } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// ─── Color Palettes ───────────────────────────────────────────────────────────
-
-const CHART_COLORS = {
-  indigo:  "#6366f1",
-  emerald: "#10b981",
-  amber:   "#f59e0b",
-  rose:    "#f43f5e",
-  violet:  "#8b5cf6",
-  cyan:    "#06b6d4",
-  orange:  "#f97316",
-  teal:    "#14b8a6",
-};
-
-const PIE_COLORS   = [CHART_COLORS.indigo, CHART_COLORS.emerald, CHART_COLORS.amber, CHART_COLORS.rose, CHART_COLORS.violet];
+const PERIOD_OPTIONS = [30, 60, 90, 180] as const;
+const CHART_COLORS = ["#6366f1", "#06b6d4", "#10b981", "#f59e0b", "#f97316", "#ec4899", "#8b5cf6", "#14b8a6"];
 const STATUS_COLORS: Record<string, string> = {
-  delivered:  CHART_COLORS.emerald,
-  pending:    CHART_COLORS.amber,
-  preparing:  CHART_COLORS.indigo,
-  ready:      CHART_COLORS.violet,
-  cancelled:  CHART_COLORS.rose,
-  rejected:   "#ef4444",
+  pending: "#f59e0b", approved: "#06b6d4", preparing: "#6366f1", ready_for_pickup: "#8b5cf6",
+  delayed: "#f97316", out_for_delivery: "#0ea5e9", delivered: "#10b981", cancelled: "#ef4444", rejected: "#71717a",
 };
 
-const PERIOD_OPTIONS = [
-  { label: "30D",  days: 30 },
-  { label: "60D",  days: 60 },
-  { label: "90D",  days: 90 },
-  { label: "180D", days: 180 },
-];
-
-// ─── KPI Delta Card ───────────────────────────────────────────────────────────
-
-function KpiDeltaCard({
-  title, current, formatted, delta, sub, icon: Icon, color, invertDelta,
-}: {
-  title: string;
-  current: number;
-  formatted: string;
-  delta: number;
-  sub: string;
-  icon: any;
-  color: string;
-  invertDelta?: boolean;
+function TrendCard({ title, value, delta, helper, icon: Icon, tone, iconTone, hasActivity }: {
+  title: string; value: string; delta: number | null; helper: string; icon: LucideIcon; tone: string; iconTone: string; hasActivity: boolean;
 }) {
-  const positive = invertDelta ? delta < 0 : delta > 0;
-  const DeltaIcon = positive ? ArrowUpRight : ArrowDownRight;
-
+  const isUp = delta !== null && delta > 0;
+  const DeltaIcon = isUp ? ArrowUpRight : ArrowDownRight;
+  const isFlat = delta === null || Math.abs(delta) < 0.05;
   return (
-    <Card className="overflow-hidden">
+    <Card className="overflow-hidden border-0 shadow-sm ring-1 ring-border/70">
+      <div className={cn("h-1", tone)} />
       <CardContent className="p-5">
-        <div className="flex items-start justify-between">
-          <div className="space-y-1 flex-1">
-            <p className="text-xs font-medium text-zinc-500 uppercase tracking-wide">{title}</p>
-            <p className="text-2xl font-bold text-zinc-900">{formatted}</p>
-            <p className="text-[11px] text-zinc-400">{sub}</p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm text-muted-foreground">{title}</p>
+            <p className="mt-2 text-2xl font-bold tracking-tight">{value}</p>
           </div>
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${color}`}>
-            <Icon className="w-5 h-5" />
-          </div>
+          <span className={cn("rounded-xl p-2.5", iconTone)}><Icon className="size-5" /></span>
         </div>
-        {delta !== 0 && (
-          <div className={`mt-3 inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full ${positive ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>
-            <DeltaIcon className="w-3 h-3" />
-            {Math.abs(delta).toFixed(1)}% vs prev period
-          </div>
-        )}
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+          <span className={cn("inline-flex items-center gap-1 rounded-full px-2 py-1 font-semibold", isFlat ? "bg-muted text-muted-foreground" : isUp ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700")}>
+            {!isFlat && <DeltaIcon className="size-3.5" />}{delta === null ? (hasActivity ? "New this period" : "No activity") : isFlat ? "About the same" : `${Math.abs(delta).toFixed(1)}%`}
+          </span>
+          <span className="text-muted-foreground">{helper}</span>
+        </div>
       </CardContent>
     </Card>
   );
 }
 
-// ─── Custom Tooltip ───────────────────────────────────────────────────────────
-
-function CustomTooltip({ active, payload, label, formatter }: any) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="bg-white border border-zinc-200 rounded-xl shadow-lg p-3 text-sm">
-      <p className="font-medium text-zinc-700 mb-2">{label}</p>
-      {payload.map((p: any, i: number) => (
-        <div key={i} className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-1.5 text-zinc-500">
-            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: p.color }} />
-            {p.name}
-          </span>
-          <span className="font-semibold text-zinc-900">
-            {formatter ? formatter(p.value, p.name) : p.value.toLocaleString()}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
+function EmptyChart({ children }: { children: string }) {
+  return <div className="flex h-64 items-center justify-center rounded-xl border border-dashed bg-muted/20 px-6 text-center text-sm text-muted-foreground">{children}</div>;
 }
 
-// ─── Main Component ───────────────────────────────────────────────────────────
-
 export function MatrixClient() {
-  const [period, setPeriod] = useState(90);
-
-  const { data, isLoading } = useQuery({
+  const [period, setPeriod] = useState<number>(90);
+  const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ["super-admin", "matrix", period],
     queryFn: () => getMatrixAnalytics(period),
     staleTime: 5 * 60 * 1000,
   });
 
+  if (isError) return <Card><CardContent className="flex flex-col items-center gap-3 p-10 text-center"><p className="font-semibold">We couldn&apos;t load platform insights.</p><Button onClick={() => void refetch()}>Try again</Button></CardContent></Card>;
   if (isLoading || !data) return <MatrixSkeleton />;
 
-  const { kpis, monthlyRevenue, dailyData, tenantGrowth, orderTypeData, statusBreakdown, topTenants, cumulativeRevenue, orderEconomics, platformHealth } = data;
-
-  const gmvFormatter = (v: number) => formatCurrency(v);
+  const { kpis, dailyData, tenantGrowth, orderTypeData, statusBreakdown, topTenants, totalTenants, activeTenants } = data;
+  const chartHasOrders = dailyData.some((point) => point.orders > 0);
+  const orderTypeTotal = orderTypeData.reduce((total, item) => total + item.value, 0);
+  const statusTotal = statusBreakdown.reduce((total, item) => total + item.count, 0);
+  const maxTenantGmv = Math.max(...topTenants.map((tenant) => tenant.gmv), 1);
+  const maxStatusCount = Math.max(...statusBreakdown.map((entry) => entry.count), 1);
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <PageHeader
-          heading="Analytics"
-          description="Platform growth, revenue trends, and tenant performance across all dimensions."
-        />
-        <div className="flex items-center gap-2">
-          <div className="flex items-center border rounded-lg overflow-hidden">
-            {PERIOD_OPTIONS.map(opt => (
-              <button
-                key={opt.days}
-                onClick={() => setPeriod(opt.days)}
-                className={cn(
-                  "px-3 py-1.5 text-xs font-medium transition-colors",
-                  period === opt.days
-                    ? "bg-zinc-900 text-white"
-                    : "text-zinc-500 hover:bg-zinc-50"
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
+    <div className="space-y-7 pb-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <PageHeader heading="Platform at a glance" description="See how sales, orders, and restaurant sign-ups are changing." />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex rounded-xl border bg-card p-1" aria-label="Choose reporting period">
+            {PERIOD_OPTIONS.map((days) => <Button key={days} type="button" variant={period === days ? "default" : "ghost"} size="sm" onClick={() => setPeriod(days)} aria-pressed={period === days}>{days} days</Button>)}
           </div>
           <RefreshButton queryKey={["super-admin", "matrix", period]} />
         </div>
       </div>
 
-      {/* KPI Row */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiDeltaCard
-          title="GMV"
-          current={kpis.currentGmv}
-          formatted={formatCurrency(kpis.currentGmv)}
-          delta={kpis.gmvDelta}
-          sub={`vs ${formatCurrency(kpis.prevGmv)} prev period`}
-          icon={TrendingUp}
-          color="bg-indigo-100 text-indigo-600"
-        />
-        <KpiDeltaCard
-          title="Orders"
-          current={kpis.currentOrders}
-          formatted={kpis.currentOrders.toLocaleString()}
-          delta={kpis.ordersDelta}
-          sub={`vs ${kpis.prevOrders.toLocaleString()} prev period`}
-          icon={ShoppingBag}
-          color="bg-violet-100 text-violet-600"
-        />
-        <KpiDeltaCard
-          title="Avg Order Value"
-          current={kpis.currentAov}
-          formatted={formatCurrency(kpis.currentAov)}
-          delta={kpis.aovDelta}
-          sub={`vs ${formatCurrency(kpis.prevAov)} prev period`}
-          icon={Banknote}
-          color="bg-amber-100 text-amber-600"
-        />
-        <KpiDeltaCard
-          title="Fulfillment Rate"
-          current={kpis.currentRate}
-          formatted={`${kpis.currentRate.toFixed(1)}%`}
-          delta={kpis.rateDelta}
-          sub={`vs ${kpis.prevRate.toFixed(1)}% prev period`}
-          icon={Percent}
-          color="bg-emerald-100 text-emerald-600"
-        />
-      </div>
+      <section aria-label="Platform results" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <TrendCard title="Restaurant order sales" value={formatCurrency(kpis.currentGmv)} delta={kpis.gmvDelta} helper={`vs ${kpis.prevGmv > 0 ? formatCurrency(kpis.prevGmv) : "no sales"} in the previous ${period} days`} icon={Banknote} tone="bg-indigo-500" iconTone="bg-indigo-100 text-indigo-700" hasActivity={kpis.currentGmv > 0} />
+        <TrendCard title="Orders placed" value={kpis.currentOrders.toLocaleString()} delta={kpis.ordersDelta} helper={`vs ${kpis.prevOrders > 0 ? kpis.prevOrders.toLocaleString() : "no orders"} previously`} icon={ShoppingBag} tone="bg-cyan-500" iconTone="bg-cyan-100 text-cyan-700" hasActivity={kpis.currentOrders > 0} />
+        <TrendCard title="Average order" value={formatCurrency(kpis.currentAov)} delta={kpis.aovDelta} helper={`vs ${kpis.prevAov > 0 ? formatCurrency(kpis.prevAov) : "no orders"} previously`} icon={Banknote} tone="bg-amber-500" iconTone="bg-amber-100 text-amber-700" hasActivity={kpis.currentAov > 0} />
+        <TrendCard title="Orders delivered" value={`${kpis.currentRate.toFixed(0)}%`} delta={kpis.rateDelta} helper={`${kpis.currentResolved} finished orders · vs ${kpis.prevResolved > 0 ? `${kpis.prevRate.toFixed(0)}%` : "no finished orders"} previously`} icon={CheckCircle2} tone="bg-emerald-500" iconTone="bg-emerald-100 text-emerald-700" hasActivity={kpis.currentResolved > 0} />
+      </section>
+      <p className="-mt-4 text-xs text-muted-foreground">{activeTenants} of {totalTenants} restaurants are active.</p>
 
-      {/* Daily GMV + Orders */}
-      <Card>
+      <Card className="overflow-hidden border-0 shadow-sm ring-1 ring-border/70">
         <CardHeader>
-          <CardTitle>Daily GMV & Order Volume</CardTitle>
-          <CardDescription>Last 30 days — bars = GMV, line = order count</CardDescription>
+          <CardTitle>Sales each day</CardTitle>
+        <CardDescription>Order totals from completed and in-progress orders over the last {period} days. Cancelled and rejected orders are left out.</CardDescription>
         </CardHeader>
         <CardContent>
-          <ResponsiveContainer width="100%" height={280}>
-            <ComposedChart data={dailyData} barCategoryGap="25%">
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-              <XAxis dataKey="date" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} interval={4} />
-              <YAxis yAxisId="gmv" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} tickFormatter={v => `${(v/1000).toFixed(0)}k`} width={36} />
-              <YAxis yAxisId="orders" orientation="right" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} width={28} />
-              <Tooltip content={<CustomTooltip formatter={(v: number, n: string) => n === "gmv" ? formatCurrency(v) : v} />} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Bar yAxisId="gmv" dataKey="gmv" name="GMV" fill={CHART_COLORS.indigo} radius={[3,3,0,0]} maxBarSize={16} />
-              <Line yAxisId="orders" type="monotone" dataKey="orders" name="Orders" stroke={CHART_COLORS.emerald} strokeWidth={2} dot={false} />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-
-      {/* Monthly GMV + Revenue + AOV */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Monthly Performance (12 Months)</CardTitle>
-          <CardDescription>GMV vs Platform Revenue vs Average Order Value</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ResponsiveContainer width="100%" height={300}>
-            <ComposedChart data={monthlyRevenue} barCategoryGap="30%">
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-              <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#a1a1aa" }} tickLine={false} axisLine={false} />
-              <YAxis yAxisId="gmv" tick={{ fontSize: 11, fill: "#a1a1aa" }} tickLine={false} axisLine={false} tickFormatter={v => `${(v/1000).toFixed(0)}k`} width={40} />
-              <YAxis yAxisId="aov" orientation="right" tick={{ fontSize: 11, fill: "#a1a1aa" }} tickLine={false} axisLine={false} tickFormatter={v => `${(v/1000).toFixed(1)}k`} width={44} />
-              <Tooltip content={<CustomTooltip formatter={(v: number) => formatCurrency(v)} />} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Bar yAxisId="gmv" dataKey="gmv" name="GMV" fill={CHART_COLORS.indigo} radius={[4,4,0,0]} maxBarSize={32} />
-              <Bar yAxisId="gmv" dataKey="revenue" name="Platform Revenue" fill={CHART_COLORS.emerald} radius={[4,4,0,0]} maxBarSize={32} />
-              <Line yAxisId="aov" type="monotone" dataKey="aov" name="Avg Order Value" stroke={CHART_COLORS.amber} strokeWidth={2.5} dot={{ r: 3, fill: CHART_COLORS.amber }} />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-
-      {/* Cumulative + Tenant Growth */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Cumulative Scale</CardTitle>
-            <CardDescription>Total GMV vs Platform Revenue growth over 12 months</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={260}>
-              <AreaChart data={cumulativeRevenue}>
-                <defs>
-                  <linearGradient id="gGmv" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%"   stopColor={CHART_COLORS.indigo}  stopOpacity={0.3} />
-                    <stop offset="95%"  stopColor={CHART_COLORS.indigo}  stopOpacity={0.02} />
-                  </linearGradient>
-                  <linearGradient id="gRev" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%"   stopColor={CHART_COLORS.emerald} stopOpacity={0.3} />
-                    <stop offset="95%"  stopColor={CHART_COLORS.emerald} stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-                <XAxis dataKey="month" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} tickFormatter={v => `${(v/1000).toFixed(0)}k`} width={40} />
-                <Tooltip content={<CustomTooltip formatter={(v: number) => formatCurrency(v)} />} />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Area type="monotone" dataKey="cumulativeGmv" name="Cumulative GMV" stroke={CHART_COLORS.indigo} fill="url(#gGmv)" strokeWidth={2} />
-                <Area type="monotone" dataKey="cumulativeRevenue" name="Cumulative Revenue" stroke={CHART_COLORS.emerald} fill="url(#gRev)" strokeWidth={2} />
+          {!chartHasOrders ? <EmptyChart>No orders in this period yet. New sales will appear here.</EmptyChart> : (
+            <ResponsiveContainer width="100%" height={300}>
+              <AreaChart data={dailyData} margin={{ top: 12, right: 10, left: 8, bottom: 0 }}>
+                <defs><linearGradient id="platformSalesFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6366f1" stopOpacity={0.32} /><stop offset="95%" stopColor="#6366f1" stopOpacity={0.02} /></linearGradient></defs>
+                <CartesianGrid vertical={false} strokeDasharray="3 5" stroke="var(--border)" />
+                <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} minTickGap={28} />
+                <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} tickFormatter={(value: number) => value >= 1000 ? `Rs. ${Math.round(value / 1000)}k` : `Rs. ${value}`} width={62} />
+                <Tooltip formatter={(value) => [formatCurrency(Number(value)), "Sales"]} contentStyle={{ borderRadius: 12, borderColor: "var(--border)" }} />
+                <Area type="monotone" dataKey="gmv" name="Sales" stroke="#6366f1" strokeWidth={3} fill="url(#platformSalesFill)" activeDot={{ r: 5, fill: "#4f46e5", stroke: "white", strokeWidth: 2 }} />
               </AreaChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Tenant Growth</CardTitle>
-            <CardDescription>New onboardings (bars) vs cumulative total (line)</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={260}>
-              <ComposedChart data={tenantGrowth}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-                <XAxis dataKey="month" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} />
-                <YAxis yAxisId="new" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} width={28} />
-                <YAxis yAxisId="cum" orientation="right" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} width={28} />
-                <Tooltip />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                <Bar yAxisId="new" dataKey="onboarded" name="New" fill={CHART_COLORS.violet} radius={[4,4,0,0]} maxBarSize={28} />
-                <Line yAxisId="cum" type="monotone" dataKey="cumulative" name="Total" stroke={CHART_COLORS.amber} strokeWidth={2.5} dot={{ r: 3, fill: CHART_COLORS.amber }} />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Order Breakdown + Platform Health */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Order Type Pie */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Order Types</CardTitle>
-            <CardDescription>All-time traffic source split</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={240}>
-              <PieChart>
-                <Pie data={orderTypeData} cx="50%" cy="50%" innerRadius={55} outerRadius={90} dataKey="value" paddingAngle={3} label={({ name, percent }) => `${name} ${((percent ?? 0) * 100).toFixed(0)}%`} labelLine={false}>
-                  {orderTypeData.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
-                </Pie>
-                <Tooltip formatter={(v: any) => [v.toLocaleString(), "Orders"]} />
-              </PieChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        {/* Status Breakdown Bar */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Order Status</CardTitle>
-            <CardDescription>Current period breakdown</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={statusBreakdown} layout="vertical" barCategoryGap="20%">
-                <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f0f0f0" />
-                <XAxis type="number" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} />
-                <YAxis type="category" dataKey="status" tick={{ fontSize: 11, fill: "#71717a" }} tickLine={false} axisLine={false} width={68} />
-                <Tooltip />
-                <Bar dataKey="count" name="Orders" radius={[0,4,4,0]} maxBarSize={20}>
-                  {statusBreakdown.map((entry, i) => (
-                    <Cell key={i} fill={STATUS_COLORS[entry.status] ?? CHART_COLORS.indigo} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-
-        {/* Platform Health Radar */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Health Index</CardTitle>
-            <CardDescription>5 core platform vitals (0–100)</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ResponsiveContainer width="100%" height={240}>
-              <RadarChart data={platformHealth} cx="50%" cy="50%" outerRadius={80}>
-                <PolarGrid stroke="#e4e4e7" />
-                <PolarAngleAxis dataKey="metric" tick={{ fontSize: 10, fill: "#71717a" }} />
-                <PolarRadiusAxis angle={30} domain={[0, 100]} tick={false} axisLine={false} />
-                <Radar name="Score" dataKey="value" stroke={CHART_COLORS.indigo} fill={CHART_COLORS.indigo} fillOpacity={0.25} strokeWidth={2} />
-                <Tooltip formatter={(v: any) => [`${v}/100`, "Score"]} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Top Tenant Leaderboard */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Star className="w-5 h-5 text-amber-500" />
-            Tenant Leaderboard
-          </CardTitle>
-          <CardDescription>Top 8 restaurants by gross merchandise value — all time</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ResponsiveContainer width="100%" height={260}>
-            <BarChart data={topTenants} layout="vertical" barCategoryGap="25%">
-              <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f0f0f0" />
-              <XAxis type="number" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} tickFormatter={v => `${(v/1000).toFixed(0)}k`} />
-              <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: "#3f3f46", fontWeight: 500 }} tickLine={false} axisLine={false} width={120} />
-              <Tooltip content={<CustomTooltip formatter={(v: number) => formatCurrency(v)} />} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Bar dataKey="gmv" name="GMV" radius={[0,4,4,0]} maxBarSize={22}>
-                {topTenants.map((_, i) => (
-                  <Cell key={i} fill={`hsl(${240 - i * 20}, 70%, ${55 + i * 3}%)`} />
-                ))}
-              </Bar>
-              <Bar dataKey="orderCount" name="Orders" fill={CHART_COLORS.amber} radius={[0,4,4,0]} maxBarSize={22} />
-            </BarChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-
-      {/* Delivery Economics Scatter */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Delivery Economics</CardTitle>
-          <CardDescription>Distance (km) vs Delivery Fee — bubble size = order value</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {orderEconomics.length === 0 ? (
-            <div className="flex items-center justify-center h-48 text-zinc-400 text-sm">No delivery data yet.</div>
-          ) : (
-            <ResponsiveContainer width="100%" height={260}>
-              <ScatterChart>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="distance" name="Distance (km)" type="number" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} unit="km" />
-                <YAxis dataKey="fee" name="Delivery Fee" type="number" tick={{ fontSize: 10, fill: "#a1a1aa" }} tickLine={false} axisLine={false} tickFormatter={v => `Rs ${v}`} width={55} />
-                <Tooltip cursor={{ strokeDasharray: "3 3" }} content={({ active, payload }) => {
-                  if (!active || !payload?.length) return null;
-                  const d = payload[0]?.payload;
-                  return (
-                    <div className="bg-white border border-zinc-200 rounded-xl shadow-lg p-3 text-xs">
-                      <p className="font-semibold mb-1">Order Detail</p>
-                      <p>Distance: {d.distance?.toFixed(1)} km</p>
-                      <p>Delivery Fee: {formatCurrency(d.fee)}</p>
-                      <p>Order Value: {formatCurrency(d.value)}</p>
-                    </div>
-                  );
-                }} />
-                <Scatter data={orderEconomics} fill={CHART_COLORS.violet} fillOpacity={0.6} />
-              </ScatterChart>
             </ResponsiveContainer>
           )}
         </CardContent>
       </Card>
+
+      <div className="grid gap-5 xl:grid-cols-2">
+        <Card className="border-0 shadow-sm ring-1 ring-border/70">
+          <CardHeader><CardTitle>New restaurants</CardTitle><CardDescription>Restaurants joining each month, over the last 12 months.</CardDescription></CardHeader>
+          <CardContent>
+            {tenantGrowth.every((month) => month.onboarded === 0) ? <EmptyChart>No new restaurants have joined in this period.</EmptyChart> : (
+              <ResponsiveContainer width="100%" height={260}>
+                <BarChart data={tenantGrowth} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+                  <CartesianGrid vertical={false} strokeDasharray="3 5" stroke="var(--border)" />
+                  <XAxis dataKey="month" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} />
+                  <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "var(--muted-foreground)" }} />
+                  <Tooltip formatter={(value) => [Number(value), "New restaurants"]} contentStyle={{ borderRadius: 12, borderColor: "var(--border)" }} />
+                  <Bar dataKey="onboarded" name="New restaurants" fill="#06b6d4" radius={[7, 7, 0, 0]} maxBarSize={34} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="border-0 shadow-sm ring-1 ring-border/70">
+          <CardHeader><CardTitle>Restaurant sales leaders</CardTitle><CardDescription>Top restaurants by sales in the last {period} days. Order counts are shown beside each bar.</CardDescription></CardHeader>
+          <CardContent>
+            {topTenants.length === 0 ? <EmptyChart>No restaurant sales in this period yet.</EmptyChart> : <div className="space-y-5 py-1">
+              {topTenants.map((tenant, index) => <div key={tenant.id} className="space-y-2">
+                <div className="flex items-center justify-between gap-3 text-sm"><span className="min-w-0 truncate font-medium"><span className="mr-2 text-muted-foreground">{index + 1}.</span>{tenant.name}</span><span className="shrink-0 text-right font-semibold">{formatCurrency(tenant.gmv)}<span className="ml-2 text-xs font-normal text-muted-foreground">{tenant.orderCount} orders</span></span></div>
+                <div className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full transition-[width]" style={{ width: `${Math.max(4, (tenant.gmv / maxTenantGmv) * 100)}%`, backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }} /></div>
+              </div>)}
+            </div>}
+          </CardContent>
+        </Card>
+
+        <Card className="border-0 shadow-sm ring-1 ring-border/70">
+          <CardHeader><CardTitle>How customers order</CardTitle><CardDescription>Order type mix in the last {period} days · {orderTypeTotal.toLocaleString()} orders</CardDescription></CardHeader>
+          <CardContent>
+            {orderTypeTotal === 0 ? <EmptyChart>No orders to compare yet.</EmptyChart> : <div className="space-y-5 py-1">
+              {orderTypeData.map((item, index) => <div key={item.name} className="space-y-2">
+                <div className="flex justify-between gap-3 text-sm"><span className="font-medium">{item.name}</span><span className="text-muted-foreground">{item.value.toLocaleString()} · {Math.round((item.value / orderTypeTotal) * 100)}%</span></div>
+                <div className="h-3 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full" style={{ width: `${(item.value / orderTypeTotal) * 100}%`, backgroundColor: CHART_COLORS[index % CHART_COLORS.length] }} /></div>
+              </div>)}
+            </div>}
+          </CardContent>
+        </Card>
+
+        <Card className="border-0 shadow-sm ring-1 ring-border/70">
+          <CardHeader><CardTitle>Order progress</CardTitle><CardDescription>What happened to orders placed in the last {period} days · {statusTotal.toLocaleString()} orders</CardDescription></CardHeader>
+          <CardContent>
+            {statusTotal === 0 ? <EmptyChart>No orders to show yet.</EmptyChart> : <div className="space-y-4 py-1">
+              {statusBreakdown.map((entry) => {
+                const key = entry.status.replaceAll(" ", "_");
+                const readableStatus = entry.status.replace(/\b\w/g, (letter) => letter.toUpperCase());
+                return <div key={entry.status} className="flex items-center gap-3 text-sm">
+                  <span className="w-32 shrink-0 truncate text-muted-foreground">{readableStatus}</span>
+                  <div className="h-3 flex-1 overflow-hidden rounded-full bg-muted"><div className="h-full rounded-full" style={{ width: `${(entry.count / maxStatusCount) * 100}%`, backgroundColor: STATUS_COLORS[key] ?? "#6366f1" }} /></div>
+                  <span className="w-10 text-right font-semibold tabular-nums">{entry.count}</span>
+                </div>;
+              })}
+            </div>}
+          </CardContent>
+        </Card>
+      </div>
+      <p className="flex items-center gap-2 text-xs text-muted-foreground"><Store className="size-3.5" />Data refreshes every 5 minutes{isFetching ? " · Updating now" : ""}</p>
     </div>
   );
 }
 
-// ─── Skeleton ─────────────────────────────────────────────────────────────────
-
 function MatrixSkeleton() {
-  return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div className="space-y-2"><Skeleton className="h-8 w-48" /><Skeleton className="h-4 w-72" /></div>
-        <Skeleton className="h-9 w-40" />
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[1,2,3,4].map(i => <Card key={i}><CardContent className="p-5"><Skeleton className="h-24 w-full" /></CardContent></Card>)}
-      </div>
-      {[280, 300, 260, 260].map((h, i) => (
-        <Card key={i}><CardContent className="p-5"><Skeleton className={`h-[${h}px] w-full`} /></CardContent></Card>
-      ))}
-    </div>
-  );
+  return <div className="space-y-7"><div className="flex justify-between"><div className="space-y-2"><Skeleton className="h-8 w-56" /><Skeleton className="h-4 w-80" /></div><Skeleton className="h-10 w-64" /></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[1, 2, 3, 4].map((item) => <Card key={item}><CardContent className="p-5"><Skeleton className="h-28 w-full" /></CardContent></Card>)}</div>{[300, 260, 260].map((height) => <Card key={height}><CardContent className="p-5"><Skeleton className="w-full" style={{ height }} /></CardContent></Card>)}</div>;
 }
