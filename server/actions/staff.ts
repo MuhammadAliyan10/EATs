@@ -1,15 +1,40 @@
 "use server";
 
 import { db } from "@/database/db";
-import { users, staffPermissions } from "@/database/schema";
-import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
-import { eq, inArray, sql, and, type SQL } from "drizzle-orm";
+import { users, staffPermissions, restaurants, activityLog } from "@/database/schema";
+import { requireManagerPermission } from "@/lib/auth/session";
+import { eq, inArray, sql, and, count } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { DEFAULT_RBAC_MATRIX, RBACMatrixSchema } from "@/lib/auth/rbac";
 import { getDatabaseErrorDetails } from "@/lib/db-error";
+import { z } from "zod";
 
-type StaffUpdatePayload = Omit<Partial<typeof users.$inferInsert>, "sessionVersion"> & { sessionVersion: SQL };
+const staffRoleSchema = z.enum(["admin", "manager", "kitchen", "waiter", "rider"]);
+const staffProfileSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/, "Enter a valid phone number."),
+  email: z.string().trim().email().max(255).transform((email) => email.toLowerCase()),
+  age: z.number().int().min(16).max(100).optional(),
+  role: staffRoleSchema,
+  password: z.string().min(8).max(128).optional(),
+  permissions: RBACMatrixSchema.optional(),
+  maxDiscountPercentage: z.number().int().min(0).max(100).optional(),
+});
+const createStaffSchema = staffProfileSchema.extend({ password: z.string().min(8).max(128) });
+
+export type CreateStaffInput = Omit<z.infer<typeof staffProfileSchema>, "password"> & { password: string };
+export type UpdateStaffInput = z.infer<typeof staffProfileSchema>;
+
+type StaffActionResult = { success: true } | { success: false; error: string };
+
+const floorManagerPermissions = RBACMatrixSchema.parse({
+  orders: { read: true, create: true, update: true, delete: true },
+  menu: { read: true, create: false, update: true, delete: false },
+  coupons: { read: true, create: false, update: false, delete: false },
+});
+
+const standardStaffRoles = ["kitchen", "waiter", "rider"] as const;
 
 export type StaffMember = {
   id: string;
@@ -24,36 +49,48 @@ export type StaffMember = {
 };
 
 export async function getStaff() {
-  // Both admin and managers with staff:read can list staff
-  const session = await requireAdmin();
+  const session = await requireManagerPermission("staff", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
-  if (session.role === "manager") {
-    const { hasPermission } = await import("@/lib/auth/rbac");
-    if (!hasPermission(session, "staff", "read")) {
-      throw new Error("UNAUTHORIZED: Missing staff:read permission.");
-    }
-  }
   try {
-    const data = await db.query.users.findMany({
-      where: and(
-        inArray(users.role, ["admin", "manager", "kitchen", "waiter", "rider"]),
+    const rows = await db.select({
+      id: users.id,
+      name: users.name,
+      phone: users.phone,
+      email: users.email,
+      age: users.age,
+      role: users.role,
+      isActive: users.isActive,
+      createdAt: users.createdAt,
+      permissionId: staffPermissions.id,
+      permissionUserId: staffPermissions.userId,
+      permissionMatrix: staffPermissions.permissions,
+      maxDiscountPercentage: staffPermissions.maxDiscountPercentage,
+      permissionsUpdatedAt: staffPermissions.updatedAt,
+    }).from(users).leftJoin(staffPermissions, eq(staffPermissions.userId, users.id)).where(and(
+        session.role === "admin"
+          ? inArray(users.role, ["admin", "manager", ...standardStaffRoles])
+          : inArray(users.role, standardStaffRoles),
         eq(users.restaurantId, session.restaurantId)
-      ),
-      with: { staffPermissions: true },
-    });
+      ));
 
     return {
       success: true,
-      data: data.map((u) => ({
-        id: u.id,
-        name: u.name,
-        phone: u.phone,
-        email: u.email,
-        age: u.age,
-        role: u.role as StaffMember["role"],
-        isActive: u.isActive,
-        createdAt: u.createdAt,
-        permissions: u.staffPermissions,
+      data: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        phone: row.phone,
+        email: row.email,
+        age: row.age,
+        role: row.role as StaffMember["role"],
+        isActive: row.isActive,
+        createdAt: row.createdAt,
+        permissions: row.permissionId && row.permissionUserId ? {
+          id: row.permissionId,
+          userId: row.permissionUserId,
+          permissions: row.permissionMatrix ?? DEFAULT_RBAC_MATRIX,
+          maxDiscountPercentage: row.maxDiscountPercentage ?? 0,
+          updatedAt: row.permissionsUpdatedAt,
+        } : null,
       })),
     };
   } catch (error) {
@@ -62,55 +99,59 @@ export async function getStaff() {
   }
 }
 
-export async function toggleStaffStatus(userId: string, isActive: boolean) {
+export async function toggleStaffStatus(userId: string, isActive: boolean): Promise<StaffActionResult> {
   const session = await requireManagerPermission("staff", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  if (!z.string().uuid().safeParse(userId).success || typeof isActive !== "boolean") {
+    return { success: false, error: "Invalid staff status request." };
+  }
   try {
-    // Prevent deactivating an admin account — only another admin can do this,
-    // and only super-admin (admin) role at that.
-    const target = await db.query.users.findFirst({ 
-      where: and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)) 
+    await db.transaction(async (tx) => {
+      // Serializes admin removal checks so two concurrent requests cannot remove
+      // the restaurant's last active administrator.
+      await tx.select({ id: restaurants.id }).from(restaurants)
+        .where(eq(restaurants.id, session.restaurantId!)).for("update");
+      const [target] = await tx.select({ id: users.id, role: users.role, isActive: users.isActive }).from(users)
+        .where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId))).for("update");
+      if (!target || (!standardStaffRoles.some((role) => role === target.role) && target.role !== "manager" && target.role !== "admin")) {
+        throw new Error("Staff member not found.");
+      }
+      if (session.role !== "admin" && !standardStaffRoles.some((role) => role === target.role)) {
+        throw new Error("Only an admin can change manager or admin access.");
+      }
+      if (target.id === session.id && !isActive) throw new Error("You cannot revoke your own access.");
+      if (target.role === "admin" && session.role !== "admin") throw new Error("Only an admin can change admin access.");
+      if (target.role === "admin" && target.isActive && !isActive) {
+        const [activeAdmins] = await tx.select({ total: count() }).from(users).where(and(
+          eq(users.restaurantId, session.restaurantId), eq(users.role, "admin"), eq(users.isActive, true),
+        ));
+        if (Number(activeAdmins.total) <= 1) throw new Error("Keep at least one active admin for this restaurant.");
+      }
+      await tx.update(users).set({ isActive, sessionVersion: sql`${users.sessionVersion} + 1` })
+        .where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)));
+      await tx.insert(activityLog).values({
+        userId: session.id,
+        action: isActive ? "staff.access_restored" : "staff.access_revoked",
+        targetType: "staff",
+        targetId: userId,
+        metadata: { role: target.role, isActive },
+      });
     });
-    if (!target) return { success: false, error: "User not found." };
-    if (target.role === "admin" && session.role !== "admin") {
-      return { success: false, error: "Only an admin can deactivate another admin account." };
-    }
-    // Prevent self-lockout
-    if (target.id === session.id && !isActive) {
-      return { success: false, error: "You cannot deactivate your own account." };
-    }
-
-    await db.update(users)
-      .set({
-        isActive,
-        // Increment sessionVersion → any existing JWT for this user is instantly invalidated
-        sessionVersion: sql`${users.sessionVersion} + 1`,
-      })
-      .where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)));
 
     revalidatePath("/admin/staff");
     return { success: true };
   } catch (error) {
     console.error("Failed to toggle staff status:", error);
-    return { success: false, error: "Failed to update status." };
+    return { success: false, error: error instanceof Error ? error.message : "Failed to update status." };
   }
 }
 
-export type CreateStaffInput = {
-  name: string;
-  phone: string;
-  email?: string;
-  age?: number;
-  role: "admin" | "manager" | "kitchen" | "waiter" | "rider";
-  password?: string;
-  // Flat structure: permissions matrix + discount cap live at the same level
-  permissions?: Record<string, { read: boolean; create: boolean; update: boolean; delete: boolean }>;
-  maxDiscountPercentage?: number;
-};
-
-export async function createStaff(data: CreateStaffInput) {
+export async function createStaff(input: unknown): Promise<StaffActionResult> {
   const session = await requireManagerPermission("staff", "create");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  const parsed = createStaffSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid staff details." };
+  const data = parsed.data;
   // Only admins can create new admins or assign permissions
   if (data.role === "admin" && session.role !== "admin") {
     return { success: false, error: "Only an admin can create another admin account." };
@@ -120,24 +161,22 @@ export async function createStaff(data: CreateStaffInput) {
   }
 
   try {
-    // Pre-check for both phone and email
-    const [byPhone, byEmail] = await Promise.all([
-      db.query.users.findFirst({ where: eq(users.phone, data.phone) }),
-      data.email ? db.query.users.findFirst({ where: eq(users.email, data.email) }) : Promise.resolve(null),
-    ]);
-    if (byPhone) return { success: false, error: "A user with this phone number already exists." };
-    if (byEmail) return { success: false, error: "A user with this email address already exists." };
-
-    let passwordHash: string | null = null;
-    if (data.password) passwordHash = await bcrypt.hash(data.password, 10);
+    const passwordHash = await bcrypt.hash(data.password, 12);
 
     await db.transaction(async (tx) => {
+      const [byPhone, byEmail] = await Promise.all([
+        tx.select({ id: users.id }).from(users).where(eq(users.phone, data.phone)).limit(1),
+        tx.select({ id: users.id }).from(users).where(sql`lower(${users.email}) = ${data.email}`).limit(1),
+      ]);
+      if (byPhone.length) throw new Error("A user with this phone number already exists.");
+      if (byEmail.length) throw new Error("A user with this email address already exists.");
+
       const [newUser] = await tx.insert(users).values({
         restaurantId: session.restaurantId,
         name: data.name,
         phone: data.phone,
-        email: data.email || null,
-        age: data.age || null,
+        email: data.email,
+        age: data.age ?? null,
         role: data.role,
         passwordHash,
         isActive: true,
@@ -145,29 +184,28 @@ export async function createStaff(data: CreateStaffInput) {
 
       // Only admin can configure manager permissions
       if (data.role === "manager" && session.role === "admin") {
-        // If no permissions provided, apply Floor Manager preset (orders + menu read/update)
-        const basePerms = data.permissions ?? {
-          orders:    { read: true,  create: true,  update: true,  delete: true  },
-          menu:      { read: true,  create: false, update: true,  delete: false },
-          coupons:   { read: true,  create: false, update: false, delete: false },
-          finance:   { read: false, create: false, update: false, delete: false },
-          inventory: { read: false, create: false, update: false, delete: false },
-          staff:     { read: false, create: false, update: false, delete: false },
-          whatsapp:  { read: false, create: false, update: false, delete: false },
-        };
-        const parsedMatrix = RBACMatrixSchema.catch(DEFAULT_RBAC_MATRIX).parse(basePerms);
         await tx.insert(staffPermissions).values({
           userId: newUser.id,
-          permissions: parsedMatrix,
+          permissions: data.permissions ?? floorManagerPermissions,
           maxDiscountPercentage: data.maxDiscountPercentage ?? 0,
         });
       }
+      await tx.insert(activityLog).values({
+        userId: session.id,
+        action: "staff.created",
+        targetType: "staff",
+        targetId: newUser.id,
+        metadata: { role: data.role },
+      });
     });
 
     revalidatePath("/admin/staff");
     return { success: true };
   } catch (error: unknown) {
     console.error("Failed to create staff:", error);
+    if (error instanceof Error && error.message.startsWith("A user with this")) {
+      return { success: false, error: error.message };
+    }
     const details = getDatabaseErrorDetails(error);
     const isDupe = details.code === "23505" || details.message?.includes("duplicate key") === true;
     if (isDupe) {
@@ -179,79 +217,103 @@ export async function createStaff(data: CreateStaffInput) {
   }
 }
 
-export async function updateStaffPermissions(userId: string, data: CreateStaffInput) {
+export async function updateStaffPermissions(userId: string, input: unknown): Promise<StaffActionResult> {
   const session = await requireManagerPermission("staff", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
-  const targetBeforeUpdate = await db.query.users.findFirst({
-    where: and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)),
-    columns: { id: true, role: true },
-  });
-  if (!targetBeforeUpdate) return { success: false, error: "User not found." };
-  if (session.role !== "admin" && (data.role === "manager" || targetBeforeUpdate.role === "manager" || targetBeforeUpdate.role === "admin")) {
-    return { success: false, error: "Only an admin can change manager or admin accounts." };
-  }
-  // Only admins can promote to or modify another admin
-  if (data.role === "admin" && session.role !== "admin") {
-    return { success: false, error: "Only an admin can assign the Admin role." };
-  }
+  if (!z.string().uuid().safeParse(userId).success) return { success: false, error: "Invalid staff member." };
+  const parsed = staffProfileSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid staff details." };
+  const data = parsed.data;
+  const passwordHash = data.password ? await bcrypt.hash(data.password, 12) : undefined;
 
   try {
     await db.transaction(async (tx) => {
-      const updatePayload: StaffUpdatePayload = {
+      await tx.select({ id: restaurants.id }).from(restaurants)
+        .where(eq(restaurants.id, session.restaurantId!)).for("update");
+      const [target] = await tx.select({ id: users.id, role: users.role, isActive: users.isActive })
+        .from(users).where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId))).for("update");
+      if (!target || ![...standardStaffRoles, "manager", "admin"].includes(target.role)) throw new Error("Staff member not found.");
+      if (session.role !== "admin") {
+        if (!standardStaffRoles.some((role) => role === target.role)) throw new Error("Only an admin can edit manager or admin accounts.");
+        if (data.role !== target.role) throw new Error("Only an admin can change staff roles.");
+      }
+      if (target.id === session.id && data.role !== target.role) throw new Error("You cannot change your own role.");
+      if (target.role === "admin" && data.role !== "admin" && target.isActive) {
+        const [activeAdmins] = await tx.select({ total: count() }).from(users).where(and(
+          eq(users.restaurantId, session.restaurantId), eq(users.role, "admin"), eq(users.isActive, true),
+        ));
+        if (Number(activeAdmins.total) <= 1) throw new Error("Keep at least one active admin for this restaurant.");
+      }
+
+      const [byPhone, byEmail] = await Promise.all([
+        tx.select({ id: users.id }).from(users).where(and(eq(users.phone, data.phone), sql`${users.id} <> ${userId}`)).limit(1),
+        tx.select({ id: users.id }).from(users).where(and(sql`lower(${users.email}) = ${data.email}`, sql`${users.id} <> ${userId}`)).limit(1),
+      ]);
+      if (byPhone.length) throw new Error("A user with this phone number already exists.");
+      if (byEmail.length) throw new Error("A user with this email address already exists.");
+
+      await tx.update(users).set({
         name: data.name,
         phone: data.phone,
-        email: data.email || null,
-        age: data.age || null,
+        email: data.email,
+        age: data.age ?? null,
         role: data.role,
-        // Any profile or role change immediately invalidates the user's existing JWT
+        ...(passwordHash ? { passwordHash } : {}),
         sessionVersion: sql`${users.sessionVersion} + 1`,
-      };
-      if (data.password) updatePayload.passwordHash = await bcrypt.hash(data.password, 10);
+        updatedAt: new Date(),
+      }).where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)));
 
-      const result = await tx.update(users).set(updatePayload).where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId))).returning();
-      if (result.length === 0) throw new Error("User not found or unauthorized");
-
-      if (data.role === "manager" && session.role === "admin") {
-        // Upsert permissions for manager role
-        // If no permissions provided, apply Floor Manager preset
-        const basePerms = data.permissions ?? {
-          orders:    { read: true,  create: true,  update: true,  delete: true  },
-          menu:      { read: true,  create: false, update: true,  delete: false },
-          coupons:   { read: true,  create: false, update: false, delete: false },
-          finance:   { read: false, create: false, update: false, delete: false },
-          inventory: { read: false, create: false, update: false, delete: false },
-          staff:     { read: false, create: false, update: false, delete: false },
-          whatsapp:  { read: false, create: false, update: false, delete: false },
-        };
-        const parsedMatrix = RBACMatrixSchema.catch(DEFAULT_RBAC_MATRIX).parse(basePerms);
-        const existing = await tx.query.staffPermissions.findFirst({
-          where: eq(staffPermissions.userId, userId),
-        });
-
+      if (target.role === "manager" && data.role === "manager" && session.role === "admin") {
+        const [existing] = await tx.select({ userId: staffPermissions.userId }).from(staffPermissions)
+          .where(eq(staffPermissions.userId, userId)).limit(1);
+        const permissions = data.permissions ?? floorManagerPermissions;
         if (existing) {
           await tx.update(staffPermissions).set({
-            permissions: parsedMatrix,
+            permissions,
             maxDiscountPercentage: data.maxDiscountPercentage ?? 0,
             updatedAt: new Date(),
           }).where(eq(staffPermissions.userId, userId));
         } else {
           await tx.insert(staffPermissions).values({
             userId,
-            permissions: parsedMatrix,
+            permissions,
             maxDiscountPercentage: data.maxDiscountPercentage ?? 0,
           });
         }
-      } else if (data.role !== "manager") {
-        // Role changed away from manager — remove stale permissions row so
-        // the user has no residual elevated access in the DB.
+      } else if (target.role === "manager" && data.role !== "manager") {
         await tx.delete(staffPermissions).where(eq(staffPermissions.userId, userId));
+      } else if (target.role !== "manager" && data.role === "manager" && session.role === "admin") {
+        await tx.insert(staffPermissions).values({
+          userId,
+          permissions: data.permissions ?? floorManagerPermissions,
+          maxDiscountPercentage: data.maxDiscountPercentage ?? 0,
+        });
       }
+      await tx.insert(activityLog).values({
+        userId: session.id,
+        action: "staff.updated",
+        targetType: "staff",
+        targetId: userId,
+        metadata: {
+          previousRole: target.role,
+          newRole: data.role,
+          passwordChanged: Boolean(passwordHash),
+          permissionsUpdated: target.role === "manager" || data.role === "manager",
+        },
+      });
     });
 
     revalidatePath("/admin/staff");
     return { success: true };
   } catch (error: unknown) {
     console.error("Failed to update staff:", error);
+    if (error instanceof Error && (
+      error.message === "Staff member not found." ||
+      error.message.startsWith("Only an admin") ||
+      error.message.startsWith("You cannot") ||
+      error.message.startsWith("Keep at least") ||
+      error.message.startsWith("A user with this")
+    )) return { success: false, error: error.message };
     const details = getDatabaseErrorDetails(error);
     const isDupe = details.code === "23505" || details.message?.includes("duplicate key") === true;
     if (isDupe) {
@@ -260,56 +322,5 @@ export async function updateStaffPermissions(userId: string, data: CreateStaffIn
       return { success: false, error: "A user with this phone or email already exists." };
     }
     return { success: false, error: "Failed to update staff member." };
-  }
-}
-
-export async function repairManagerPermissions() {
-  const session = await requireManagerPermission("staff", "update");
-  if (session.role !== "admin") return { success: false, error: "Only admins can repair permissions." };
-  
-  try {
-    const defaultFloorManagerPerms = {
-      orders:    { read: true,  create: true,  update: true,  delete: true  },
-      menu:      { read: true,  create: false, update: true,  delete: false },
-      coupons:   { read: true,  create: false, update: false, delete: false },
-      finance:   { read: false, create: false, update: false, delete: false },
-      inventory: { read: false, create: false, update: false, delete: false },
-      staff:     { read: false, create: false, update: false, delete: false },
-      whatsapp:  { read: false, create: false, update: false, delete: false },
-    };
-    
-    // Find all managers
-    const managers = await db.query.users.findMany({
-      where: and(eq(users.role, "manager"), eq(users.restaurantId, session.restaurantId)),
-      with: { staffPermissions: true },
-    });
-    
-    let repaired = 0;
-    for (const mgr of managers) {
-      const perms = mgr.staffPermissions?.permissions as Record<string, Record<string, boolean>> | null;
-      // Check if permissions are all false/empty
-      const isEmpty = !perms || !perms.orders?.read;
-      
-      if (isEmpty) {
-        // Upsert with Floor Manager defaults
-        await db
-          .insert(staffPermissions)
-          .values({
-            userId: mgr.id,
-            permissions: defaultFloorManagerPerms,
-            maxDiscountPercentage: 0,
-          })
-          .onConflictDoUpdate({
-            target: staffPermissions.userId,
-            set: { permissions: defaultFloorManagerPerms, updatedAt: new Date() },
-          });
-        repaired++;
-      }
-    }
-    
-    return { success: true, message: `Repaired permissions for ${repaired} managers.` };
-  } catch (error: unknown) {
-    console.error("Failed to repair manager permissions:", error);
-    return { success: false, error: "Failed to repair permissions." };
   }
 }

@@ -1,0 +1,75 @@
+import { z } from "zod";
+
+const payoutAccountSchema = z.object({
+  enabled: z.boolean(),
+  accountTitle: z.string().trim().max(120),
+  accountNumber: z.string().trim().max(34),
+});
+
+export const paymentOptionsSchema = z.object({
+  cashOnDelivery: z.boolean(),
+  jazzCash: payoutAccountSchema,
+  easyPaisa: payoutAccountSchema,
+  bankTransfer: payoutAccountSchema.extend({
+    bankName: z.string().trim().max(120),
+    iban: z.string().trim().max(34),
+  }),
+}).superRefine((options, ctx) => {
+  const accounts = [
+    ["jazzCash", "JazzCash", options.jazzCash],
+    ["easyPaisa", "EasyPaisa", options.easyPaisa],
+    ["bankTransfer", "Bank transfer", options.bankTransfer],
+  ] as const;
+
+  for (const [key, label, account] of accounts) {
+    if (!account.enabled) continue;
+    if (account.accountTitle.length < 2) {
+      ctx.addIssue({ code: "custom", path: [key, "accountTitle"], message: `Enter the ${label} account title.` });
+    }
+    if (account.accountNumber.length < 5) {
+      ctx.addIssue({ code: "custom", path: [key, "accountNumber"], message: `Enter a valid ${label} account number.` });
+    }
+  }
+
+  if (options.bankTransfer.enabled && options.bankTransfer.bankName.length < 2) {
+    ctx.addIssue({ code: "custom", path: ["bankTransfer", "bankName"], message: "Enter the bank name." });
+  }
+  if (!options.cashOnDelivery && !options.jazzCash.enabled && !options.easyPaisa.enabled && !options.bankTransfer.enabled) {
+    ctx.addIssue({ code: "custom", path: ["cashOnDelivery"], message: "Enable at least one payment method." });
+  }
+});
+
+export const DEFAULT_PAYMENT_OPTIONS = {
+  cashOnDelivery: true,
+  jazzCash: { enabled: false, accountTitle: "", accountNumber: "" },
+  easyPaisa: { enabled: false, accountTitle: "", accountNumber: "" },
+  bankTransfer: { enabled: false, accountTitle: "", accountNumber: "", bankName: "", iban: "" },
+} satisfies z.input<typeof paymentOptionsSchema>;
+
+export const restaurantProfileSchema = z.object({
+  logoUrl: z.string().url().nullable().optional(),
+  bannerUrl: z.string().url().nullable().optional(),
+  headline: z.string().trim().max(160).nullable().optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  location: z.string().trim().max(300).nullable().optional(),
+  phoneNumber: z.string().trim().max(20).nullable().optional(),
+  contactEmail: z.union([z.string().trim().email().max(255), z.literal(""), z.null()]).optional(),
+  socialLinks: z.record(z.string(), z.string().trim().max(500)).nullable().optional(),
+  contactName: z.string().trim().max(120).nullable().optional(),
+  contactPhone: z.string().trim().max(20).nullable().optional(),
+  baseDeliveryFee: z.coerce.number().int().min(0).max(100000).nullable().optional(),
+  baseDeliveryDistanceKm: z.string().trim().regex(/^\d{1,2}(\.\d)?$/).nullable().optional(),
+  extraFeePerKm: z.coerce.number().int().min(0).max(100000).nullable().optional(),
+  maxDeliveryRadiusKm: z.string().trim().regex(/^\d{1,2}(\.\d)?$/).nullable().optional(),
+  themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  paymentOptions: paymentOptionsSchema,
+  features: z.object({
+    qr: z.boolean(),
+    dineIn: z.boolean(),
+    delivery: z.boolean(),
+    whatsapp: z.boolean(),
+    onlineStore: z.boolean(),
+  }),
+});
+
+export type RestaurantProfileInput = z.infer<typeof restaurantProfileSchema>;

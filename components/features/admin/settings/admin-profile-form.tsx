@@ -1,22 +1,24 @@
 "use client";
 
 import { useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { updateAdminProfile } from "@/server/actions/settings";
+import { changeAdminPassword } from "@/server/actions/settings";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import imageCompression from "browser-image-compression";
 import { getPresignedUploadUrl } from "@/server/actions/upload";
-import { Loader2, Camera, Mail, Phone, User, Shield } from "lucide-react";
+import { Loader2, Camera, Mail, Phone, User, Shield, KeyRound } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 
 const adminProfileSchema = z.object({
-  name: z.string().min(1, "Name is required"),
+  name: z.string().trim().min(2, "Enter at least 2 characters").max(120),
+  phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/, "Enter a valid phone number"),
   phoneNumber: z.string().nullable().optional(),
   profilePictureUrl: z.string().nullable().optional(),
 });
@@ -38,15 +40,21 @@ export function AdminProfileForm({ initialData }: Props) {
   const router = useRouter();
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
 
   const form = useForm<AdminProfileFormValues>({
     resolver: zodResolver(adminProfileSchema),
     defaultValues: {
       name: initialData.name,
+      phone: initialData.phone || "",
       phoneNumber: initialData.phoneNumber || "",
       profilePictureUrl: initialData.profilePictureUrl || null,
     },
   });
+  const profilePictureUrl = useWatch({ control: form.control, name: "profilePictureUrl" });
 
   const uploadProfilePicture = async (file: File) => {
     if (file.size > 2 * 1024 * 1024) {
@@ -109,10 +117,31 @@ export function AdminProfileForm({ initialData }: Props) {
       } else {
         toast.error(res.error || "Failed to update profile");
       }
-    } catch (error) {
+    } catch {
       toast.error("An error occurred");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const onChangePassword = async () => {
+    if (newPassword !== confirmPassword) {
+      toast.error("The new passwords do not match.");
+      return;
+    }
+    setIsChangingPassword(true);
+    try {
+      const result = await changeAdminPassword({ currentPassword, newPassword });
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success("Password updated. Sign in with your new password.");
+      router.replace("/admin/login?passwordChanged=1");
+    } catch {
+      toast.error("Could not update the password.");
+    } finally {
+      setIsChangingPassword(false);
     }
   };
 
@@ -135,8 +164,8 @@ export function AdminProfileForm({ initialData }: Props) {
                   </div>
                 )}
                 
-                {form.watch("profilePictureUrl") ? (
-                  <Image src={form.watch("profilePictureUrl")!} alt="Profile Picture" fill className="object-cover" />
+                {profilePictureUrl ? (
+                  <Image src={profilePictureUrl} alt="Profile Picture" fill className="object-cover" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-muted-foreground bg-gradient-to-br from-muted to-muted/80">
                     <User className="w-12 h-12 opacity-40" />
@@ -171,9 +200,9 @@ export function AdminProfileForm({ initialData }: Props) {
               </div>
 
             </div>
-          </div>
+              </div>
 
-          {/* Right Column: Settings Form */}
+              {/* Right Column: Settings Form */}
           <div className="lg:col-span-2">
             <div className="border rounded-xl p-6 sm:p-8 bg-card shadow-sm">
               <div className="space-y-6">
@@ -207,16 +236,18 @@ export function AdminProfileForm({ initialData }: Props) {
                     <p className="text-[0.8rem] text-muted-foreground mt-1 text-xs">Used for logging in.</p>
                   </FormItem>
 
-                  <FormItem>
-                    <FormLabel>Login Phone</FormLabel>
-                    <FormControl>
-                      <div className="relative">
-                        <Phone className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-                        <Input placeholder="Not set" className="pl-9 bg-muted text-muted-foreground cursor-not-allowed focus-visible:ring-0" readOnly value={initialData.phone || ""} />
-                      </div>
-                    </FormControl>
-                    <p className="text-[0.8rem] text-muted-foreground mt-1 text-xs">Used for logging in.</p>
-                  </FormItem>
+                  <FormField control={form.control} name="phone" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Primary phone</FormLabel>
+                      <FormControl>
+                        <div className="relative">
+                          <Phone className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                          <Input placeholder="03XXXXXXXXX" className="pl-9" {...field} />
+                        </div>
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )} />
 
                   <FormField control={form.control} name="phoneNumber" render={({ field }) => (
                     <FormItem>
@@ -246,6 +277,18 @@ export function AdminProfileForm({ initialData }: Props) {
           </div>
 
         </form>
+        <div className="mt-6 border rounded-xl p-6 bg-card shadow-sm">
+          <div className="flex items-start gap-3 mb-5">
+            <div className="rounded-md bg-primary/10 p-2 text-primary"><KeyRound className="h-4 w-4" /></div>
+            <div><h3 className="font-semibold">Change password</h3><p className="text-sm text-muted-foreground">Use at least 12 characters. You will need to sign in again after changing it.</p></div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="space-y-2"><FormLabel htmlFor="current-admin-password">Current password</FormLabel><Input id="current-admin-password" type="password" autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></div>
+            <div className="space-y-2"><FormLabel htmlFor="new-admin-password">New password</FormLabel><Input id="new-admin-password" type="password" autoComplete="new-password" minLength={12} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></div>
+            <div className="space-y-2"><FormLabel htmlFor="confirm-admin-password">Confirm new password</FormLabel><Input id="confirm-admin-password" type="password" autoComplete="new-password" minLength={12} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></div>
+          </div>
+          <div className="mt-4 flex justify-end"><Button type="button" variant="outline" onClick={onChangePassword} disabled={isChangingPassword || currentPassword.length === 0 || newPassword.length < 12 || confirmPassword.length < 12}>{isChangingPassword && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Update password</Button></div>
+        </div>
       </Form>
     </div>
   );

@@ -2,7 +2,7 @@
 "use client";
 
 import Image from "next/image";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppDrawer } from "@/components/ui/app-drawer";
 import { Button } from "@/components/ui/button";
@@ -11,19 +11,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useCartStore } from "@/lib/store/cart-store";
 import { checkoutSchema, CheckoutValues } from "@/lib/validations/checkout";
 import { submitOrder } from "@/server/actions/checkout";
-import { validateCoupon } from "@/server/actions/coupons";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import {
   Minus,
   Plus,
@@ -32,26 +24,18 @@ import {
   CheckCircle2,
   Copy,
   MapPin,
-  Tag,
-  X,
-  CheckCheck,
   Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import type { CartItem } from "@/lib/store/cart-store";
+import { getPublicStorefrontSettings } from "@/server/actions/storefront";
+import { DEFAULT_PAYMENT_OPTIONS, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-
-interface AppliedCoupon {
-  code: string;
-  discountType: "flat" | "percent";
-  discountValue: number;
-  applicableItemIds: string[] | null;
-}
 
 interface CheckoutDrawerProps {
   open: boolean;
@@ -91,11 +75,10 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
   const { totalPrice } = getTotals();
 
   const [successOrderId, setSuccessOrderId] = useState<string | null>(null);
+  const [paymentOptions, setPaymentOptions] = useState<RestaurantProfileInput["paymentOptions"]>(DEFAULT_PAYMENT_OPTIONS);
+  const [paymentSettingsReady, setPaymentSettingsReady] = useState(false);
 
   // Coupon state
-  const [couponInput, setCouponInput] = useState("");
-  const [isValidatingCoupon, setIsValidatingCoupon] = useState(false);
-  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
 
   const form = useForm<CheckoutValues>({
     resolver: zodResolver(checkoutSchema) as import("react-hook-form").Resolver<CheckoutValues>,
@@ -112,73 +95,59 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
     },
   });
 
-  const orderType = form.watch("orderType");
-  const paymentMethod = form.watch("paymentMethod");
+  const orderType = useWatch({ control: form.control, name: "orderType" });
+  const paymentMethod = useWatch({ control: form.control, name: "paymentMethod" });
   const isDelivery = orderType === "delivery";
+
+  useEffect(() => {
+    if (!open) return;
+    let isCurrent = true;
+    void getPublicStorefrontSettings().then(({ paymentOptions: options }) => {
+      if (!isCurrent) return;
+      setPaymentOptions(options);
+      const availableMethods: CheckoutValues["paymentMethod"][] = [];
+      if (options.cashOnDelivery) availableMethods.push("COD");
+      if (options.jazzCash.enabled) availableMethods.push("JazzCash");
+      if (options.easyPaisa.enabled) availableMethods.push("EasyPaisa");
+      if (options.bankTransfer.enabled) availableMethods.push("Bank");
+      if (!availableMethods.includes(form.getValues("paymentMethod"))) {
+        form.setValue("paymentMethod", availableMethods[0] ?? "COD");
+      }
+      setPaymentSettingsReady(true);
+    }).catch(() => {
+      if (!isCurrent) return;
+      setPaymentOptions(DEFAULT_PAYMENT_OPTIONS);
+      form.setValue("paymentMethod", "COD");
+      setPaymentSettingsReady(true);
+    });
+    return () => { isCurrent = false; };
+  }, [open, form]);
+
+  const paymentChoices = [
+    ...(paymentOptions.cashOnDelivery ? [{ value: "COD" as const, label: isDelivery ? "Cash on Delivery" : "Cash at counter", desc: isDelivery ? "Pay the rider when your order arrives" : "Pay when you collect your order", account: null }] : []),
+    ...(paymentOptions.jazzCash.enabled ? [{ value: "JazzCash" as const, label: "JazzCash", desc: "Send payment using JazzCash", account: paymentOptions.jazzCash }] : []),
+    ...(paymentOptions.easyPaisa.enabled ? [{ value: "EasyPaisa" as const, label: "EasyPaisa", desc: "Send payment using EasyPaisa", account: paymentOptions.easyPaisa }] : []),
+    ...(paymentOptions.bankTransfer.enabled ? [{ value: "Bank" as const, label: "Bank transfer", desc: "Transfer payment to the restaurant account", account: paymentOptions.bankTransfer }] : []),
+  ];
 
   // Dynamic delivery fee is removed for now, admin sets it later
   const deliveryFee = 0;
 
-  // Coupon discount computed client-side for preview
-  const getCouponDiscount = (): number => {
-    if (!appliedCoupon) return 0;
-    const eligible = appliedCoupon.applicableItemIds
-      ? items.filter(
-          (i) =>
-            i.menuItemId !== null &&
-            appliedCoupon.applicableItemIds!.includes(i.menuItemId)
-        )
-      : items;
-    const eligibleSubtotal = eligible.reduce((s, i) => s + i.subtotal, 0);
-    if (appliedCoupon.discountType === "flat")
-      return Math.min(appliedCoupon.discountValue, eligibleSubtotal);
-    return Math.floor((eligibleSubtotal * appliedCoupon.discountValue) / 100);
-  };
-
-  const couponDiscount = getCouponDiscount();
-  const finalTotal = totalPrice + deliveryFee - couponDiscount;
-
-  // ── Coupon handlers ───────────────────────────────────────────────────────
-
-  const handleApplyCoupon = async () => {
-    if (!couponInput.trim()) return;
-    setIsValidatingCoupon(true);
-    try {
-      const result = await validateCoupon(couponInput.trim(), totalPrice);
-      if (result.valid) {
-        setAppliedCoupon({
-          code: couponInput.trim().toUpperCase(),
-          discountType: result.discountType!,
-          discountValue: result.discountValue!,
-          applicableItemIds: result.applicableItemIds ?? null,
-        });
-        form.setValue("couponCode", couponInput.trim().toUpperCase());
-        toast.success("Coupon applied!");
-      } else {
-        toast.error(result.message ?? "Invalid or expired coupon.");
-      }
-    } finally {
-      setIsValidatingCoupon(false);
-    }
-  };
-
-  const removeCoupon = () => {
-    setAppliedCoupon(null);
-    setCouponInput("");
-    form.setValue("couponCode", "");
-  };
+  const finalTotal = totalPrice + deliveryFee;
 
   // ── Submit ────────────────────────────────────────────────────────────────
 
   const onSubmit = async (data: CheckoutValues) => {
     if (items.length === 0) return;
+    if (!paymentSettingsReady) {
+      toast.error("Payment methods are still loading. Please try again.");
+      return;
+    }
     const idempotencyKey = crypto.randomUUID();
     try {
       const response = await submitOrder(data, items, idempotencyKey);
       if (response.success && response.orderId) {
         clearCart();
-        setAppliedCoupon(null);
-        setCouponInput("");
         setSuccessOrderId(response.orderId);
       } else {
         toast.error(response.error ?? "Failed to place order. Please try again.");
@@ -192,8 +161,6 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
     onOpenChange(false);
     setTimeout(() => {
       setSuccessOrderId(null);
-      setAppliedCoupon(null);
-      setCouponInput("");
       form.reset();
     }, 300);
   };
@@ -571,34 +538,19 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
                     Payment Method
                   </Label>
                   <p className="text-[11px] text-muted-foreground -mt-1 mb-2">
-                    Cash on Delivery available — pay when food arrives.
+                    {paymentSettingsReady ? "Choose a payment option." : "Loading restaurant payment options…"}
                   </p>
                   <RadioGroup
                     value={paymentMethod}
                     onValueChange={(v) =>
                       form.setValue(
                         "paymentMethod",
-                        v as "COD" | "EasyPaisa"
+                        v as CheckoutValues["paymentMethod"]
                       )
                     }
                     className="grid gap-2"
                   >
-                    {[
-                      {
-                        value: "COD",
-                        label: "Cash on Delivery",
-                        desc: isDelivery
-                          ? "Pay the rider when your order arrives"
-                          : "Pay at the counter on pickup",
-                        info: null,
-                      },
-                      {
-                        value: "EasyPaisa",
-                        label: "EasyPaisa",
-                        desc: "Send payment then place order",
-                        info: { account: "03027261544", title: "Roman Aftab" },
-                      },
-                    ].map((opt) => (
+                    {paymentChoices.map((opt) => (
                       <div key={opt.value} className="flex flex-col gap-1">
                         <Label
                           className={cn(
@@ -608,7 +560,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
                               : "border-border hover:bg-muted/50"
                           )}
                         >
-                          <RadioGroupItem value={opt.value} />
+                          <RadioGroupItem value={opt.value} disabled={!paymentSettingsReady} />
                           <div className="flex flex-col flex-1">
                             <span className="font-bold text-sm">{opt.label}</span>
                             <span className="text-[11px] text-muted-foreground mt-0.5">
@@ -616,19 +568,19 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
                             </span>
                           </div>
                         </Label>
-                        {paymentMethod === opt.value && opt.info && (
+                        {paymentMethod === opt.value && opt.account && (
                           <div className="p-3 ml-8 bg-muted text-sm text-muted-foreground border-l-4 border-primary space-y-1">
-                            <p>
-                              <strong>Account Title:</strong> {(opt.info as any)?.title || "Classy Crave"}
-                            </p>
+                            <p><strong>Account Title:</strong> {opt.account.accountTitle}</p>
+                            {"bankName" in opt.account && <p><strong>Bank:</strong> {opt.account.bankName}</p>}
                             <p className="flex items-center gap-2">
                               <strong>Account No:</strong>
-                              <span className="font-mono">{opt.info.account}</span>
+                              <span className="font-mono">{opt.account.accountNumber}</span>
                               <button
                                 type="button"
                                 onClick={() => {
-                                  navigator.clipboard.writeText(opt.info!.account);
-                                  toast.success("Copied!");
+                                  void navigator.clipboard.writeText(opt.account.accountNumber)
+                                    .then(() => toast.success("Account number copied"))
+                                    .catch(() => toast.error("Could not copy account number"));
                                 }}
                                 className="text-muted-foreground hover:text-foreground"
                                 aria-label="Copy account number"
@@ -636,6 +588,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
                                 <Copy className="w-3.5 h-3.5" />
                               </button>
                             </p>
+                            {"iban" in opt.account && opt.account.iban && <p><strong>IBAN:</strong> <span className="font-mono">{opt.account.iban}</span></p>}
                           </div>
                         )}
                       </div>
@@ -663,12 +616,6 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
                     </span>
                   </div>
                 )}
-                {couponDiscount > 0 && (
-                  <div className="flex justify-between text-green-600 font-semibold">
-                    <span>Discount</span>
-                    <span>− Rs. {couponDiscount}</span>
-                  </div>
-                )}
                 <div className="flex justify-between font-black text-base text-foreground pt-1 border-t border-dashed border-border">
                   <span>Total</span>
                   <span>Rs. {finalTotal}</span>
@@ -677,7 +624,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
 
               <Button
                 type="submit"
-                disabled={form.formState.isSubmitting}
+                disabled={form.formState.isSubmitting || !paymentSettingsReady}
                 className="w-full h-14 rounded-none font-bold text-base tracking-wide active:scale-[0.98] transition-transform disabled:opacity-50"
               >
                 {form.formState.isSubmitting ? (

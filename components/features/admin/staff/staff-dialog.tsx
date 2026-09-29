@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
@@ -26,8 +26,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
-import { createStaff, updateStaffPermissions, type StaffMember } from "@/server/actions/staff";
-import { DEFAULT_RBAC_MATRIX, type RBACDomain, type RBACMatrix } from "@/lib/auth/rbac";
+import { createStaff, updateStaffPermissions, type CreateStaffInput, type StaffMember, type UpdateStaffInput } from "@/server/actions/staff";
+import { DEFAULT_RBAC_MATRIX, RBACMatrixSchema, type RBACDomain, type RBACMatrix } from "@/lib/auth/rbac";
 
 // ─── Zod schema ───────────────────────────────────────────────────────────────
 
@@ -39,11 +39,11 @@ const crudSchema = z.object({
 });
 
 const staffFormSchema = z.object({
-  name:     z.string().min(2, "At least 2 characters"),
-  phone:    z.string().min(10, "Enter a valid phone number"),
-  email:    z.string().email("Invalid email").or(z.literal("")),
-  age:      z.coerce.number().int().positive().optional().or(z.literal("")),
-  password: z.string().optional(),
+  name:     z.string().trim().min(2, "At least 2 characters").max(120),
+  phone:    z.string().trim().regex(/^\+?[0-9]{10,15}$/, "Enter a valid phone number"),
+  email:    z.string().trim().email("A valid email is required for portal sign-in").max(255),
+  age:      z.coerce.number().int().min(16).max(100).optional().or(z.literal("")),
+  password: z.string().refine((value) => value === "" || value.length >= 8, "Use at least 8 characters").optional(),
   role:     z.enum(["admin", "manager", "kitchen", "waiter", "rider"]),
   permissions: z.object({
     menu:      crudSchema,
@@ -55,18 +55,10 @@ const staffFormSchema = z.object({
     whatsapp:  crudSchema,
   }).default(DEFAULT_RBAC_MATRIX),
   maxDiscountPercentage: z.coerce.number().min(0).max(100).default(0),
-}).superRefine((d, ctx) => {
-  // Password required when creating admin/manager
-  if (!d.password && ["admin", "manager"].includes(d.role)) {
-    // Only required for new staff (the parent will pass isEdit flag through closure)
-    // We handle this per component instance below
-  }
-  if (["admin", "manager"].includes(d.role) && !d.email) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["email"], message: "Email required for Admin/Manager login" });
-  }
 });
 
 type StaffFormValues = z.infer<typeof staffFormSchema>;
+type PermissionFieldName = `permissions.${RBACDomain}.${keyof z.infer<typeof crudSchema>}`;
 
 // ─── Domain display config ────────────────────────────────────────────────────
 
@@ -161,26 +153,16 @@ export function StaffDialog({
     },
   });
 
-  const role = form.watch("role");
+  const role = useWatch({ control: form.control, name: "role" });
+  const watchedPermissions = useWatch({ control: form.control, name: "permissions" });
 
   // Populate form when dialog opens
   useEffect(() => {
     if (!isOpen) return;
     if (staff) {
       const rawPerms = staff.permissions?.permissions;
-      let parsedPerms: RBACMatrix = DEFAULT_RBAC_MATRIX;
-      if (rawPerms && typeof rawPerms === "object") {
-        // Merge with defaults so any missing keys become false
-        parsedPerms = {
-          menu:      { ...DEFAULT_RBAC_MATRIX.menu,      ...((rawPerms as any).menu      ?? {}) },
-          finance:   { ...DEFAULT_RBAC_MATRIX.finance,   ...((rawPerms as any).finance   ?? {}) },
-          coupons:   { ...DEFAULT_RBAC_MATRIX.coupons,   ...((rawPerms as any).coupons   ?? {}) },
-          inventory: { ...DEFAULT_RBAC_MATRIX.inventory, ...((rawPerms as any).inventory ?? {}) },
-          staff:     { ...DEFAULT_RBAC_MATRIX.staff,     ...((rawPerms as any).staff     ?? {}) },
-          orders:    { ...DEFAULT_RBAC_MATRIX.orders,    ...((rawPerms as any).orders    ?? {}) },
-          whatsapp:  { ...DEFAULT_RBAC_MATRIX.whatsapp,  ...((rawPerms as any).whatsapp  ?? {}) },
-        };
-      }
+      const permissionParse = RBACMatrixSchema.safeParse(rawPerms);
+      const parsedPerms: RBACMatrix = permissionParse.success ? permissionParse.data : DEFAULT_RBAC_MATRIX;
       form.reset({
         name:                  staff.name,
         phone:                 staff.phone,
@@ -199,7 +181,6 @@ export function StaffDialog({
         maxDiscountPercentage: 0,
       });
     }
-    setShowPassword(false);
   }, [isOpen, staff, form]);
 
   // Apply a preset bundle
@@ -215,34 +196,43 @@ export function StaffDialog({
   };
 
   const onSubmit = async (data: StaffFormValues) => {
+    if (!isEdit && (!data.password || data.password.length < 8)) {
+      form.setError("password", { message: "A password of at least 8 characters is required for portal sign-in." });
+      return;
+    }
     try {
-      const payload = {
+      const profile: Omit<UpdateStaffInput, "password"> = {
         name:     data.name,
         phone:    data.phone,
-        email:    data.email || undefined,
-        age:      data.age === "" ? undefined : Number(data.age),
-        password: data.password || undefined,
+        email:    data.email,
+        age:      data.age === "" || data.age === undefined ? undefined : Number(data.age),
         role:     data.role,
         permissions:           data.role === "manager" ? data.permissions : undefined,
         maxDiscountPercentage: data.role === "manager" ? data.maxDiscountPercentage : undefined,
       };
 
       const res = isEdit
-        ? await updateStaffPermissions(staff!.id, payload as any)
-        : await createStaff(payload as any);
+        ? await updateStaffPermissions(staff!.id, { ...profile, password: data.password || undefined } satisfies UpdateStaffInput)
+        : await createStaff({ ...profile, password: data.password ?? "" } satisfies CreateStaffInput);
 
-      if (!res.success) throw new Error((res as any).error);
+      if (!res.success) {
+        toast.error(res.error || "Failed to save staff member");
+        return;
+      }
 
       toast.success(isEdit ? "Staff member updated" : "Staff member created");
       setIsOpen(false);
       router.refresh();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to save staff member");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to save staff member");
     }
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
+    <Dialog open={isOpen} onOpenChange={(open) => {
+      setIsOpen(open);
+      if (open) setShowPassword(false);
+    }}>
       <DialogTrigger asChild>{children}</DialogTrigger>
 
       <DialogContent className="w-screen max-w-2xl sm:max-w-3xl md:max-w-4xl lg:max-w-5xl p-0 flex flex-col max-h-[90vh] overflow-hidden" style={{ width: "90vw" }}>
@@ -300,8 +290,7 @@ export function StaffDialog({
                 <FormField control={form.control} name="email" render={({ field }) => (
                   <FormItem>
                     <FormLabel>
-                      Email
-                      {["admin","manager"].includes(role) && <span className="text-destructive ml-1">*</span>}
+                      Email <span className="text-destructive ml-1">*</span>
                       <span className="text-muted-foreground ml-1 font-normal text-[10px]">(login ID)</span>
                     </FormLabel>
                     <FormControl><Input type="email" placeholder="ali@classycrave.pk" {...field} /></FormControl>
@@ -343,11 +332,13 @@ export function StaffDialog({
                             </span>
                           </SelectItem>
                         )}
-                        <SelectItem value="manager">
-                          <span className="flex items-center gap-1.5 text-purple-600 font-bold">
-                            <ShieldCheck className="w-3.5 h-3.5" /> Manager (Custom)
-                          </span>
-                        </SelectItem>
+                        {isAdmin && (
+                          <SelectItem value="manager">
+                            <span className="flex items-center gap-1.5 text-purple-600 font-bold">
+                              <ShieldCheck className="w-3.5 h-3.5" /> Manager (Custom)
+                            </span>
+                          </SelectItem>
+                        )}
                         <SelectItem value="kitchen">Kitchen Staff</SelectItem>
                         <SelectItem value="waiter">Waiter / Floor</SelectItem>
                         <SelectItem value="rider">Delivery Rider</SelectItem>
@@ -361,14 +352,14 @@ export function StaffDialog({
                   <FormItem>
                     <FormLabel>
                       {isEdit ? "New Password" : "Password"}
-                      {!isEdit && ["admin","manager"].includes(role) && <span className="text-destructive ml-1">*</span>}
+                      {!isEdit && <span className="text-destructive ml-1">*</span>}
                       {isEdit && <span className="text-muted-foreground ml-1 font-normal text-[10px]">(leave blank to keep)</span>}
                     </FormLabel>
                     <FormControl>
                       <div className="relative">
                         <Input
                           type={showPassword ? "text" : "password"}
-                          placeholder="••••••••"
+                          placeholder={isEdit ? "Leave blank to keep current password" : "At least 8 characters"}
                           {...field}
                           className="pr-9"
                         />
@@ -400,11 +391,10 @@ export function StaffDialog({
                       <ShieldCheck className="w-4 h-4 text-purple-500" />
                       <span className="font-bold text-sm">Manager Permissions</span>
                       <Badge variant="outline" className="text-[9px] text-purple-600 border-purple-300 bg-purple-50">
-                        {Object.values(form.watch("permissions") ?? {}).reduce(
-                          (count: number, domain: unknown) =>
-                            count + Object.values(domain as Record<string,boolean>).filter(Boolean).length,
+                        {Object.values(watchedPermissions ?? {}).reduce(
+                          (count, domain) => count + Object.values(domain).filter(Boolean).length,
                           0
-                        ) as number}/28 granted
+                        )}/28 granted
                       </Badge>
                     </div>
                     {showPerms ? <ChevronUp className="w-4 h-4 text-muted-foreground" /> : <ChevronDown className="w-4 h-4 text-muted-foreground" />}
@@ -461,7 +451,7 @@ export function StaffDialog({
                           </thead>
                           <tbody>
                             {DOMAINS.map(d => {
-                              const currentDomain = form.watch(`permissions.${d.key}`);
+                              const currentDomain = watchedPermissions[d.key];
                               const allOn = currentDomain
                                 ? Object.values(currentDomain).every(Boolean)
                                 : false;
@@ -478,7 +468,7 @@ export function StaffDialog({
                                     <td key={a.key} className="text-center px-3 py-2.5">
                                       <FormField
                                         control={form.control}
-                                        name={`permissions.${d.key}.${a.key}` as any}
+                                        name={`permissions.${d.key}.${a.key}` as PermissionFieldName}
                                         render={({ field }) => (
                                           <Checkbox
                                             checked={field.value ?? false}

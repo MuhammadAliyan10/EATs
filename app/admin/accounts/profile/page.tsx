@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requireAdmin } from "@/lib/auth/session";
+import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { db } from "@/database/db";
 import { users } from "@/database/schema";
 import { eq } from "drizzle-orm";
@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function AdminProfilePage() {
-  const session = await requireAdmin();
+  const session = await verifySessionOrRedirect(["admin"]);
 
   const user = await db.query.users.findFirst({
     where: eq(users.id, session.id),

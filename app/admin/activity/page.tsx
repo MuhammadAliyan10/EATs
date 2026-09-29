@@ -16,12 +16,10 @@ export default async function AdminActivityPage({
 }: {
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
-  const session = await verifySessionOrRedirect(["admin", "manager"]);
+  const session = await verifySessionOrRedirect(["admin"]);
 
   // STRICT DIRECTIVE: Only root admin can view the activity log
-  if (session.role !== "admin") {
-    redirect("/admin/dashboard");
-  }
+  if (session.role !== "admin") redirect("/admin/dashboard");
 
   const resolvedParams = await searchParams;
   const page = typeof resolvedParams.page === "string" ? parseInt(resolvedParams.page, 10) : 1;
@@ -44,7 +42,7 @@ export default async function AdminActivityPage({
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">System Audit Log</h1>
           <p className="text-sm text-muted-foreground mt-1 flex items-center gap-1.5">
             <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
-            Immutable record of all system modifications. Restricted to Root Admin.
+            Recorded actions by this restaurant’s staff. System or guest events, and actions by deleted accounts, may not appear.
           </p>
         </div>
       </div>

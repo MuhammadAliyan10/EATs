@@ -1,0 +1,2 @@
+ALTER TABLE "restaurants" ADD COLUMN "theme_color" varchar(7) DEFAULT '#FF5733' NOT NULL;--> statement-breakpoint
+ALTER TABLE "restaurants" ADD COLUMN "payment_options" jsonb DEFAULT '{"cashOnDelivery":true,"jazzCash":{"enabled":false,"accountTitle":"","accountNumber":""},"easyPaisa":{"enabled":false,"accountTitle":"","accountNumber":""},"bankTransfer":{"enabled":false,"accountTitle":"","accountNumber":"","bankName":"","iban":""}}'::jsonb NOT NULL;

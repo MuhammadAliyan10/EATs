@@ -1,12 +1,16 @@
 "use server";
 
 import { db } from "@/database/db";
-import { tenantSettings, restaurants, users } from "@/database/schema";
-import { eq, and } from "drizzle-orm";
+import { tenantSettings, restaurants, users, activityLog } from "@/database/schema";
+import { eq, and, inArray, sql } from "drizzle-orm";
 import { revalidatePath, updateTag, unstable_cache } from "next/cache";
-import { getSession, requireAdmin, requireRole } from "@/lib/auth/session";
+import { getSession, requireRole } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { businessHoursSchema, isWithinBusinessHours, type BusinessHours } from "@/lib/store-hours";
+import { restaurantProfileSchema } from "@/lib/validations/restaurant-profile";
+import { verifyPassword, hashPassword } from "@/lib/auth/password";
+import { deleteSession } from "@/lib/auth/session";
+import { z } from "zod";
 
 const getCachedStoreStatus = (restaurantId: string) => unstable_cache(
   async () => {
@@ -48,6 +52,7 @@ export async function getStoreStatus(restaurantId?: string) {
 export async function toggleStoreStatus(isOpen: boolean) {
   const session = await requireRole(["admin"]);
   if (!session.restaurantId) return { success: false, error: "Unauthorized" };
+  if (typeof isOpen !== "boolean") return { success: false, error: "Invalid store status." };
   try {
     await db.transaction(async (tx) => {
       await tx.insert(tenantSettings).values({
@@ -63,6 +68,13 @@ export async function toggleStoreStatus(isOpen: boolean) {
           target: [tenantSettings.restaurantId, tenantSettings.key], set: { value: "", updatedAt: new Date() },
         });
       }
+      await tx.insert(activityLog).values({
+        userId: session.id,
+        action: isOpen ? "store.orders_enabled" : "store.orders_disabled",
+        targetType: "restaurant",
+        targetId: session.restaurantId!,
+        metadata: {},
+      });
     });
 
     // Invalidate the store-status cache so the storefront reflects the change immediately
@@ -83,10 +95,19 @@ export async function pauseStoreFor(minutes: number) {
   if (![10, 30].includes(minutes)) return { success: false, error: "Choose a 10 or 30 minute pause." };
   try {
     const until = new Date(Date.now() + minutes * 60_000).toISOString();
-    await db.insert(tenantSettings).values({
-      restaurantId: session.restaurantId, key: "store_pause_until", value: until, updatedAt: new Date(),
-    }).onConflictDoUpdate({
-      target: [tenantSettings.restaurantId, tenantSettings.key], set: { value: until, updatedAt: new Date() },
+    await db.transaction(async (tx) => {
+      await tx.insert(tenantSettings).values({
+        restaurantId: session.restaurantId!, key: "store_pause_until", value: until, updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: [tenantSettings.restaurantId, tenantSettings.key], set: { value: until, updatedAt: new Date() },
+      });
+      await tx.insert(activityLog).values({
+        userId: session.id,
+        action: "store.orders_paused",
+        targetType: "restaurant",
+        targetId: session.restaurantId!,
+        metadata: { minutes, until },
+      });
     });
     updateTag(`store-status-${session.restaurantId}`);
     revalidatePath("/", "layout");
@@ -104,14 +125,23 @@ export async function saveBusinessHours(input: unknown) {
   const parsed = businessHoursSchema.safeParse(input);
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid business hours." };
   try {
-    await db.insert(tenantSettings).values({
-      restaurantId: session.restaurantId,
-      key: "business_hours",
-      value: JSON.stringify(parsed.data),
-      updatedAt: new Date(),
-    }).onConflictDoUpdate({
-      target: [tenantSettings.restaurantId, tenantSettings.key],
-      set: { value: JSON.stringify(parsed.data), updatedAt: new Date() },
+    await db.transaction(async (tx) => {
+      await tx.insert(tenantSettings).values({
+        restaurantId: session.restaurantId!,
+        key: "business_hours",
+        value: JSON.stringify(parsed.data),
+        updatedAt: new Date(),
+      }).onConflictDoUpdate({
+        target: [tenantSettings.restaurantId, tenantSettings.key],
+        set: { value: JSON.stringify(parsed.data), updatedAt: new Date() },
+      });
+      await tx.insert(activityLog).values({
+        userId: session.id,
+        action: "store.business_hours_updated",
+        targetType: "restaurant",
+        targetId: session.restaurantId!,
+        metadata: {},
+      });
     });
     updateTag(`store-status-${session.restaurantId}`);
     revalidatePath("/", "layout");
@@ -160,16 +190,30 @@ export async function getAllSettings() {
   }
 }
 
-export async function bulkUpdateSettings(updates: Record<string, string>) {
+const editableSettings = ["store_name", "store_address", "contact_phone", "tax_rate", "delivery_fee", "currency_symbol", "receipt_footer"] as const;
+const editableSettingsSchema = z.object({
+  store_name: z.string().trim().min(1).max(160),
+  store_address: z.string().trim().max(500),
+  contact_phone: z.string().trim().max(30),
+  tax_rate: z.string().trim().regex(/^\d{1,3}(?:\.\d{1,2})?$/).refine((value) => Number(value) <= 100, "Tax rate must be 0–100%"),
+  delivery_fee: z.string().trim().regex(/^\d{1,8}(?:\.\d{1,2})?$/),
+  currency_symbol: z.string().trim().min(1).max(8),
+  receipt_footer: z.string().trim().max(300),
+});
+
+export async function bulkUpdateSettings(input: unknown) {
   const session = await requireRole(["admin"]);
   if (!session.restaurantId) return { success: false, error: "Unauthorized" };
-  const entries = Object.entries(updates);
-  const reservedKeys = new Set(["is_store_open", "business_hours", "store_pause_until"]);
-  if (entries.length > 50 || entries.some(([key, value]) => reservedKeys.has(key) || !/^[a-zA-Z0-9_.-]{1,100}$/.test(key) || typeof value !== "string" || value.length > 10_000)) {
-    return { success: false, error: "Invalid settings payload." };
-  }
+  const parsed = editableSettingsSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid settings payload." };
+  const entries = editableSettings.map((key) => [key, parsed.data[key]] as const);
   try {
     await db.transaction(async (tx) => {
+      const existingRows = await tx.select({ key: tenantSettings.key, value: tenantSettings.value })
+        .from(tenantSettings)
+        .where(and(eq(tenantSettings.restaurantId, session.restaurantId!), inArray(tenantSettings.key, [...editableSettings])));
+      const existingValues = new Map(existingRows.map((row) => [row.key, row.value]));
+      const changedFields = entries.filter(([key, value]) => existingValues.get(key) !== value).map(([key]) => key);
       for (const [key, value] of entries) {
         await tx.insert(tenantSettings).values({
           restaurantId: session.restaurantId!,
@@ -181,8 +225,18 @@ export async function bulkUpdateSettings(updates: Record<string, string>) {
           set: { value, updatedAt: new Date() },
         });
       }
+      if (changedFields.length > 0) {
+        await tx.insert(activityLog).values({
+          userId: session.id,
+          action: "store.settings_updated",
+          targetType: "restaurant",
+          targetId: session.restaurantId!,
+          metadata: { changedFields },
+        });
+      }
     });
     revalidatePath("/", "layout");
+    revalidatePath("/admin/settings");
     
     return { success: true };
   } catch (error) {
@@ -191,34 +245,15 @@ export async function bulkUpdateSettings(updates: Record<string, string>) {
   }
 }
 
-export async function updateRestaurantProfile(data: {
-  logoUrl?: string | null;
-  bannerUrl?: string | null;
-  headline?: string | null;
-  description?: string | null;
-  location?: string | null;
-  phoneNumber?: string | null;
-  contactEmail?: string | null;
-  contactName?: string | null;
-  contactPhone?: string | null;
-  socialLinks?: Record<string, string> | null;
-  baseDeliveryFee?: number | null;
-  baseDeliveryDistanceKm?: string | null;
-  extraFeePerKm?: number | null;
-  maxDeliveryRadiusKm?: string | null;
-  features?: {
-    qr: boolean;
-    dineIn: boolean;
-    delivery: boolean;
-    whatsapp: boolean;
-    onlineStore: boolean;
-  };
-}) {
+export async function updateRestaurantProfile(input: unknown) {
   try {
-    const session = await requireAdmin();
+    const session = await requireRole(["admin"]);
     if (!session.restaurantId) throw new Error("No restaurant context");
+    const parsed = restaurantProfileSchema.safeParse(input);
+    if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid restaurant profile." };
+    const data = parsed.data;
 
-    await db.update(restaurants)
+    const [updated] = await db.update(restaurants)
       .set({
         logoUrl: data.logoUrl,
         bannerUrl: data.bannerUrl,
@@ -234,11 +269,19 @@ export async function updateRestaurantProfile(data: {
         baseDeliveryDistanceKm: data.baseDeliveryDistanceKm ?? undefined,
         extraFeePerKm: data.extraFeePerKm ?? undefined,
         maxDeliveryRadiusKm: data.maxDeliveryRadiusKm ?? undefined,
+        themeColor: data.themeColor,
+        paymentOptions: data.paymentOptions,
         features: data.features,
       })
-      .where(eq(restaurants.id, session.restaurantId));
+      .where(eq(restaurants.id, session.restaurantId))
+      .returning({ slug: restaurants.slug });
 
+    updateTag("restaurants");
+    updateTag(`restaurant-theme-${session.restaurantId}`);
+    updateTag(`public-payment-options-${session.restaurantId}`);
+    if (updated) updateTag(`restaurant-slug-${updated.slug}`);
     revalidatePath("/", "layout");
+    revalidatePath("/admin/accounts/restaurant");
     return { success: true };
   } catch (error) {
     console.error("Failed to update restaurant profile:", error);
@@ -249,21 +292,35 @@ export async function updateRestaurantProfile(data: {
 
 export async function updateAdminProfile(data: {
   name: string;
+  phone: string;
   phoneNumber?: string | null;
   profilePictureUrl?: string | null;
 }) {
   try {
-    const session = await requireAdmin();
+    const session = await requireRole(["admin"]);
+    const parsed = z.object({
+      name: z.string().trim().min(2).max(120),
+      phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/),
+      phoneNumber: z.string().trim().max(20).nullable().optional(),
+      profilePictureUrl: z.string().url().nullable().optional(),
+    }).safeParse(data);
+    if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid profile details." };
     
     // session is guaranteed to have id by BaseSession definition
     const userId = session.id;
     if (!userId) throw new Error("No user context");
-    
+
+    const [existingPhone] = await db.select({ id: users.id }).from(users).where(and(
+      eq(users.phone, parsed.data.phone), sql`${users.id} <> ${userId}`,
+    )).limit(1);
+    if (existingPhone) return { success: false, error: "That phone number is already in use." };
+
     await db.update(users)
       .set({
-        name: data.name,
-        phoneNumber: data.phoneNumber?.trim() || null,
-        profilePictureUrl: data.profilePictureUrl,
+        name: parsed.data.name,
+        phone: parsed.data.phone,
+        phoneNumber: parsed.data.phoneNumber?.trim() || null,
+        profilePictureUrl: parsed.data.profilePictureUrl,
         updatedAt: new Date(),
       })
       .where(eq(users.id, userId));
@@ -274,5 +331,48 @@ export async function updateAdminProfile(data: {
     console.error("Failed to update admin profile:", error);
     const msg = error instanceof Error ? error.message : "Failed to update admin profile";
     return { success: false, error: msg };
+  }
+}
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: z.string().min(12, "Use at least 12 characters.").max(128),
+}).refine(({ currentPassword, newPassword }) => currentPassword !== newPassword, {
+  message: "Choose a password different from your current one.",
+  path: ["newPassword"],
+});
+
+export async function changeAdminPassword(input: unknown) {
+  const session = await requireRole(["admin"]);
+  if (!session.restaurantId) return { success: false, error: "No restaurant context." };
+  const parsed = changePasswordSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid password request." };
+  try {
+    const [user] = await db.select({ passwordHash: users.passwordHash }).from(users).where(and(
+      eq(users.id, session.id), eq(users.restaurantId, session.restaurantId), eq(users.role, "admin"),
+    )).limit(1);
+    if (!user?.passwordHash || !(await verifyPassword(parsed.data.currentPassword, user.passwordHash))) {
+      return { success: false, error: "Current password is incorrect." };
+    }
+    const passwordHash = await hashPassword(parsed.data.newPassword);
+    await db.transaction(async (tx) => {
+      await tx.update(users).set({
+        passwordHash,
+        sessionVersion: sql`${users.sessionVersion} + 1`,
+        updatedAt: new Date(),
+      }).where(and(eq(users.id, session.id), eq(users.restaurantId, session.restaurantId), eq(users.role, "admin")));
+      await tx.insert(activityLog).values({
+        userId: session.id,
+        action: "admin.password_changed",
+        targetType: "user",
+        targetId: session.id,
+        metadata: {},
+      });
+    });
+    await deleteSession();
+    return { success: true };
+  } catch (error) {
+    console.error("Failed to change admin password:", error);
+    return { success: false, error: "Could not update the password." };
   }
 }

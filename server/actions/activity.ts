@@ -19,28 +19,26 @@ export type ActivityLogEntry = {
 export async function getActivityLogs(page: number = 1, limit: number = 20) {
   const session = await getSession();
   if (!session) throw new Error("UNAUTHORIZED: No session.");
-  if (session.role !== "super-admin" && session.role !== "admin") {
+  if (session.role !== "admin") {
     throw new Error("UNAUTHORIZED: Insufficient permissions.");
   }
 
-  if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
+  if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || !Number.isInteger(limit) || limit < 1 || limit > 100) {
     return { success: false, error: "Invalid pagination." };
+  }
+  if (session.role === "admin" && !session.restaurantId) {
+    return { success: false, error: "No restaurant context." };
   }
 
   try {
-    const offset = (page - 1) * limit;
-
-    const baseCountQuery = db.select({ count: count() }).from(activityLog);
-    const countQuery = session.role === "super-admin" 
-      ? baseCountQuery
-      : baseCountQuery
-          .leftJoin(users, eq(activityLog.userId, users.id))
-          .where(eq(users.restaurantId, session.restaurantId!));
+    const countQuery = db.select({ count: count() }).from(activityLog)
+      .leftJoin(users, eq(activityLog.userId, users.id))
+      .where(eq(users.restaurantId, session.restaurantId));
 
     const [totalCountResult] = await countQuery;
     const totalCount = totalCountResult.count;
 
-    const baseDataQuery = db
+    const logsQuery = db
       .select({
         id: activityLog.id,
         userId: activityLog.userId,
@@ -52,16 +50,15 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
         createdAt: activityLog.createdAt,
       })
       .from(activityLog)
-      .leftJoin(users, eq(activityLog.userId, users.id));
+      .leftJoin(users, eq(activityLog.userId, users.id))
+      .where(eq(users.restaurantId, session.restaurantId));
 
-    const logsQuery = session.role === "super-admin"
-      ? baseDataQuery
-      : baseDataQuery.where(eq(users.restaurantId, session.restaurantId!));
-
+    const pageCount = Math.ceil(totalCount / limit);
+    const currentPage = Math.min(page, Math.max(1, pageCount));
     const logs = await logsQuery
-      .orderBy(desc(activityLog.createdAt))
+      .orderBy(desc(activityLog.createdAt), desc(activityLog.id))
       .limit(limit)
-      .offset(offset);
+      .offset((currentPage - 1) * limit);
 
     return { 
       success: true, 
@@ -69,8 +66,8 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
         logs,
         pagination: {
           total: totalCount,
-          pageCount: Math.ceil(totalCount / limit),
-          currentPage: page,
+          pageCount,
+          currentPage,
           perPage: limit,
         }
       } 

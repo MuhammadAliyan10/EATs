@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, orderItems, menuItems, itemVariants, itemAddOns, deals, coupons, customerPhoneBlocks } from "@/database/schema";
+import { orders, orderItems, menuItems, itemVariants, itemAddOns, deals, coupons, customerPhoneBlocks, restaurants } from "@/database/schema";
 import { checkoutSchema, CheckoutValues } from "@/lib/validations/checkout";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { eq, inArray, and, or, isNull, sql } from "drizzle-orm";
@@ -12,6 +12,7 @@ import { CartItem, DealSelection } from "@/lib/store/cart-store";
 import { randomBytes } from "crypto";
 import { validateCoupon, calculateCouponDiscount } from "./coupons";
 import { normalizePakistaniPhone } from "@/lib/phone";
+import { paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
 
 export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], idempotencyKey: string) {
   try {
@@ -24,6 +25,19 @@ export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], i
     if (!cartItems || cartItems.length === 0) {
       return { success: false, error: "Cart is empty" };
     }
+
+    const [restaurant] = await db.select({ paymentOptions: restaurants.paymentOptions }).from(restaurants)
+      .where(eq(restaurants.id, STORE_CONSTANTS.RESTAURANT_ID)).limit(1);
+    if (!restaurant) return { success: false, error: "Restaurant checkout is not available." };
+    const paymentOptions = paymentOptionsSchema.safeParse(restaurant.paymentOptions);
+    if (!paymentOptions.success) return { success: false, error: "Restaurant payment settings need to be updated before checkout." };
+    const selectedMethodEnabled = {
+      COD: paymentOptions.data.cashOnDelivery,
+      JazzCash: paymentOptions.data.jazzCash.enabled,
+      EasyPaisa: paymentOptions.data.easyPaisa.enabled,
+      Bank: paymentOptions.data.bankTransfer.enabled,
+    }[parsed.data.paymentMethod];
+    if (!selectedMethodEnabled) return { success: false, error: "That payment method is not available. Please choose another." };
 
     if (parsed.data.customerPhone) {
       const blockedPhone = normalizePakistaniPhone(parsed.data.customerPhone);

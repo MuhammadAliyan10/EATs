@@ -21,7 +21,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { GripVertical, Loader2, Save, Store, QrCode, User, ShoppingBag, Receipt, Hash } from "lucide-react";
+import { GripVertical, Loader2, Save, Store, User, ShoppingBag, Receipt, Hash } from "lucide-react";
 
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
@@ -38,14 +38,14 @@ const BLOCK_META: Record<string, { label: string; icon: React.ElementType; descr
   customerInfo: { label: "Customer Info", icon: User,       description: "Customer name, phone, delivery address" },
   items:        { label: "Items",         icon: ShoppingBag,description: "Ordered items, quantities, prices" },
   totals:       { label: "Totals",        icon: Receipt,    description: "Subtotal, tax, discount, grand total" },
-  footer:       { label: "Footer",        icon: QrCode,     description: "QR code, custom footer text" },
+  footer:       { label: "Footer",        icon: Receipt,    description: "Custom thank-you message" },
 };
 
 const DEFAULT_SETTINGS: ReceiptSettings = {
   showLogo: true,
   showAddress: true,
   showCustomerDetails: true,
-  showQrCode: true,
+  showQrCode: false,
   showFooterText: true,
   customFooterText: "Thank you!",
   layoutOrder: ["header", "orderInfo", "customerInfo", "items", "totals", "footer"],
@@ -161,7 +161,6 @@ export function ReceiptBuilderClient({
                 { field: "showLogo",            label: "Show Logo" },
                 { field: "showAddress",         label: "Show Address" },
                 { field: "showCustomerDetails", label: "Show Customer Details" },
-                { field: "showQrCode",          label: "Show QR Code" },
                 { field: "showFooterText",      label: "Show Footer Text" },
               ] as const
             ).map(({ field, label }) => (

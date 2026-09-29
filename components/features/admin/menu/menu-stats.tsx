@@ -1,6 +1,7 @@
 // components/features/admin/menu/menu-stats.tsx
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { UtensilsCrossed, CheckCircle2, Star, Banknote, XCircle } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { MenuStats } from "@/server/actions/menu";
 
 interface MenuStatsProps {
@@ -10,7 +11,7 @@ interface MenuStatsProps {
 interface StatCardDef {
   key: keyof MenuStats;
   label: string;
-  icon: any;
+  icon: LucideIcon;
   colorClass: string;
   prefix?: string;
 }
@@ -27,7 +28,7 @@ export function MenuStats({ stats }: MenuStatsProps) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
       {STAT_CARDS.map(card => {
-        const raw = stats[card.key as keyof MenuStats];
+        const raw = stats[card.key];
         const display = `${card.prefix ?? ""}${Number(raw).toLocaleString()}`;
         const Icon = card.icon;
         return (

@@ -5,6 +5,7 @@ import { getSession } from "@/lib/auth/session";
 import { platformSettings } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 async function checkGodMode() {
   const session = await getSession();
@@ -27,30 +28,37 @@ const DEFAULT_CONFIG: PlatformConfig = {
   maintenanceMode: false,
 };
 
+const platformConfigSchema = z.object({
+  heroTitle: z.string().trim().min(1).max(160),
+  heroSubtitle: z.string().trim().max(500),
+  globalAnnouncement: z.string().trim().max(1000),
+  maintenanceMode: z.boolean(),
+});
+
 export async function getPlatformCMS() {
   await checkGodMode();
 
   const settings = await db.query.platformSettings.findMany();
   
   const config = { ...DEFAULT_CONFIG };
-  
-  settings.forEach(setting => {
-    try {
-      if (setting.key === "maintenanceMode") {
-        config.maintenanceMode = setting.value === "true";
-      } else {
-        (config as any)[setting.key] = setting.value;
-      }
-    } catch(e) {}
-  });
+  for (const setting of settings) {
+    switch (setting.key) {
+      case "heroTitle": config.heroTitle = setting.value; break;
+      case "heroSubtitle": config.heroSubtitle = setting.value; break;
+      case "globalAnnouncement": config.globalAnnouncement = setting.value; break;
+      case "maintenanceMode": config.maintenanceMode = setting.value === "true"; break;
+    }
+  }
 
   return config;
 }
 
-export async function savePlatformCMS(data: PlatformConfig) {
+export async function savePlatformCMS(input: unknown) {
   await checkGodMode();
+  const parsed = platformConfigSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: "Invalid platform CMS settings." };
 
-  for (const [key, value] of Object.entries(data)) {
+  for (const [key, value] of Object.entries(parsed.data)) {
     const valString = typeof value === "boolean" ? (value ? "true" : "false") : String(value);
     
     await db.insert(platformSettings)

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { requireAdmin } from "@/lib/auth/session";
+import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
 import { eq } from "drizzle-orm";
@@ -20,7 +20,7 @@ const getRestaurant = cache(async (id: string) => {
 });
 
 export default async function RestaurantProfilePage() {
-  const session = await requireAdmin();
+  const session = await verifySessionOrRedirect(["admin"]);
   
   if (!session.restaurantId) {
     return <div>No restaurant context</div>;

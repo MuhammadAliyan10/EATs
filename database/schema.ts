@@ -51,6 +51,7 @@ export const restaurants = pgTable("restaurants", {
   // Profile Fields
   logoUrl:                text("logo_url"),
   bannerUrl:              text("banner_url"),
+  themeColor:             varchar("theme_color", { length: 7 }).default("#FF5733").notNull(),
   headline:               text("headline"),
   description:            text("description"),
   location:               text("location"),
@@ -66,6 +67,17 @@ export const restaurants = pgTable("restaurants", {
     dineIn:    boolean;
     onlineStore: boolean;
   }>().default({ whatsapp: true, qr: true, delivery: true, dineIn: true, onlineStore: true }).notNull(),
+  paymentOptions:         jsonb("payment_options").$type<{
+    cashOnDelivery: boolean;
+    jazzCash: { enabled: boolean; accountTitle: string; accountNumber: string };
+    easyPaisa: { enabled: boolean; accountTitle: string; accountNumber: string };
+    bankTransfer: { enabled: boolean; accountTitle: string; accountNumber: string; bankName: string; iban: string };
+  }>().default({
+    cashOnDelivery: true,
+    jazzCash: { enabled: false, accountTitle: "", accountNumber: "" },
+    easyPaisa: { enabled: false, accountTitle: "", accountNumber: "" },
+    bankTransfer: { enabled: false, accountTitle: "", accountNumber: "", bankName: "", iban: "" },
+  }).notNull(),
   receiptSettings:        jsonb("receipt_settings").$type<{
     showLogo:              boolean;
     showAddress:           boolean;

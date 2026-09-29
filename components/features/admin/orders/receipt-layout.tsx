@@ -79,7 +79,7 @@ export function ReceiptLayout({
     ["header", "orderInfo", "customerInfo", "items", "totals", "footer"].includes(block) &&
     blocks.indexOf(block) === index &&
     (block !== "customerInfo" || config.showCustomerDetails) &&
-    (block !== "footer" || config.showQrCode || config.showFooterText),
+    (block !== "footer" || config.showFooterText),
   );
 
   const row = (label: string, value: string | number | null | undefined) => (
@@ -136,7 +136,6 @@ export function ReceiptLayout({
         </div>;
       case "footer":
         return <div className="space-y-2 text-center" key={block}>
-          {config.showQrCode && <div className="mx-auto grid h-20 w-20 grid-cols-3 gap-px border-2 border-gray-300 p-1" aria-label="QR code placeholder">{Array.from({ length: 9 }, (_, index) => <div key={index} className={[0, 2, 4, 6, 8].includes(index) ? "bg-gray-800" : "bg-gray-200"} />)}</div>}
           {config.showFooterText && config.customFooterText && <p className="text-[11px] font-medium italic">{config.customFooterText}</p>}
         </div>;
       default: return null;

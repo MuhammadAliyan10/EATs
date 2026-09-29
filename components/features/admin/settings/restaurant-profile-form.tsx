@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { z } from "zod";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { updateRestaurantProfile } from "@/server/actions/settings";
 import { toast } from "sonner";
@@ -11,42 +10,19 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Form, FormControl, FormField, FormItem, FormMessage, FormDescription, FormLabel } from "@/components/ui/form";
-import { FileUpload } from "@/components/ui/file-upload";
 import imageCompression from "browser-image-compression";
 import { getPresignedUploadUrl } from "@/server/actions/upload";
-import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Globe, Share2, MessageCircle, Link as LinkIcon } from "lucide-react";
+import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Wallet, Landmark } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandWhatsapp, IconBrandTiktok } from "@tabler/icons-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { restaurantProfileSchema, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
 
-const restaurantSchema = z.object({
-  logoUrl: z.string().nullable().optional(),
-  bannerUrl: z.string().nullable().optional(),
-  headline: z.string().nullable().optional(),
-  description: z.string().nullable().optional(),
-  location: z.string().nullable().optional(),
-  phoneNumber: z.string().nullable().optional(),
-  contactEmail: z.string().email("Invalid email").nullable().optional().or(z.literal("")),
-  socialLinks: z.record(z.string(), z.string()).nullable().optional(),
-  contactName: z.string().nullable().optional(),
-  contactPhone: z.string().nullable().optional(),
-  baseDeliveryFee: z.coerce.number().nullable().optional(),
-  baseDeliveryDistanceKm: z.string().nullable().optional(),
-  extraFeePerKm: z.coerce.number().nullable().optional(),
-  maxDeliveryRadiusKm: z.string().nullable().optional(),
-  features: z.object({
-    qr: z.boolean(),
-    dineIn: z.boolean(),
-    delivery: z.boolean(),
-    whatsapp: z.boolean(),
-    onlineStore: z.boolean(),
-  }),
-});
-
-type RestaurantFormValues = z.infer<typeof restaurantSchema>;
+type RestaurantFormValues = RestaurantProfileInput;
+const FEATURE_KEYS: Array<keyof RestaurantFormValues["features"]> = ["qr", "dineIn", "delivery", "whatsapp", "onlineStore"];
 
 // @ts-expect-error - React Hook Form / Zod Resolver type mismatch in library definitions
-const typedResolver: import("react-hook-form").Resolver<RestaurantFormValues> = zodResolver(restaurantSchema);
+const typedResolver: import("react-hook-form").Resolver<RestaurantFormValues> = zodResolver(restaurantProfileSchema);
 
 interface Props {
   initialData: {
@@ -54,6 +30,8 @@ interface Props {
     contactPhone?: string | null;
     logoUrl?: string | null;
     bannerUrl?: string | null;
+    themeColor: string;
+    paymentOptions: RestaurantProfileInput["paymentOptions"];
     headline?: string | null;
     description?: string | null;
     location?: string | null;
@@ -92,6 +70,8 @@ export function RestaurantProfileForm({ initialData }: Props) {
     defaultValues: {
       logoUrl: initialData.logoUrl || null,
       bannerUrl: initialData.bannerUrl || null,
+      themeColor: initialData.themeColor || "#FF5733",
+      paymentOptions: initialData.paymentOptions,
       headline: initialData.headline || "",
       description: initialData.description || "",
       location: initialData.location || "",
@@ -118,6 +98,9 @@ export function RestaurantProfileForm({ initialData }: Props) {
       },
     },
   });
+  const themeColor = useWatch({ control: form.control, name: "themeColor" });
+  const bannerUrl = useWatch({ control: form.control, name: "bannerUrl" });
+  const logoUrl = useWatch({ control: form.control, name: "logoUrl" });
 
 
   const onSubmit = async (data: RestaurantFormValues) => {
@@ -131,7 +114,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
       } else {
         toast.error(res.error || "Failed to save profile");
       }
-    } catch (error) {
+    } catch {
       toast.error("An error occurred");
     } finally {
       setIsSaving(false);
@@ -209,8 +192,8 @@ export function RestaurantProfileForm({ initialData }: Props) {
               </div>
             )}
             
-            {form.watch("bannerUrl") ? (
-              <Image src={form.watch("bannerUrl")!} alt="Cover Photo" fill className="object-cover" />
+            {bannerUrl ? (
+              <Image src={bannerUrl} alt="Cover Photo" fill className="object-cover" />
             ) : (
               <div className="absolute inset-0 flex flex-col items-center justify-center text-muted-foreground bg-gradient-to-b from-muted/50 to-muted">
                 <Camera className="w-10 h-10 mb-2 opacity-20" />
@@ -228,7 +211,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
               }} />
               <Button type="button" variant="secondary" size="sm" className="bg-white/90 hover:bg-white text-black shadow-sm font-medium" onClick={() => document.getElementById("banner-upload")?.click()}>
                 <Camera className="w-4 h-4 mr-2" />
-                {form.watch("bannerUrl") ? "Edit Cover Photo" : "Add Cover Photo"}
+                {bannerUrl ? "Edit Cover Photo" : "Add Cover Photo"}
               </Button>
             </div>
           </div>
@@ -247,8 +230,8 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   </div>
                 )}
                 
-                {form.watch("logoUrl") ? (
-                  <Image src={form.watch("logoUrl")!} alt="Profile Picture" fill className="object-cover" />
+                {logoUrl ? (
+                  <Image src={logoUrl} alt="Profile Picture" fill className="object-cover" />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center text-muted-foreground bg-gradient-to-br from-muted to-muted/80">
                     <Camera className="w-8 h-8 opacity-20" />
@@ -468,17 +451,96 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   </div>
                 </div>
 
+                <div className="pt-6 border-t mt-6 space-y-4">
+                  <div className="px-2">
+                    <h3 className="text-sm font-semibold text-foreground/80">Checkout payment methods</h3>
+                    <p className="text-xs text-muted-foreground mt-1">Customers see the enabled methods and account details at checkout.</p>
+                  </div>
+                  <div className="space-y-3 px-2">
+                    <FormField control={form.control} name="paymentOptions.cashOnDelivery" render={({ field }) => (
+                      <FormItem className="flex items-center justify-between rounded-md border p-3">
+                        <div><FormLabel>Cash on delivery / at counter</FormLabel><FormDescription>Collect payment when the order is handed over.</FormDescription></div>
+                        <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                      </FormItem>
+                    )} />
+                    {([
+                      { key: "jazzCash", label: "JazzCash" },
+                      { key: "easyPaisa", label: "EasyPaisa" },
+                    ] as const).map(({ key, label }) => (
+                      <div key={key} className="rounded-md border p-3 space-y-3">
+                        <FormField control={form.control} name={`paymentOptions.${key}.enabled`} render={({ field }) => (
+                          <FormItem className="flex items-center justify-between">
+                            <FormLabel className="flex items-center gap-2"><Wallet className="h-4 w-4 text-primary" />{label}</FormLabel>
+                            <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                          </FormItem>
+                        )} />
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <FormField control={form.control} name={`paymentOptions.${key}.accountTitle`} render={({ field }) => (
+                            <FormItem><FormLabel className="text-xs">Account title</FormLabel><FormControl><Input placeholder="Name on account" {...field} /></FormControl><FormMessage /></FormItem>
+                          )} />
+                          <FormField control={form.control} name={`paymentOptions.${key}.accountNumber`} render={({ field }) => (
+                            <FormItem><FormLabel className="text-xs">Account number</FormLabel><FormControl><Input inputMode="numeric" placeholder="Wallet number" {...field} /></FormControl><FormMessage /></FormItem>
+                          )} />
+                        </div>
+                      </div>
+                    ))}
+                    <div className="rounded-md border p-3 space-y-3">
+                      <FormField control={form.control} name="paymentOptions.bankTransfer.enabled" render={({ field }) => (
+                        <FormItem className="flex items-center justify-between">
+                          <FormLabel className="flex items-center gap-2"><Landmark className="h-4 w-4 text-primary" />Bank transfer</FormLabel>
+                          <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                        </FormItem>
+                      )} />
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <FormField control={form.control} name="paymentOptions.bankTransfer.bankName" render={({ field }) => (
+                          <FormItem><FormLabel className="text-xs">Bank name</FormLabel><FormControl><Input placeholder="Bank name" {...field} /></FormControl><FormMessage /></FormItem>
+                        )} />
+                        <FormField control={form.control} name="paymentOptions.bankTransfer.accountTitle" render={({ field }) => (
+                          <FormItem><FormLabel className="text-xs">Account title</FormLabel><FormControl><Input placeholder="Name on account" {...field} /></FormControl><FormMessage /></FormItem>
+                        )} />
+                        <FormField control={form.control} name="paymentOptions.bankTransfer.accountNumber" render={({ field }) => (
+                          <FormItem><FormLabel className="text-xs">Account number</FormLabel><FormControl><Input placeholder="Account number" {...field} /></FormControl><FormMessage /></FormItem>
+                        )} />
+                        <FormField control={form.control} name="paymentOptions.bankTransfer.iban" render={({ field }) => (
+                          <FormItem><FormLabel className="text-xs">IBAN (optional)</FormLabel><FormControl><Input placeholder="PK00..." {...field} /></FormControl><FormMessage /></FormItem>
+                        )} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
               </div>
 
               {/* Right Column: Stats (Facebook "About" style card) */}
               <div className="lg:col-span-1 space-y-4 pt-2">
+
+                <div className="space-y-3 pb-6 border-b">
+                  <h3 className="font-semibold text-lg tracking-tight text-foreground/80">Store theme</h3>
+                  <p className="text-xs text-muted-foreground">Used for menu buttons, highlights, and item cards on your storefront.</p>
+                  <FormField control={form.control} name="themeColor" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs">Accent color</FormLabel>
+                      <FormControl>
+                        <div className="flex items-center gap-3">
+                          <Input type="color" aria-label="Store accent color" className="h-10 w-16 p-1" {...field} />
+                          <Input aria-label="Accent color hex value" className="font-mono uppercase" maxLength={7} {...field} />
+                        </div>
+                      </FormControl>
+                      <FormMessage />
+                      <div className="rounded-md border p-3 flex items-center gap-3">
+                        <span className="h-10 w-10 rounded-md border" style={{ backgroundColor: themeColor }} />
+                        <div className="min-w-0"><p className="font-semibold text-sm">Menu item highlight</p><p className="text-xs text-muted-foreground">Preview of the selected accent.</p></div>
+                      </div>
+                    </FormItem>
+                  )} />
+                </div>
                 
                 {/* Features Toggles (Moved to Top) */}
                 <div className="space-y-6 pb-6 border-b mb-6">
                   <h3 className="font-semibold text-lg tracking-tight text-foreground/80">Features & Availability</h3>
                   
                   <div className="space-y-4">
-                    {(Object.keys(form.getValues("features")) as Array<keyof typeof form.getValues>).map((featureKey) => {
+                    {FEATURE_KEYS.map((featureKey) => {
                       const featureMap: Record<string, string> = {
                         qr: "QR Menu Ordering",
                         dineIn: "Dine-In Support",

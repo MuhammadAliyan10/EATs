@@ -83,6 +83,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
   
   // Reuse the same React Query cache that KanbanBoard already maintains.
   // No extra DB query — just reads the in-memory cache.
+  const canReadOrders = session?.role === "admin" || (session?.role === "manager" && session.permissions.orders.read);
   const { data: liveOrdersResult } = useQuery({
     queryKey: ["live-orders", restaurantId],
     queryFn: async () => {
@@ -92,6 +93,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
     },
     staleTime: 15000,
     refetchIntervalInBackground: false,
+    enabled: canReadOrders,
   });
   const pendingOrdersCount = (liveOrdersResult?.data ?? []).filter(
     (o) => o.status === "pending"
@@ -143,6 +145,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                 canViewInventory: session.permissions?.inventory?.read ?? false,
                 canBroadcastWhatsapp: session.permissions?.whatsapp?.read ?? false,
                 canManageStaff: session.permissions?.staff?.read ?? false,
+                canReadOrders: session.permissions?.orders?.read ?? false,
               };
               
               return !!pMap[permKey];

@@ -11,7 +11,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
@@ -90,7 +89,7 @@ function PermissionSummary({ staff }: { staff: StaffMember }) {
 
 // ─── Main table ───────────────────────────────────────────────────────────────
 
-export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: boolean }) {
+export function StaffTable({ data, isAdmin, canUpdate }: { data: StaffMember[]; isAdmin: boolean; canUpdate: boolean }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -102,7 +101,6 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
   const [roleFilter, setRoleFilter] = useState(searchParams.get("role") || "all");
   const [debouncedSearch] = useDebounce(searchTerm, 500);
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Sync to URL
   useEffect(() => {
@@ -111,8 +109,10 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
     if (debouncedSearch === currentSearch && roleFilter === currentRole) return;
     
     const params = new URLSearchParams(searchParams.toString());
-    debouncedSearch ? params.set("search", debouncedSearch) : params.delete("search");
-    roleFilter !== "all" ? params.set("role", roleFilter) : params.delete("role");
+    if (debouncedSearch) params.set("search", debouncedSearch);
+    else params.delete("search");
+    if (roleFilter !== "all") params.set("role", roleFilter);
+    else params.delete("role");
     params.set("page", "1"); // reset page on filter change
     
     startTransition(() => router.push(`${pathname}?${params.toString()}`));
@@ -178,8 +178,8 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Roles</SelectItem>
-              <SelectItem value="admin">Admin</SelectItem>
-              <SelectItem value="manager">Manager</SelectItem>
+              {isAdmin && <SelectItem value="admin">Admin</SelectItem>}
+              {isAdmin && <SelectItem value="manager">Manager</SelectItem>}
               <SelectItem value="kitchen">Kitchen</SelectItem>
               <SelectItem value="waiter">Waiter</SelectItem>
               <SelectItem value="rider">Rider</SelectItem>
@@ -192,16 +192,6 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
         <Table>
           <TableHeader className="bg-muted/40">
             <TableRow>
-              <TableHead className="w-[40px] pl-4">
-                <Checkbox
-                  checked={paginatedData.length > 0 && selectedIds.length === paginatedData.length}
-                  onCheckedChange={(checked) => {
-                    if (checked) setSelectedIds(paginatedData.map(s => s.id));
-                    else setSelectedIds([]);
-                  }}
-                  aria-label="Select all"
-                />
-              </TableHead>
               <TableHead className="w-[200px]">Name</TableHead>
               <TableHead className="w-[90px]">Role</TableHead>
               <TableHead className="w-[200px]">Contact</TableHead>
@@ -213,7 +203,7 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
           <TableBody>
             {paginatedData.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={isAdmin ? 7 : 6} className="text-center py-16 text-muted-foreground">
+                <TableCell colSpan={isAdmin ? 6 : 5} className="text-center py-16 text-muted-foreground">
                   <div className="flex flex-col items-center gap-3">
                     <Users className="w-10 h-10 text-muted-foreground/30" />
                     {searchTerm || roleFilter !== "all" ? (
@@ -240,7 +230,6 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
               paginatedData.map(staff => {
                 const meta = ROLE_META[staff.role] ?? { label: staff.role, cls: "" };
                 const isLocked = pending === staff.id;
-                const isSelected = selectedIds.includes(staff.id);
 
                 return (
                   <TableRow
@@ -248,19 +237,8 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
                     className={cn(
                       "transition-colors",
                       !staff.isActive && "opacity-50 bg-muted/10",
-                      isSelected && "bg-primary/5 hover:bg-primary/10"
                     )}
                   >
-                    <TableCell className="pl-4">
-                      <Checkbox
-                        checked={isSelected}
-                        onCheckedChange={(checked) => {
-                          if (checked) setSelectedIds(prev => [...prev, staff.id]);
-                          else setSelectedIds(prev => prev.filter(id => id !== staff.id));
-                        }}
-                        aria-label={`Select ${staff.name}`}
-                      />
-                    </TableCell>
                     {/* Name */}
                     <TableCell>
                       <div className="flex items-center gap-2">
@@ -304,12 +282,14 @@ export function StaffTable({ data, isAdmin }: { data: StaffMember[]; isAdmin: bo
                     {/* Status toggle */}
                     <TableCell>
                       <div className="flex items-center gap-2">
-                        <Switch
-                          checked={staff.isActive ?? false}
-                          onCheckedChange={() => handleToggle(staff)}
-                          disabled={isLocked || (staff.role === "admin" && !isAdmin)}
-                          aria-label={`Toggle ${staff.name}`}
-                        />
+                        {canUpdate ? (
+                          <Switch
+                            checked={staff.isActive ?? false}
+                            onCheckedChange={() => handleToggle(staff)}
+                            disabled={isLocked || (staff.role === "admin" && !isAdmin)}
+                            aria-label={`Toggle ${staff.name}`}
+                          />
+                        ) : null}
                         <span className={cn(
                           "text-xs font-bold",
                           staff.isActive ? "text-emerald-600" : "text-rose-600"

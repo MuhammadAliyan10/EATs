@@ -2,7 +2,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { users, staffPermissions, platformAdmins } from "@/database/schema";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSession, deleteSession, getSession, PORTAL_ROUTES, type UserRole, type TenantRole, type SessionPayload } from "@/lib/auth/session";
@@ -71,7 +71,7 @@ export async function loginStaff(
     }
 
     const user = await db.query.users.findFirst({
-      where: eq(users.email, email),
+      where: sql`lower(${users.email}) = ${email}`,
       with: { restaurant: { columns: { name: true } } },
     });
 

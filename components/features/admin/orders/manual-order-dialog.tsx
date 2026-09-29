@@ -208,6 +208,15 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   const leftPanelRef = useRef<HTMLDivElement>(null);
   const rightPanelRef = useRef<HTMLDivElement>(null);
 
+  const handleDialogOpenChange = (open: boolean) => {
+    if (open) {
+      setItemsToRemove(new Set());
+      setDiscountType(existingOrder ? "flat" : "percent");
+      setCashTendered("");
+    }
+    setIsOpen(open);
+  };
+
   const handlePointerDown = () => {
     isResizing.current = true;
     document.body.style.cursor = "col-resize";
@@ -284,8 +293,6 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         paymentStatus: existingOrder.paymentStatus === "paid" ? "paid" : "unpaid",
         items: [],
       });
-      setDiscountType("flat");
-      setItemsToRemove(new Set());
     } else {
       form.reset({
         orderType: "dine_in",
@@ -770,20 +777,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   };
 
 
-  useEffect(() => {
-    if (orderType === "delivery") {
-      form.setValue("paymentMethod", "COD");
-      form.setValue("paymentStatus", "unpaid");
-    } else {
-      form.setValue("paymentMethod", "Cash");
-      form.setValue("paymentStatus", "unpaid");
-    }
-    setCashTendered("");
-  }, [orderType, form]);
-
   return (
     <>
-    <Dialog open={isOpen} onOpenChange={setIsOpen}>
+    <Dialog open={isOpen} onOpenChange={handleDialogOpenChange}>
       <DialogTrigger asChild>
         {children}
       </DialogTrigger>
@@ -824,10 +820,18 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
           {/* LEFT PANEL: Cart & Form */}
           <div ref={leftPanelRef} style={{ width: `${leftWidth}%` }} className="flex flex-col bg-background shrink-0">
             <Form {...form}>
+              {/* The submit callback reads the idempotency ref only after a form event; this is an event-time access, not render-time ref access. */}
+              {/* eslint-disable-next-line react-hooks/refs */}
               <form onSubmit={form.handleSubmit(onSubmit)} className="h-full flex flex-col">
                 <div className="flex-1 p-3 overflow-y-auto">
                 <div className="mb-2">
-                  <Tabs value={orderType} onValueChange={(value) => { if (isManualOrderType(value)) form.setValue("orderType", value); }}>
+                  <Tabs value={orderType} onValueChange={(value) => {
+                    if (!isManualOrderType(value)) return;
+                    form.setValue("orderType", value);
+                    form.setValue("paymentMethod", value === "delivery" ? "COD" : "Cash");
+                    form.setValue("paymentStatus", "unpaid");
+                    setCashTendered("");
+                  }}>
                     <TabsList className="w-full justify-start h-auto p-0 bg-transparent rounded-none border-b">
                       {existingOrder ? (
                         // For existing orders: show the actual order type label but don't allow switching

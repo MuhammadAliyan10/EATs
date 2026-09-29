@@ -3,8 +3,8 @@
 import { db } from "@/database/db";
 import { getSession } from "@/lib/auth/session";
 import { platformSettings } from "@/database/schema";
-import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 async function checkGodMode() {
   const session = await getSession();
@@ -27,32 +27,38 @@ const DEFAULT_CONFIG: SystemSettingsConfig = {
   defaultCommissionRate: "5.00",
 };
 
+const systemSettingsSchema = z.object({
+  metaApiToken: z.string().max(4096),
+  whatsappPhoneNumberId: z.string().trim().max(120),
+  stripeSecretKey: z.string().max(4096),
+  defaultCommissionRate: z.string().trim().regex(/^\d{1,3}(?:\.\d{1,2})?$/)
+    .refine((value) => Number(value) <= 100, "Commission must be between 0 and 100."),
+});
+
 export async function getSystemSettings() {
   await checkGodMode();
 
   const settings = await db.query.platformSettings.findMany();
   
   const config = { ...DEFAULT_CONFIG };
-  
-  settings.forEach(setting => {
-    try {
-      if (keyExists(setting.key, config)) {
-        (config as any)[setting.key] = setting.value;
-      }
-    } catch(e) {}
-  });
+  for (const setting of settings) {
+    switch (setting.key) {
+      case "metaApiToken": config.metaApiToken = setting.value; break;
+      case "whatsappPhoneNumberId": config.whatsappPhoneNumberId = setting.value; break;
+      case "stripeSecretKey": config.stripeSecretKey = setting.value; break;
+      case "defaultCommissionRate": config.defaultCommissionRate = setting.value; break;
+    }
+  }
 
   return config;
 }
 
-function keyExists(key: string, obj: any): key is keyof SystemSettingsConfig {
-  return key in obj;
-}
-
-export async function saveSystemSettings(data: SystemSettingsConfig) {
+export async function saveSystemSettings(input: unknown) {
   await checkGodMode();
+  const parsed = systemSettingsSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid system settings." };
 
-  for (const [key, value] of Object.entries(data)) {
+  for (const [key, value] of Object.entries(parsed.data)) {
     const valString = String(value);
     
     await db.insert(platformSettings)

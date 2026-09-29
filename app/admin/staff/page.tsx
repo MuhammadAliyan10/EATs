@@ -61,7 +61,7 @@ export default async function AdminStaffPage() {
         ) : (
           <div className="flex items-center gap-2 text-xs text-muted-foreground bg-muted/50 px-3 py-2 border">
             <ShieldAlert className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            View-only — you don't have staff:create permission.
+            View-only — you don&apos;t have staff:create permission.
           </div>
         )}
       </div>
@@ -77,7 +77,11 @@ export default async function AdminStaffPage() {
         </div>
       )}
 
-      <StaffTable data={res.data || []} isAdmin={isAdmin} />
+      <StaffTable
+        data={res.data || []}
+        isAdmin={isAdmin}
+        canUpdate={isAdmin || hasPermission(session, "staff", "update")}
+      />
     </div>
   );
 }

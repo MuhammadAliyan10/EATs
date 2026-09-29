@@ -31,16 +31,16 @@ export type NavItem = {
   title: string;
   url: string;
   icon: React.ElementType;
-  permission?: "adminOnly" | "canViewFinance" | "canManageMenu" | "canManageCoupons" | "canViewInventory" | "canBroadcastWhatsapp" | "canManageStaff";
+  permission?: "adminOnly" | "canReadOrders" | "canViewFinance" | "canManageMenu" | "canManageCoupons" | "canViewInventory" | "canBroadcastWhatsapp" | "canManageStaff";
   badge?: string;
 };
 
 export const adminNavConfig: Record<string, NavItem[]> = {
   operations: [
     { title: "Dashboard", url: "/admin/dashboard", icon: LayoutDashboard },
-    { title: "Live Orders", url: "/admin/orders", icon: ShoppingBag },
-    { title: "Order History", url: "/admin/orders/history", icon: History },
-    { title: "Exceptions Log", url: "/admin/orders/exceptions", icon: AlertCircle },
+    { title: "Live Orders", url: "/admin/orders", icon: ShoppingBag, permission: "canReadOrders" },
+    { title: "Order History", url: "/admin/orders/history", icon: History, permission: "canReadOrders" },
+    { title: "Exceptions Log", url: "/admin/orders/exceptions", icon: AlertCircle, permission: "canReadOrders" },
   ],
   finance: [
     { title: "Finance", url: "/admin/finance", icon: TrendingUp, permission: "canViewFinance" },

@@ -4,6 +4,37 @@ import { db } from "@/database/db";
 import { menuItems, categories, orders, restaurants } from "@/database/schema";
 import { eq, asc, and } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
+import { STORE_CONSTANTS } from "@/lib/constants";
+import { DEFAULT_PAYMENT_OPTIONS, paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
+
+const defaultPublicPaymentOptions = paymentOptionsSchema.parse(DEFAULT_PAYMENT_OPTIONS);
+
+const getCachedPublicStorefrontSettings = (restaurantId: string) => unstable_cache(
+  async () => {
+    const [restaurant] = await db.select({
+      themeColor: restaurants.themeColor,
+      paymentOptions: restaurants.paymentOptions,
+    }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
+    const parsedOptions = paymentOptionsSchema.safeParse(restaurant?.paymentOptions);
+    return {
+      themeColor: restaurant?.themeColor ?? "#FF5733",
+      paymentOptions: parsedOptions.success ? parsedOptions.data : defaultPublicPaymentOptions,
+    };
+  },
+  [`public-storefront-settings-${restaurantId}`],
+  { revalidate: 3600, tags: [`restaurant-theme-${restaurantId}`, `public-payment-options-${restaurantId}`] },
+);
+
+export async function getPublicStorefrontSettings() {
+  const restaurantId = STORE_CONSTANTS.RESTAURANT_ID;
+  if (!restaurantId) return { themeColor: "#FF5733", paymentOptions: defaultPublicPaymentOptions };
+  try {
+    return await getCachedPublicStorefrontSettings(restaurantId)();
+  } catch (error) {
+    console.error("Failed to load public storefront settings:", error);
+    return { themeColor: "#FF5733", paymentOptions: defaultPublicPaymentOptions };
+  }
+}
 
 // ─── Public Menu ─────────────────────────────────────────────────────────────
 // Cached per-restaurant for 60s. Invalidated by revalidateTag on menu mutations.
