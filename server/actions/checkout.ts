@@ -1,387 +1,555 @@
 "use server";
 
-import { db } from "@/database/db";
-import { orders, orderItems, menuItems, itemVariants, itemAddOns, deals, coupons, customerPhoneBlocks, restaurants } from "@/database/schema";
-import { checkoutSchema, CheckoutValues } from "@/lib/validations/checkout";
-import { STORE_CONSTANTS } from "@/lib/constants";
-import { eq, inArray, and, or, isNull, sql } from "drizzle-orm";
-import { getStoreStatus } from "@/server/actions/settings";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
-import { CartItem, DealSelection } from "@/lib/store/cart-store";
-import { randomBytes } from "crypto";
-import { validateCoupon, calculateCouponDiscount } from "./coupons";
+import { db } from "@/database/db";
+import {
+  coupons,
+  customerPhoneBlocks,
+  categories,
+  dealSlots,
+  deals,
+  itemAddOns,
+  itemVariants,
+  menuItems,
+  orderItems,
+  orderStatusHistory,
+  orders,
+  restaurants,
+} from "@/database/schema";
+import { calculateDistanceKm } from "@/lib/utils/delivery-math";
 import { normalizePakistaniPhone } from "@/lib/phone";
+import { getCachedStoreAvailability } from "@/lib/storefront/store-availability";
+import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
+import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
+import { resolveTableQrContext } from "@/lib/storefront/resolve-table-qr-context";
+import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import { paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
+import { publicCheckoutRequestSchema, type PublicCheckoutRequest } from "@/lib/validations/checkout";
+import type { DealSelection } from "@/lib/store/cart-store";
 
-export async function submitOrder(data: CheckoutValues, cartItems: CartItem[], idempotencyKey: string) {
+type CheckoutErrorCode =
+  | "INVALID_REQUEST"
+  | "RESTAURANT_UNAVAILABLE"
+  | "INVALID_FULFILLMENT"
+  | "INVALID_TABLE_CONTEXT"
+  | "STORE_CLOSED"
+  | "PAYMENT_UNAVAILABLE"
+  | "PHONE_BLOCKED"
+  | "ITEM_UNAVAILABLE"
+  | "INVALID_SELECTION"
+  | "DEAL_UNAVAILABLE"
+  | "INVALID_COUPON"
+  | "OUTSIDE_DELIVERY_RADIUS"
+  | "DELIVERY_UNAVAILABLE"
+  | "ORDER_FAILED";
+
+type CheckoutResult =
+  | {
+      success: true;
+      orderNumber: string;
+      trackingToken: string;
+      restaurantName: string;
+      restaurantSlug: string;
+      citySlug: string;
+      createdAt: string;
+      isDuplicate?: true;
+    }
+  | { success: false; code: CheckoutErrorCode; error: string };
+
+interface PricedOrderLine {
+  menuItemId: string | null;
+  variantId: string | null;
+  itemName: string;
+  variantName: string | null;
+  quantity: number;
+  unitPrice: number;
+  subtotal: number;
+  selectedAddOns: { id: string; name: string; price: number }[] | null;
+  specialInstructions: string | null;
+  dealSelections: DealSelection[] | null;
+}
+
+function fail(code: CheckoutErrorCode, error: string): CheckoutResult {
+  return { success: false, code, error };
+}
+
+function isSafeAmount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function calculateDeliveryFeeFromHundredths(
+  distanceKm: number,
+  baseFee: number,
+  baseDistanceKm: number,
+  extraFeePerKm: number,
+): number {
+  if (distanceKm <= baseDistanceKm) return baseFee;
+  const distanceHundredths = Math.round(distanceKm * 100);
+  const baseDistanceHundredths = Math.round(baseDistanceKm * 100);
+  const feeHundredths = baseFee * 100 + (distanceHundredths - baseDistanceHundredths) * extraFeePerKm;
+  return Math.round(feeHundredths / 1000) * 10;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("code" in error && error.code === "23505") return true;
+  return "cause" in error && typeof error.cause === "object" && error.cause !== null &&
+    "code" in error.cause && error.cause.code === "23505";
+}
+
+function calculateDiscount(
+  coupon: typeof coupons.$inferSelect,
+  eligibleSubtotal: number,
+): number {
+  if (eligibleSubtotal <= 0) return 0;
+  if (coupon.discountType === "flat") return Math.min(coupon.discountValue, eligibleSubtotal);
+  if (coupon.discountType === "percent") {
+    return Number((BigInt(eligibleSubtotal) * BigInt(Math.min(coupon.discountValue, 100))) / BigInt(100));
+  }
+  return 0;
+}
+
+type CheckoutDealLine = Extract<PublicCheckoutRequest["items"][number], { kind: "deal" }>;
+
+function validateDealSelection(
+  input: CheckoutDealLine,
+  slots: (typeof dealSlots.$inferSelect)[],
+  productById: Map<string, typeof menuItems.$inferSelect>,
+  variantById: Map<string, typeof itemVariants.$inferSelect>,
+  variantsByMenuItemId: Map<string, (typeof itemVariants.$inferSelect)[]>,
+  categoryById: Map<string, typeof categories.$inferSelect>,
+): DealSelection[] | null {
+  if (input.selections.length !== slots.length) return null;
+  const slotById = new Map(slots.map((slot) => [slot.id, slot]));
+  const seen = new Set<string>();
+  const verified: DealSelection[] = [];
+
+  for (const selection of input.selections) {
+    const slot = slotById.get(selection.slotId);
+    if (!slot || seen.has(selection.slotId)) return null;
+    seen.add(selection.slotId);
+
+    const isTextSlot = slot.isTextOnly || (!slot.menuItemId && !slot.categoryId);
+    const displayText = slot.fallbackDisplayName || slot.slotName;
+    if (isTextSlot) {
+      if (selection.type !== "fixed_text" || selection.name !== displayText || selection.quantity !== slot.quantity || selection.menuItemId || selection.variantId) return null;
+      verified.push({ slotIndex: selection.slotIndex, slotId: slot.id, type: "fixed_text", name: displayText, quantity: slot.quantity });
+      continue;
+    }
+
+    const selectedProductId = selection.menuItemId;
+    const product = selectedProductId ? productById.get(selectedProductId) : undefined;
+    if (!product) return null;
+    if (slot.menuItemId) {
+      if (selection.type !== "fixed_menu" || selectedProductId !== slot.menuItemId || selection.quantity !== slot.quantity) return null;
+    } else if (slot.categoryId) {
+      if (!categoryById.has(slot.categoryId) || selection.type !== "variable" || product.categoryId !== slot.categoryId || selection.quantity !== slot.quantity) return null;
+    } else {
+      return null;
+    }
+
+    let variant: typeof itemVariants.$inferSelect | undefined;
+    const configuredVariants = variantsByMenuItemId.get(product.id) ?? [];
+    const availableVariants = configuredVariants.filter((candidate) => candidate.isAvailable !== false && !candidate.isArchived);
+    if (configuredVariants.length > 0 && availableVariants.length === 0) return null;
+    if (selection.variantId) {
+      variant = variantById.get(selection.variantId);
+      if (!variant || variant.menuItemId !== product.id || variant.isAvailable === false || variant.isArchived) return null;
+    } else if (slot.requiredVariantName || configuredVariants.length > 0) {
+      return null;
+    }
+    if (slot.requiredVariantName && variant?.name.trim().toLowerCase() !== slot.requiredVariantName.trim().toLowerCase()) return null;
+    if (selection.variantName && variant?.name !== selection.variantName) return null;
+
+    verified.push({
+      slotIndex: selection.slotIndex,
+      slotId: slot.id,
+      type: selection.type,
+      name: `${slot.quantity}× ${product.name}${variant ? ` (${variant.name})` : ""}`,
+      menuItemId: product.id,
+      variantId: variant?.id,
+      variantName: variant?.name,
+      quantity: slot.quantity,
+    });
+  }
+
+  return seen.size === slots.length ? verified : null;
+}
+
+/** The browser submits identifiers and choices only; all tenant and price data is resolved here. */
+export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
+  let restaurantId: string | null = null;
+  let scopedIdempotencyKey: string | null = null;
+  let publicTenant: ResolvedPublicRestaurantTenant | null = null;
+
   try {
-    // 1. Validate Input
-    const parsed = checkoutSchema.safeParse(data);
-    if (!parsed.success) {
-      return { success: false, error: "Invalid form data" };
+    const parsed = publicCheckoutRequestSchema.safeParse(rawInput);
+    if (!parsed.success) return fail("INVALID_REQUEST", "Check your order details and try again.");
+    const request = parsed.data;
+    const tenant = await resolvePublicRestaurantTenant(request.route.citySlug, request.route.restaurantSlug);
+    if (!tenant) return fail("RESTAURANT_UNAVAILABLE", "This restaurant is not available for online ordering.");
+    publicTenant = tenant;
+    const verifiedRestaurantId = tenant.restaurantId;
+    restaurantId = verifiedRestaurantId;
+    const tenantIdempotencyKey = createHash("sha256").update(`${verifiedRestaurantId}:${request.idempotencyKey}`).digest("hex");
+    scopedIdempotencyKey = tenantIdempotencyKey;
+
+    const existingOrder = await db.query.orders.findFirst({
+      where: and(eq(orders.restaurantId, verifiedRestaurantId), eq(orders.idempotencyKey, tenantIdempotencyKey)),
+      columns: { id: true, trackingToken: true, createdAt: true },
+    });
+    if (existingOrder) {
+      return {
+        success: true,
+        orderNumber: existingOrder.id,
+        trackingToken: existingOrder.trackingToken,
+        restaurantName: tenant.restaurantName,
+        restaurantSlug: tenant.restaurantSlug,
+        citySlug: tenant.citySlug,
+        createdAt: (existingOrder.createdAt ?? new Date()).toISOString(),
+        isDuplicate: true,
+      };
     }
 
-    if (!cartItems || cartItems.length === 0) {
-      return { success: false, error: "Cart is empty" };
-    }
+    const [restaurant] = await db.select({
+      id: restaurants.id,
+      citySlug: restaurants.citySlug,
+      slug: restaurants.slug,
+      isActive: restaurants.isActive,
+      features: restaurants.features,
+      paymentOptions: restaurants.paymentOptions,
+      latitude: restaurants.latitude,
+      longitude: restaurants.longitude,
+      baseDeliveryFee: restaurants.baseDeliveryFee,
+      baseDeliveryDistanceKm: restaurants.baseDeliveryDistanceKm,
+      extraFeePerKm: restaurants.extraFeePerKm,
+      maxDeliveryRadiusKm: restaurants.maxDeliveryRadiusKm,
+    }).from(restaurants).where(and(
+      eq(restaurants.id, verifiedRestaurantId),
+      eq(restaurants.citySlug, request.route.citySlug),
+      eq(restaurants.slug, request.route.restaurantSlug),
+      eq(restaurants.isActive, true),
+    )).limit(1);
+    if (!restaurant) return fail("RESTAURANT_UNAVAILABLE", "This restaurant is not available for online ordering.");
 
-    const [restaurant] = await db.select({ paymentOptions: restaurants.paymentOptions }).from(restaurants)
-      .where(eq(restaurants.id, STORE_CONSTANTS.RESTAURANT_ID)).limit(1);
-    if (!restaurant) return { success: false, error: "Restaurant checkout is not available." };
+    const features = restaurantFeaturesSchema.safeParse(restaurant.features);
+    if (!features.success || !features.data.onlineStore) return fail("RESTAURANT_UNAVAILABLE", "This restaurant is not accepting website orders.");
+    const availability = await getCachedStoreAvailability(restaurant.id, restaurant.isActive)();
+    if (!availability.isOpen) return fail("STORE_CLOSED", "The restaurant is currently closed or paused.");
+
+    const customer = request.customer;
     const paymentOptions = paymentOptionsSchema.safeParse(restaurant.paymentOptions);
-    if (!paymentOptions.success) return { success: false, error: "Restaurant payment settings need to be updated before checkout." };
-    const selectedMethodEnabled = {
+    if (!paymentOptions.success) return fail("PAYMENT_UNAVAILABLE", "The restaurant payment settings are unavailable.");
+    const paymentEnabled = {
       COD: paymentOptions.data.cashOnDelivery,
       JazzCash: paymentOptions.data.jazzCash.enabled,
       EasyPaisa: paymentOptions.data.easyPaisa.enabled,
       Bank: paymentOptions.data.bankTransfer.enabled,
-    }[parsed.data.paymentMethod];
-    if (!selectedMethodEnabled) return { success: false, error: "That payment method is not available. Please choose another." };
+    }[customer.paymentMethod];
+    if (!paymentEnabled) return fail("PAYMENT_UNAVAILABLE", "That payment method is not available at this restaurant.");
 
-    if (parsed.data.customerPhone) {
-      const blockedPhone = normalizePakistaniPhone(parsed.data.customerPhone);
-      const block = await db.query.customerPhoneBlocks.findFirst({
-        where: and(
-          eq(customerPhoneBlocks.restaurantId, STORE_CONSTANTS.RESTAURANT_ID),
-          eq(customerPhoneBlocks.phone, blockedPhone),
-        ),
-        columns: { id: true },
-      });
-      if (block) return { success: false, error: "Orders from this phone number are blocked. Please contact the restaurant." };
+    let tableContext: Awaited<ReturnType<typeof resolveTableQrContext>> = null;
+    if (customer.orderType === "dine_in") {
+      if (!request.qrToken) return fail("INVALID_TABLE_CONTEXT", "Scan this restaurant's active table QR code to place a dine-in order.");
+      tableContext = await resolveTableQrContext(request.qrToken, request.route);
+      if (!tableContext || tableContext.tenant.restaurantId !== verifiedRestaurantId) return fail("INVALID_TABLE_CONTEXT", "This table QR code is invalid or no longer active.");
+    } else if (request.qrToken) {
+      return fail("INVALID_TABLE_CONTEXT", "Table QR context is only valid for dine-in orders.");
     }
 
-    // 1.5. Validate Store Status
-    const isStoreOpen = await getStoreStatus(STORE_CONSTANTS.RESTAURANT_ID);
-    if (!isStoreOpen) {
-      return { success: false, error: "The restaurant is currently closed. We are not accepting new orders at this time." };
+    if (customer.orderType === "delivery" && !features.data.delivery) return fail("INVALID_FULFILLMENT", "Delivery is not available at this restaurant.");
+    if (customer.orderType === "pickup" && !features.data.pickup) return fail("INVALID_FULFILLMENT", "Pickup is not available at this restaurant.");
+    if (customer.orderType === "dine_in" && (!features.data.dineIn || !features.data.qr)) return fail("INVALID_FULFILLMENT", "Dine-in ordering is not available at this restaurant.");
+
+    const normalizedPhone = normalizePakistaniPhone(customer.customerPhone);
+    const blockedPhone = await db.query.customerPhoneBlocks.findFirst({
+      where: and(eq(customerPhoneBlocks.restaurantId, verifiedRestaurantId), eq(customerPhoneBlocks.phone, normalizedPhone)),
+      columns: { id: true },
+    });
+    if (blockedPhone) return fail("PHONE_BLOCKED", "Orders from this phone number are blocked. Please contact the restaurant.");
+
+    const productIds = [...new Set(request.items.flatMap((line) => line.kind === "menu_item"
+      ? [line.menuItemId]
+      : line.selections.flatMap((selection) => selection.menuItemId ? [selection.menuItemId] : [])))];
+    const addOnIds = [...new Set(request.items.flatMap((line) => line.kind === "menu_item" ? line.addOnIds : []))];
+    if (request.items.some((line) => line.kind === "menu_item" && line.addOnIds.length !== new Set(line.addOnIds).size)) {
+      return fail("INVALID_SELECTION", "An item contains duplicate extras.");
     }
 
-    // ── 2a. Pre-fetch DB prices for regular (non-deal) items ─────────────
-    const regularCartItems = cartItems.filter((item) => !item.name.startsWith("[DEAL]"));
-    const menuItemIds = [
-      ...new Set(
-        regularCartItems
-          .map((item) => item.menuItemId)
-          .filter((id): id is string => id !== null)
-      ),
-    ];
+    const [products, variants, addOns, activeDeals] = await Promise.all([
+      productIds.length
+        ? db.select().from(menuItems).where(and(
+            eq(menuItems.restaurantId, verifiedRestaurantId),
+            inArray(menuItems.id, productIds),
+            eq(menuItems.isAvailable, true),
+            eq(menuItems.isArchived, false),
+          ))
+        : Promise.resolve([]),
+      productIds.length ? db.select().from(itemVariants).where(inArray(itemVariants.menuItemId, productIds)) : Promise.resolve([]),
+      addOnIds.length && productIds.length
+        ? db.select().from(itemAddOns).where(and(inArray(itemAddOns.id, addOnIds), inArray(itemAddOns.menuItemId, productIds)))
+        : Promise.resolve([]),
+      request.items.some((line) => line.kind === "deal")
+        ? db.select().from(deals).where(and(
+            eq(deals.restaurantId, verifiedRestaurantId),
+            inArray(deals.id, request.items.flatMap((line) => line.kind === "deal" ? [line.dealId] : [])),
+            eq(deals.isActive, true),
+            eq(deals.isArchived, false),
+          ))
+        : Promise.resolve([]),
+    ]);
+    const productById = new Map(products.map((product) => [product.id, product]));
+    if (productById.size !== productIds.length) return fail("ITEM_UNAVAILABLE", "One or more selected menu items are unavailable at this restaurant.");
+    const variantById = new Map(variants.map((variant) => [variant.id, variant]));
+    const variantsByMenuItemId = new Map<string, (typeof variants)[number][]>();
+    for (const variant of variants) variantsByMenuItemId.set(variant.menuItemId, [...(variantsByMenuItemId.get(variant.menuItemId) ?? []), variant]);
+    const addOnById = new Map(addOns.map((addOn) => [addOn.id, addOn]));
+    if (addOnById.size !== addOnIds.length) return fail("INVALID_SELECTION", "One or more selected extras are unavailable for that item.");
 
-    const dbMenuItems = menuItemIds.length > 0
-      ? await db.select().from(menuItems).where(inArray(menuItems.id, menuItemIds))
+    const dealIds = [...new Set(request.items.flatMap((line) => line.kind === "deal" ? [line.dealId] : []))];
+    const slots = dealIds.length
+      ? await db.select().from(dealSlots).where(inArray(dealSlots.dealId, dealIds))
       : [];
-    const dbVariants = menuItemIds.length > 0
-      ? await db.select().from(itemVariants).where(inArray(itemVariants.menuItemId, menuItemIds))
+    const categoryIds = [...new Set([
+      ...products.map((product) => product.categoryId),
+      ...slots.flatMap((slot) => slot.categoryId ? [slot.categoryId] : []),
+    ])];
+    const categoriesForTenant = categoryIds.length
+      ? await db.select().from(categories).where(and(
+          eq(categories.restaurantId, verifiedRestaurantId),
+          inArray(categories.id, categoryIds),
+          eq(categories.isActive, true),
+        ))
       : [];
-    const dbAddOns = menuItemIds.length > 0
-      ? await db.select().from(itemAddOns).where(inArray(itemAddOns.menuItemId, menuItemIds))
-      : [];
-
-    // ── 2b. Pre-fetch DEAL prices from the DB ────────────────────────────
-    // Extract unique deal names from cart items whose name is "[DEAL] <name>".
-    // We look up each deal by name to obtain the authoritative dealPrice from
-    // the database, ensuring the client cannot submit a manipulated unit price.
-    const dealCartItems = cartItems.filter((item) => item.name.startsWith("[DEAL]"));
-    const dealNameSet = new Set(
-      dealCartItems.map((item) => item.name.replace(/^\[DEAL\]\s+/, "").trim())
-    );
-    const dealNameList = [...dealNameSet];
-
-    // Fetch all active deals whose names match the cart — one query covers all deals.
-    const dbDeals =
-      dealNameList.length > 0
-        ? await db
-            .select({ id: deals.id, name: deals.name, dealPrice: deals.dealPrice })
-            .from(deals)
-            .where(inArray(deals.name, dealNameList))
-        : [];
-
-    // Build a lookup: deal name → authoritative dealPrice (used for group validation below)
-    // We keep the dbDeals array as the source of truth; no separate Map needed.
-
-    // ── 3. Re-calculate total strictly from DB records ───────────────────
-    let calculatedSubtotal = 0;
-    const orderItemsPayload: {
-      menuItemId: string | null;
-      variantId: string | null;
-      itemName: string;
-      variantName: string | null;
-      quantity: number;
-      unitPrice: number;
-      subtotal: number;
-      selectedAddOns: { id: string; name: string; price: number }[] | null;
-      specialInstructions: string | null;
-      dealSelections: DealSelection[] | null;
-    }[] = [];
-
-    // Group deal slots by deal name so we can compute per-slot price from total
-    const dealSlotGroups = new Map<string, CartItem[]>();
-    for (const item of dealCartItems) {
-      const name = item.name.replace(/^\[DEAL\]\s+/, "").trim();
-      const existing = dealSlotGroups.get(name) ?? [];
-      existing.push(item);
-      dealSlotGroups.set(name, existing);
-    }
-
-    // Validate and price each deal group
-    for (const [dealName, slots] of dealSlotGroups) {
-      const dbDeal = dbDeals.find((d) => d.name === dealName);
-
-      if (!dbDeal) {
-        // Deal no longer exists or has been deactivated — reject the order
-        return {
-          success: false,
-          error: `The deal "${dealName}" is no longer available. Please update your cart.`,
-        };
+    const categoryById = new Map(categoriesForTenant.map((category) => [category.id, category]));
+    if (products.some((product) => !categoryById.has(product.categoryId))) return fail("ITEM_UNAVAILABLE", "One or more selected menu items are unavailable at this restaurant.");
+    const slotsByDeal = new Map<string, typeof slots>();
+    for (const slot of slots) slotsByDeal.set(slot.dealId, [...(slotsByDeal.get(slot.dealId) ?? []), slot]);
+    const dealsById = new Map(activeDeals.map((deal) => [deal.id, deal]));
+    const now = new Date();
+    for (const dealId of dealIds) {
+      const deal = dealsById.get(dealId);
+      if (!deal || (deal.validFrom && deal.validFrom > now) || (deal.validUntil && deal.validUntil < now) || !isSafeAmount(deal.dealPrice)) {
+        return fail("DEAL_UNAVAILABLE", "One or more selected deals are no longer available.");
       }
+    }
 
-      const authorizedDealTotal = dbDeal.dealPrice;
-      const totalSlotQty = slots.reduce((sum, s) => sum + s.quantity, 0);
-      // Price per quantity unit across all slots (integer division; remainder absorbed)
-      const pricePerQty = totalSlotQty > 0
-        ? Math.floor(authorizedDealTotal / totalSlotQty)
-        : authorizedDealTotal;
-
-      for (const item of slots) {
-        // UUID validation for menuItemId (may be null for custom deal slots)
-        const uuidRegex =
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-        let validMenuItemId: string | null = null;
-        if (item.menuItemId) {
-          if (uuidRegex.test(item.menuItemId)) {
-            validMenuItemId = item.menuItemId;
-          } else {
-            const match = item.menuItemId.match(
-              /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
-            );
-            validMenuItemId = match ? match[0] : null;
-          }
-        }
-
-        // Use server-authorised price — never trust item.unitPrice for deals
-        const unitPrice = pricePerQty;
-        const itemSubtotal = unitPrice * item.quantity;
-        calculatedSubtotal += itemSubtotal;
-
-        orderItemsPayload.push({
-          menuItemId: validMenuItemId,
+    const orderLines: PricedOrderLine[] = [];
+    let subtotal = 0;
+    for (const line of request.items) {
+      if (line.kind === "deal") {
+        const deal = dealsById.get(line.dealId);
+        if (!deal) return fail("DEAL_UNAVAILABLE", "One or more selected deals are no longer available.");
+        const verifiedSelections = validateDealSelection(line, slotsByDeal.get(deal.id) ?? [], productById, variantById, variantsByMenuItemId, categoryById);
+        if (!verifiedSelections) return fail("INVALID_SELECTION", "A deal selection is no longer valid. Please choose the deal contents again.");
+        const lineSubtotal = deal.dealPrice * line.quantity;
+        if (!isSafeAmount(lineSubtotal)) return fail("INVALID_SELECTION", "The order total is too large to process.");
+        subtotal += lineSubtotal;
+        orderLines.push({
+          menuItemId: null,
           variantId: null,
-          itemName: item.name,
-          variantName: item.variantName ?? "Combo Deal",
-          quantity: item.quantity,
-          unitPrice,
-          subtotal: itemSubtotal,
-          selectedAddOns:
-            item.addOns && item.addOns.length > 0
-              ? item.addOns.map((a) => ({ id: "", name: a.name, price: a.price }))
-              : null,
-          specialInstructions: item.specialInstructions ?? null,
-          dealSelections: item.dealSelections ?? null,
+          itemName: `[DEAL] ${deal.name}`,
+          variantName: deal.eventLabel ?? "Combo Offer",
+          quantity: line.quantity,
+          unitPrice: deal.dealPrice,
+          subtotal: lineSubtotal,
+          selectedAddOns: null,
+          specialInstructions: null,
+          dealSelections: verifiedSelections,
         });
-      }
-    }
-
-    // Validate and price regular items
-    for (const item of regularCartItems) {
-      const dbItem = dbMenuItems.find((i) => i.id === item.menuItemId);
-      if (!dbItem) throw new Error(`Menu item ${item.menuItemId} not found`);
-
-      if (dbItem.isAvailable === false) {
-        return {
-          success: false,
-          error: `${dbItem.name} is no longer available. Please remove it from your cart.`,
-        };
+        continue;
       }
 
-      let unitPrice = dbItem.basePrice;
-      let matchedVariantId: string | null = null;
-
-      if (item.variantName) {
-        const dbVariant = dbVariants.find(
-          (v) => v.menuItemId === item.menuItemId && v.name === item.variantName
-        );
-        if (!dbVariant) {
-          // CRITICAL: Variant no longer exists — reject instead of crashing
-          return {
-            success: false,
-            error: `Invalid variant "${item.variantName}" for "${dbItem.name}". This variant may have been deleted or renamed. Please remove this item and add it again.`,
-          };
-        }
-        unitPrice = dbVariant.price;
-        matchedVariantId = dbVariant.id;
+      const product = productById.get(line.menuItemId);
+      if (!product) return fail("ITEM_UNAVAILABLE", "One or more selected menu items are unavailable at this restaurant.");
+      if (!isSafeAmount(product.basePrice)) return fail("ITEM_UNAVAILABLE", `${product.name} has invalid pricing configured.`);
+      const configuredVariants = variantsByMenuItemId.get(product.id) ?? [];
+      const productVariants = configuredVariants.filter((variant) => variant.isAvailable !== false && !variant.isArchived);
+      if (configuredVariants.length > 0 && productVariants.length === 0) return fail("ITEM_UNAVAILABLE", `${product.name} has no available options right now.`);
+      let variant: typeof itemVariants.$inferSelect | undefined;
+      if (line.variantId) {
+        variant = variantById.get(line.variantId);
+        if (!variant || variant.menuItemId !== product.id || variant.isAvailable === false || variant.isArchived) return fail("INVALID_SELECTION", `A selected option for ${product.name} is no longer available.`);
+        if (!isSafeAmount(variant.price)) return fail("ITEM_UNAVAILABLE", `${product.name} has invalid option pricing configured.`);
+      } else if (configuredVariants.length > 0) {
+        return fail("INVALID_SELECTION", `Choose an available option for ${product.name}.`);
       }
-
-      const matchedAddOns: { id: string; name: string; price: number }[] = [];
-      if (item.addOns && item.addOns.length > 0) {
-        for (const addon of item.addOns) {
-          const dbAddon = dbAddOns.find(
-            (a) => a.menuItemId === item.menuItemId && a.name === addon.name
-          );
-          if (dbAddon) {
-            unitPrice += dbAddon.price;
-            matchedAddOns.push({ id: dbAddon.id, name: dbAddon.name, price: dbAddon.price });
-          }
-        }
+      let unitPrice = variant?.price ?? product.basePrice;
+      const selectedAddOns: { id: string; name: string; price: number }[] = [];
+      for (const addOnId of line.addOnIds) {
+        const addOn = addOnById.get(addOnId);
+        if (!addOn || addOn.menuItemId !== product.id || addOn.isAvailable === false || addOn.isArchived) return fail("INVALID_SELECTION", `A selected extra for ${product.name} is no longer available.`);
+        if (!isSafeAmount(addOn.price)) return fail("ITEM_UNAVAILABLE", `${product.name} has invalid extra pricing configured.`);
+        unitPrice += addOn.price;
+        selectedAddOns.push({ id: addOn.id, name: addOn.name, price: addOn.price });
       }
-
-      const itemSubtotal = unitPrice * item.quantity;
-      calculatedSubtotal += itemSubtotal;
-
-      orderItemsPayload.push({
-        menuItemId: item.menuItemId,
-        variantId: matchedVariantId,
-        itemName: dbItem.name,
-        variantName: item.variantName ?? null,
-        quantity: item.quantity,
+      const lineSubtotal = unitPrice * line.quantity;
+      if (!isSafeAmount(unitPrice) || !isSafeAmount(lineSubtotal)) return fail("INVALID_SELECTION", "The order total is too large to process.");
+      subtotal += lineSubtotal;
+      orderLines.push({
+        menuItemId: product.id,
+        variantId: variant?.id ?? null,
+        itemName: product.name,
+        variantName: variant?.name ?? null,
+        quantity: line.quantity,
         unitPrice,
-        subtotal: itemSubtotal,
-        selectedAddOns: matchedAddOns.length > 0 ? matchedAddOns : null,
-        specialInstructions: item.specialInstructions ?? null,
+        subtotal: lineSubtotal,
+        selectedAddOns: selectedAddOns.length ? selectedAddOns : null,
+        specialInstructions: line.specialInstructions ?? null,
         dealSelections: null,
       });
     }
+    if (!isSafeAmount(subtotal)) return fail("INVALID_SELECTION", "The order total is too large to process.");
 
-    // 4. Delivery fee — zone-based, Rs. 0 for pickup
-    const isPickup = parsed.data.orderType === "pickup";
     let deliveryFee = 0;
-    let zoneName = "";
-    if (!isPickup && parsed.data.deliveryZone) {
-      const zone = STORE_CONSTANTS.DELIVERY_ZONES.find(
-        (z) => z.id === parsed.data.deliveryZone
+    let deliveryDistanceKm: number | null = null;
+    let deliveryLatitude: string | null = null;
+    let deliveryLongitude: string | null = null;
+    let deliveryAddress: string | null = null;
+    if (customer.orderType === "delivery") {
+      if (!features.data.delivery) return fail("INVALID_FULFILLMENT", "Delivery is not available at this restaurant.");
+      if (customer.latitude === undefined || customer.longitude === undefined || !customer.deliveryAddress) return fail("DELIVERY_UNAVAILABLE", "A delivery address and map location are required to verify delivery eligibility.");
+      const distance = calculateDistanceKm(
+        customer.latitude,
+        customer.longitude,
+        Number(restaurant.latitude),
+        Number(restaurant.longitude),
       );
-      if (zone) {
-        deliveryFee = zone.fee;
-        zoneName = zone.name;
-      } else {
-        deliveryFee = STORE_CONSTANTS.DELIVERY_FEE;
-      }
+      const maxRadius = Number(restaurant.maxDeliveryRadiusKm);
+      const baseDistance = Number(restaurant.baseDeliveryDistanceKm);
+      if (!Number.isFinite(distance) || !Number.isFinite(maxRadius) || maxRadius <= 0 || !Number.isFinite(baseDistance) || baseDistance < 0 || !isSafeAmount(restaurant.baseDeliveryFee) || !isSafeAmount(restaurant.extraFeePerKm)) return fail("DELIVERY_UNAVAILABLE", "Delivery settings are not valid for this restaurant.");
+      if (distance > maxRadius) return fail("OUTSIDE_DELIVERY_RADIUS", "The delivery address is outside this restaurant's delivery area.");
+      deliveryFee = calculateDeliveryFeeFromHundredths(distance, restaurant.baseDeliveryFee, baseDistance, restaurant.extraFeePerKm);
+      if (!isSafeAmount(deliveryFee)) return fail("DELIVERY_UNAVAILABLE", "The delivery fee could not be calculated.");
+      deliveryDistanceKm = Number(distance.toFixed(2));
+      deliveryLatitude = customer.latitude.toFixed(7);
+      deliveryLongitude = customer.longitude.toFixed(7);
+      deliveryAddress = customer.deliveryAddress;
+    } else if (customer.orderType === "pickup") {
+      if (!features.data.pickup) return fail("INVALID_FULFILLMENT", "Pickup is not available at this restaurant.");
+    } else if (!features.data.dineIn || !features.data.qr || !tableContext) {
+      return fail("INVALID_TABLE_CONTEXT", "Dine-in ordering requires a valid active table QR code.");
     }
 
-    const fullAddress = isPickup
-      ? null
-      : `${parsed.data.deliveryAddress}${zoneName ? `, Area: ${zoneName}` : ""}`;
-
-    // 5. Coupon validation and discount
     let discountAmount = 0;
-    let validCouponCode: string | null = null;
-
-    if (parsed.data.couponCode) {
-      const couponResult = await validateCoupon(parsed.data.couponCode, calculatedSubtotal);
-      if (couponResult.valid) {
-        discountAmount = await calculateCouponDiscount(
-          couponResult,
-          orderItemsPayload.map((i) => ({
-            menuItemId: i.menuItemId ?? "",
-            subtotal: i.subtotal,
-          }))
-        );
-        validCouponCode = parsed.data.couponCode.toUpperCase().trim();
+    let couponCode: string | null = null;
+    let couponId: string | null = null;
+    if (customer.couponCode) {
+      const normalizedCode = customer.couponCode.toUpperCase();
+      const [coupon] = await db.select().from(coupons).where(and(
+        eq(coupons.restaurantId, verifiedRestaurantId),
+        eq(coupons.code, normalizedCode),
+        eq(coupons.isActive, true),
+      )).limit(1);
+      if (!coupon || (coupon.validFrom && coupon.validFrom > now) || (coupon.validUntil && coupon.validUntil < now) || (coupon.maxUses !== null && coupon.usedCount >= coupon.maxUses) || (coupon.minOrderAmount !== null && subtotal < coupon.minOrderAmount)) {
+        return fail("INVALID_COUPON", "This coupon is invalid, expired, or no longer available for this order.");
       }
+      const applicableIds = Array.isArray(coupon.applicableItemIds) ? coupon.applicableItemIds : null;
+      const eligibleSubtotal = orderLines.reduce((total, line) =>
+        applicableIds?.length && (!line.menuItemId || !applicableIds.includes(line.menuItemId))
+          ? total
+          : total + line.subtotal, 0);
+      discountAmount = calculateDiscount(coupon, eligibleSubtotal);
+      couponCode = coupon.code;
+      couponId = coupon.id;
     }
 
-    const totalAmount = calculatedSubtotal + deliveryFee - discountAmount;
+    const totalAmount = subtotal + deliveryFee - discountAmount;
+    if (!isSafeAmount(totalAmount)) return fail("INVALID_SELECTION", "The order total could not be calculated.");
+    const orderId = `CC-${Date.now().toString().slice(-4)}${randomBytes(2).toString("hex").toUpperCase()}`;
+    const trackingToken = randomUUID();
+    const createdAt = new Date();
+    const source = customer.orderType === "dine_in" ? "qr" as const : "website" as const;
 
-    // 6. Generate order ID and tracking token
-    const entropy = randomBytes(2).toString("hex").toUpperCase();
-    const timestampStr = Date.now().toString().slice(-4);
-    const orderId = `CC-${timestampStr}${entropy}`;
-    const trackingToken = crypto.randomUUID();
-
-    // 7. Insert Order and Order Items atomically
     await db.transaction(async (tx) => {
-      if (validCouponCode) {
-        const usage = await tx.update(coupons)
+      if (couponId) {
+        const couponUseTime = new Date();
+        const updated = await tx.update(coupons)
           .set({ usedCount: sql`${coupons.usedCount} + 1` })
           .where(and(
-            eq(coupons.code, validCouponCode),
-            eq(coupons.restaurantId, STORE_CONSTANTS.RESTAURANT_ID),
+            eq(coupons.id, couponId),
+            eq(coupons.restaurantId, verifiedRestaurantId),
             eq(coupons.isActive, true),
-            or(isNull(coupons.maxUses), sql`${coupons.usedCount} < ${coupons.maxUses}`),
+            sql`(${coupons.maxUses} IS NULL OR ${coupons.usedCount} < ${coupons.maxUses})`,
+            or(isNull(coupons.validFrom), lte(coupons.validFrom, couponUseTime)),
+            or(isNull(coupons.validUntil), gte(coupons.validUntil, couponUseTime)),
           ))
           .returning({ id: coupons.id });
-        if (!usage.length) throw new Error("This coupon has reached its usage limit. Please refresh your cart.");
+        if (!updated.length) throw new Error("CHECKOUT_COUPON_UNAVAILABLE");
       }
+
       await tx.insert(orders).values({
         id: orderId,
-        restaurantId: STORE_CONSTANTS.RESTAURANT_ID,
+        restaurantId: verifiedRestaurantId,
         trackingToken,
-        customerName: parsed.data.customerName,
-        customerPhone: parsed.data.customerPhone,
-        orderType: parsed.data.orderType,
-        deliveryAddress: fullAddress,
-        deliveryNotes: parsed.data.deliveryNotes ?? null,
-        latitude: parsed.data.latitude ?? null,
-        longitude: parsed.data.longitude ?? null,
-        paymentMethod: parsed.data.paymentMethod,
+        customerName: customer.customerName,
+        customerPhone: customer.customerPhone,
+        orderType: customer.orderType,
+        tableId: tableContext?.tableId ?? null,
+        tableNumber: tableContext?.tableName ?? null,
+        deliveryAddress,
+        deliveryNotes: customer.deliveryNotes ?? null,
+        latitude: customer.orderType === "delivery" ? customer.latitude ?? null : null,
+        longitude: customer.orderType === "delivery" ? customer.longitude ?? null : null,
+        deliveryLatitude,
+        deliveryLongitude,
+        deliveryDistanceKm: deliveryDistanceKm === null ? null : deliveryDistanceKm.toFixed(2),
+        paymentMethod: customer.paymentMethod,
         paymentStatus: "unpaid",
         status: "pending",
-        subtotal: calculatedSubtotal,
+        source,
+        subtotal,
         deliveryFee,
         discountAmount,
-        couponCode: validCouponCode,
+        couponCode,
         totalAmount,
-        idempotencyKey,
+        idempotencyKey: tenantIdempotencyKey,
+        createdAt,
       });
-
-      await tx.insert(orderItems).values(
-        orderItemsPayload.map((payload) => ({
-          ...payload,
-          orderId,
-          // Deal items have no catalogued menuItemId row
-          menuItemId: payload.itemName.startsWith("[DEAL]")
-            ? null
-            : payload.menuItemId,
-        }))
-      );
+      await tx.insert(orderItems).values(orderLines.map((line) => ({ ...line, orderId })));
+      await tx.insert(orderStatusHistory).values({ orderId, fromStatus: null, toStatus: "pending", source, changedBy: null });
     });
 
     revalidatePath("/admin/orders");
-
-    // Persist last order to a readable cookie so the /track page can show it
-    // even if the user cleared localStorage or opened a new browser session.
-    try {
-      const cookieStore = await cookies();
-      const existing: { id: string; token: string; placedAt: number }[] = JSON.parse(
-        cookieStore.get("cc_recent_orders")?.value ?? "[]"
-      );
-      const updated = [
-        { id: orderId, token: trackingToken, placedAt: Date.now() },
-        ...existing.filter((o) => o.id !== orderId),
-      ].slice(0, 5);
-      cookieStore.set("cc_recent_orders", JSON.stringify(updated), {
-        path: "/",
-        httpOnly: false,      // Must be readable by client JS on the /track page
-        sameSite: "lax",
-        maxAge: 60 * 60 * 24 * 7, // 7 days
-        secure: process.env.NODE_ENV === "production",
-      });
-    } catch {
-      // Cookie persistence is best-effort; never block the order response
-    }
-
-    return { success: true, orderId, trackingToken };
+    return {
+      success: true,
+      orderNumber: orderId,
+      trackingToken,
+      restaurantName: tenant.restaurantName,
+      restaurantSlug: tenant.restaurantSlug,
+      citySlug: tenant.citySlug,
+      createdAt: createdAt.toISOString(),
+    };
   } catch (error: unknown) {
-    const err = error as { code?: string; message?: string; cause?: { code?: string } };
-    const isDuplicate =
-      err.code === "23505" ||
-      err.message?.includes("duplicate key") ||
-      err.cause?.code === "23505";
-
-    if (isDuplicate) {
-      const existingOrder = await db.query.orders.findFirst({
-        where: eq(orders.idempotencyKey, idempotencyKey),
-      });
-      if (existingOrder) {
-        return {
-          success: true,
-          orderId: existingOrder.id,
-          trackingToken: existingOrder.trackingToken,
-          isDuplicate: true,
-        };
+    if (error instanceof Error && error.message === "CHECKOUT_COUPON_UNAVAILABLE") {
+      return fail("INVALID_COUPON", "This coupon is no longer available for this order.");
+    }
+    if (isUniqueViolation(error) && restaurantId && scopedIdempotencyKey) {
+      try {
+        const existingOrder = await db.query.orders.findFirst({
+          where: and(eq(orders.restaurantId, restaurantId), eq(orders.idempotencyKey, scopedIdempotencyKey)),
+          columns: { id: true, trackingToken: true, createdAt: true },
+        });
+        if (existingOrder) {
+          if (!publicTenant) return fail("RESTAURANT_UNAVAILABLE", "This restaurant is not available for online ordering.");
+          return {
+            success: true,
+            orderNumber: existingOrder.id,
+            trackingToken: existingOrder.trackingToken,
+            restaurantName: publicTenant.restaurantName,
+            restaurantSlug: publicTenant.restaurantSlug,
+            citySlug: publicTenant.citySlug,
+            createdAt: (existingOrder.createdAt ?? new Date()).toISOString(),
+            isDuplicate: true,
+          };
+        }
+      } catch {
+        // Return the standard safe order failure if duplicate recovery cannot read the database.
       }
     }
-
-    console.error("Checkout submission error:", error);
-    return { success: false, error: "Failed to process order. Please try again." };
+    console.error("Checkout order creation failed.");
+    return fail("ORDER_FAILED", "We could not place your order. Please review it and try again.");
   }
 }

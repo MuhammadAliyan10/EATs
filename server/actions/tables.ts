@@ -7,6 +7,8 @@ import { requireAdmin, requireManagerPermission, getSession } from "@/lib/auth/s
 import { writeActivityLog } from "@/server/services/activity";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
+import { createTableQrToken } from "@/lib/storefront/table-qr-token";
 
 export type TableStatus = {
   id: string;
@@ -291,6 +293,60 @@ export async function saveRestaurantTable(input: unknown, tableId?: string) {
   } catch (error: unknown) {
     return { success: false as const, error: error instanceof Error ? error.message : "Could not save table." };
   }
+}
+
+async function issueTableQrLink(tableId: string, regenerate: boolean) {
+  try {
+    const session = await requireRestaurantAdmin();
+    if (!z.string().uuid().safeParse(tableId).success) return { success: false as const, error: "Invalid table." };
+
+    let path = "";
+    let tokenChanged = false;
+    let tableName = "";
+    await db.transaction(async (tx) => {
+      const [table] = await tx.select({ id: restaurantTables.id, name: restaurantTables.name, isActive: restaurantTables.isActive, qrToken: restaurantTables.qrToken })
+        .from(restaurantTables)
+        .where(and(eq(restaurantTables.id, tableId), eq(restaurantTables.restaurantId, session.restaurantId)))
+        .for("update");
+      if (!table?.isActive) throw new Error("This table is unavailable.");
+
+      const [restaurant] = await tx.select({ slug: restaurants.slug, citySlug: restaurants.citySlug, isActive: restaurants.isActive, features: restaurants.features })
+        .from(restaurants)
+        .where(eq(restaurants.id, session.restaurantId))
+        .limit(1);
+      const features = restaurant?.features ? restaurantFeaturesSchema.safeParse(restaurant.features) : null;
+      if (!restaurant?.isActive || !features?.success || !features.data.onlineStore || !features.data.qr || !features.data.dineIn) {
+        throw new Error("Enable the online storefront, QR, and dine-in features before creating a table QR link.");
+      }
+
+      const token = regenerate || !table.qrToken ? createTableQrToken() : table.qrToken;
+      if (token !== table.qrToken) {
+        await tx.update(restaurantTables).set({ qrToken: token }).where(and(
+          eq(restaurantTables.id, table.id), eq(restaurantTables.restaurantId, session.restaurantId),
+        ));
+        tokenChanged = true;
+      }
+      tableName = table.name;
+      const route = `/${encodeURIComponent(restaurant.citySlug)}/${encodeURIComponent(restaurant.slug)}`;
+      path = `${route}?table=${encodeURIComponent(token)}`;
+    });
+
+    if (tokenChanged) {
+      await writeActivityLog(regenerate ? "Table QR Regenerated" : "Table QR Created", "restaurant_table", tableId, { tableName });
+      revalidatePath("/admin/tables");
+    }
+    return { success: true as const, path };
+  } catch (error: unknown) {
+    return { success: false as const, error: error instanceof Error ? error.message : "Could not create the table QR link." };
+  }
+}
+
+export async function getOrCreateTableQrLink(tableId: string) {
+  return issueTableQrLink(tableId, false);
+}
+
+export async function regenerateTableQrLink(tableId: string) {
+  return issueTableQrLink(tableId, true);
 }
 
 export async function getTablesWithStatus(): Promise<{ success: boolean; data?: TableStatus[]; error?: string }> {

@@ -1,76 +1,125 @@
 "use server";
 
+import { asc, inArray } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/database/db";
-import { orders } from "@/database/schema";
-import { eq, or } from "drizzle-orm";
+import { orderStatusEnum, orderStatusHistory, orders } from "@/database/schema";
 
-export async function getOrderTrackingStatus(tokenOrId: string) {
-  try {
-    const order = await db.query.orders.findFirst({
-      where: or(
-        eq(orders.trackingToken, tokenOrId),
-        eq(orders.id, tokenOrId)
-      ),
+const trackingTokenSchema = z.string().uuid();
+const trackingTokenListSchema = z.array(trackingTokenSchema).min(1).max(10);
+
+export type PublicTrackingStatus = (typeof orderStatusEnum.enumValues)[number];
+export type PublicTrackingOrderType = "delivery" | "pickup" | "dine_in";
+
+export interface PublicTrackingOrder {
+  trackingToken: string;
+  orderNumber: string;
+  restaurantName: string;
+  restaurantSlug: string;
+  citySlug: string;
+  createdAt: string;
+  orderType: PublicTrackingOrderType;
+  status: PublicTrackingStatus;
+  estimatedReadyAt: string | null;
+  subtotal: number;
+  deliveryFee: number;
+  discountAmount: number;
+  totalAmount: number;
+  items: { name: string; variantName: string | null; quantity: number; subtotal: number }[];
+  statusHistory: { fromStatus: string | null; toStatus: string; createdAt: string }[];
+}
+
+type TrackingResult = { success: true; data: PublicTrackingOrder } | { success: false; error: string };
+
+async function loadTrackingOrders(tokens: string[]): Promise<PublicTrackingOrder[]> {
+  const rows = await db.query.orders.findMany({
+      where: inArray(orders.trackingToken, tokens),
+      columns: {
+        id: true,
+        trackingToken: true,
+        orderType: true,
+        status: true,
+        estimatedReadyAt: true,
+        subtotal: true,
+        deliveryFee: true,
+        discountAmount: true,
+        totalAmount: true,
+        createdAt: true,
+      },
       with: {
+        restaurant: { columns: { name: true, slug: true, citySlug: true } },
         items: {
-          with: {
-            menuItem: {
-              columns: {
-                imageUrl: true,
-              }
-            }
-          }
+          columns: { itemName: true, variantName: true, quantity: true, subtotal: true },
         },
-        rider: {
-          columns: {
-            name: true,
-            phone: true,
-          }
-        }
-      }
+      },
     });
+  if (!rows.length) return [];
+  const orderIds = rows.map((order) => order.id);
+  const history = await db.select({
+      orderId: orderStatusHistory.orderId,
+      fromStatus: orderStatusHistory.fromStatus,
+      toStatus: orderStatusHistory.toStatus,
+      createdAt: orderStatusHistory.createdAt,
+    }).from(orderStatusHistory)
+      .where(inArray(orderStatusHistory.orderId, orderIds))
+      .orderBy(asc(orderStatusHistory.createdAt), asc(orderStatusHistory.id));
+  const historyByOrderId = new Map<string, PublicTrackingOrder["statusHistory"]>();
+  for (const entry of history) {
+    const entries = historyByOrderId.get(entry.orderId) ?? [];
+    entries.push({ fromStatus: entry.fromStatus, toStatus: entry.toStatus, createdAt: entry.createdAt.toISOString() });
+    historyByOrderId.set(entry.orderId, entries);
+  }
 
-    if (!order) {
-      return { success: false, error: "Order not found" };
-    }
+  return rows.flatMap((order) => order.createdAt ? [{
+        trackingToken: order.trackingToken,
+        orderNumber: order.id,
+        restaurantName: order.restaurant.name,
+        restaurantSlug: order.restaurant.slug,
+        citySlug: order.restaurant.citySlug,
+        createdAt: order.createdAt.toISOString(),
+        orderType: order.orderType,
+        status: order.status,
+        estimatedReadyAt: order.estimatedReadyAt?.toISOString() ?? null,
+        subtotal: order.subtotal,
+        deliveryFee: order.deliveryFee,
+        discountAmount: order.discountAmount,
+        totalAmount: order.totalAmount,
+        items: order.items.map((item) => ({
+          name: item.itemName,
+          variantName: item.variantName,
+          quantity: item.quantity,
+          subtotal: item.subtotal,
+        })),
+        statusHistory: historyByOrderId.get(order.id) ?? [],
+      }] : []);
+}
 
-    // Mask PII
-    let maskedName = order.customerName;
-    if (maskedName.includes(" ")) {
-      const parts = maskedName.split(" ");
-      maskedName = `${parts[0]} ${parts[1][0]}***`;
-    } else {
-      maskedName = `${maskedName.substring(0, 3)}***`;
-    }
-
-    let maskedPhone = order.customerPhone || "";
-    if (maskedPhone && maskedPhone.length >= 7) {
-      const prefix = maskedPhone.substring(0, 5); // +92 3
-      const suffix = maskedPhone.substring(maskedPhone.length - 3);
-      maskedPhone = `${prefix}** ****${suffix}`;
-    }
-
-    let maskedAddress = order.deliveryAddress;
-    if (maskedAddress) {
-      // Just keep Area or Mask it
-      const areaIndex = maskedAddress.indexOf("Area:");
-      if (areaIndex !== -1) {
-        maskedAddress = maskedAddress.substring(areaIndex);
-      } else {
-        maskedAddress = "(Masked for privacy)";
-      }
-    }
-
-    const maskedOrder = {
-      ...order,
-      customerName: maskedName,
-      customerPhone: maskedPhone,
-      deliveryAddress: maskedAddress
-    };
-
-    return { success: true, data: maskedOrder };
+/** Public tracking is authorized by the opaque token only. Order numbers are never credentials. */
+export async function getOrderTrackingStatus(rawToken: unknown): Promise<TrackingResult> {
+  const parsedToken = trackingTokenSchema.safeParse(rawToken);
+  if (!parsedToken.success) return { success: false, error: "We could not find that order." };
+  try {
+    const [data] = await loadTrackingOrders([parsedToken.data]);
+    return data ? { success: true, data } : { success: false, error: "We could not find that order." };
   } catch (error) {
-    console.error("Error fetching order status:", error);
-    return { success: false, error: "Failed to fetch order tracking information" };
+    console.error("Order tracking lookup failed.", error);
+    return { success: false, error: "We could not load this order right now. Please try again." };
+  }
+}
+
+export async function getRecentOrderTrackingStatuses(rawTokens: unknown): Promise<{
+  success: true;
+  data: PublicTrackingOrder[];
+} | { success: false; error: string }> {
+  const parsedTokens = trackingTokenListSchema.safeParse(rawTokens);
+  if (!parsedTokens.success) return { success: false, error: "We could not load recent orders." };
+  const tokens = [...new Set(parsedTokens.data)];
+  if (!tokens.length) return { success: true, data: [] };
+
+  try {
+    return { success: true, data: await loadTrackingOrders(tokens) };
+  } catch (error) {
+    console.error("Recent order tracking lookup failed.", error);
+    return { success: false, error: "We could not load recent orders." };
   }
 }

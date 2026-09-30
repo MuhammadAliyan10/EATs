@@ -12,6 +12,7 @@ import { useCartStore } from "@/lib/store/cart-store";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getCrossSellDrinks } from "@/server/actions/cross-sell";
+import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 
 export interface ProductDetailDrawerProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
   const [crossSellSelections, setCrossSellSelections] = useState<Record<string, {
     menuItemId: string;
     name: string;
+    variantId?: string;
     variantName?: string;
     unitPrice: number;
     imageUrl?: string;
@@ -47,7 +49,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
       setCrossSellSelections({});
       
       // Fetch drinks for upselling, passing the item's categoryId to prevent recursive cross-selling
-      getCrossSellDrinks(item.categoryId).then(res => {
+      getCrossSellDrinks(item.restaurantId, item.categoryId).then(res => {
         if (res.success && "data" in res && res.data) setCrossSellDrinks(res.data);
       });
     }
@@ -88,13 +90,18 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
 
     const selectedAddOnsData = selectedAddOns.map(id => {
       const a = addOns.find((addon: any) => addon.id === id);
-      return { name: a.name, price: a.price };
+      return { id: a.id, name: a.name, price: a.price };
     }).filter(Boolean);
 
     // Add main item
-    addItem({
+    const result = addItem({
       menuItemId: item.id,
+      restaurantId: item.restaurantId,
+      restaurantName: item.restaurantName,
+      restaurantSlug: item.restaurantSlug,
+      citySlug: item.citySlug,
       name: item.name,
+      variantId: selectedVariant?.id,
       variantName: selectedVariant?.name,
       addOns: selectedAddOnsData.length > 0 ? selectedAddOnsData : undefined,
       quantity,
@@ -103,10 +110,17 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
     });
 
     // Add cross-sells
+    if (!reportCartAddResult(result, "Added to cart")) return;
+
     Object.values(crossSellSelections).forEach(crossItem => {
       addItem({
         menuItemId: crossItem.menuItemId,
+        restaurantId: item.restaurantId,
+        restaurantName: item.restaurantName,
+        restaurantSlug: item.restaurantSlug,
+        citySlug: item.citySlug,
         name: crossItem.name,
+        variantId: crossItem.variantId,
         variantName: crossItem.variantName,
         quantity: crossItem.quantity,
         unitPrice: crossItem.unitPrice,
@@ -114,7 +128,6 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
       });
     });
     
-    toast.success("Added to cart");
     onClose();
   };
 
@@ -295,6 +308,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                             className="h-full w-8 rounded-none hover:bg-muted text-foreground"
                             onClick={() => updateCrossSellQty(key, {
                               menuItemId: item.id,
+                              variantId: item.variantId,
                               name: item.name,
                               variantName: item.variantName,
                               unitPrice: item.price,
@@ -310,6 +324,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                             className="h-full w-8 rounded-none hover:bg-muted text-foreground"
                             onClick={() => updateCrossSellQty(key, {
                               menuItemId: item.id,
+                              variantId: item.variantId,
                               name: item.name,
                               variantName: item.variantName,
                               unitPrice: item.price,
@@ -325,7 +340,8 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                           size="sm"
                           className="h-8 rounded text-xs font-bold px-4 shrink-0"
                           onClick={() => updateCrossSellQty(key, {
-                            menuItemId: item.id,
+                              menuItemId: item.id,
+                              variantId: item.variantId,
                             name: item.name,
                             variantName: item.variantName,
                             unitPrice: item.price,

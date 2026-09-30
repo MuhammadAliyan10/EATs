@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, LayoutGrid, Flame, Map, Store } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useCartStore } from "@/lib/store/cart-store";
+import { isRestaurantStorefrontPath } from "@/lib/storefront/is-restaurant-storefront-path";
 
 interface MobileBottomNavProps {
   citySlug: string;
@@ -13,7 +13,7 @@ interface MobileBottomNavProps {
 
 export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
   const pathname = usePathname();
-  const totalItems = useCartStore((state) => state.getTotalItems());
+  if (isRestaurantStorefrontPath(pathname, citySlug)) return null;
   
   const basePath = `/${citySlug}`;
 
@@ -47,7 +47,10 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
   ];
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 flex md:hidden h-16 items-center justify-around px-2 pb-safe bg-background/90 backdrop-blur-lg border-t border-border/50">
+    <nav
+      className="fixed inset-x-0 bottom-0 z-[100] flex h-[calc(4rem+env(safe-area-inset-bottom))] items-center justify-around border-t border-border/50 bg-background/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg lg:hidden"
+      style={{ position: "fixed", insetInline: 0, bottom: 0, zIndex: 100 }}
+    >
       {navItems.map((item) => {
         const Icon = item.icon;
         const isActive = pathname === item.href;

@@ -3,50 +3,23 @@
 import { db } from "@/database/db";
 import { tenantSettings, restaurants, users, activityLog } from "@/database/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
-import { revalidatePath, updateTag, unstable_cache } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { getSession, requireRole } from "@/lib/auth/session";
 import { STORE_CONSTANTS } from "@/lib/constants";
-import { businessHoursSchema, isWithinBusinessHours, type BusinessHours } from "@/lib/store-hours";
+import { businessHoursSchema, type BusinessHours } from "@/lib/store-hours";
 import { restaurantProfileSchema } from "@/lib/validations/restaurant-profile";
+import { getCachedStoreAvailability } from "@/lib/storefront/store-availability";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { deleteSession } from "@/lib/auth/session";
 import { z } from "zod";
 
-const getCachedStoreStatus = (restaurantId: string) => unstable_cache(
-  async () => {
-    try {
-      const setting = await db.query.tenantSettings.findFirst({
-        where: and(eq(tenantSettings.restaurantId, restaurantId), eq(tenantSettings.key, "is_store_open")),
-      });
-      if (setting?.value === "false") return false;
-      const restaurant = await db.query.restaurants.findFirst({
-        where: eq(restaurants.id, restaurantId),
-        columns: { isActive: true },
-      });
-      if (!restaurant?.isActive) return false;
-      const pause = await db.query.tenantSettings.findFirst({
-        where: and(eq(tenantSettings.restaurantId, restaurantId), eq(tenantSettings.key, "store_pause_until")),
-      });
-      if (pause && Date.parse(pause.value) > Date.now()) return false;
-      const hoursSetting = await db.query.tenantSettings.findFirst({
-        where: and(eq(tenantSettings.restaurantId, restaurantId), eq(tenantSettings.key, "business_hours")),
-      });
-      if (!hoursSetting) return true;
-      const hours = businessHoursSchema.safeParse(JSON.parse(hoursSetting.value));
-      return hours.success && isWithinBusinessHours(hours.data);
-    } catch (error) {
-      console.error("Failed to get store status:", error);
-      return false;
-    }
-  },
-  [`store-status-${restaurantId}`],
-  { revalidate: 30, tags: [`store-status-${restaurantId}`] }
-);
-
 export async function getStoreStatus(restaurantId?: string) {
   const tenantId = restaurantId ?? (await getSession())?.restaurantId ?? STORE_CONSTANTS.RESTAURANT_ID;
   if (!tenantId) return false;
-  return getCachedStoreStatus(tenantId)();
+  const [restaurant] = await db.select({ isActive: restaurants.isActive })
+    .from(restaurants).where(eq(restaurants.id, tenantId)).limit(1);
+  if (!restaurant) return false;
+  return (await getCachedStoreAvailability(tenantId, restaurant.isActive)()).isOpen;
 }
 
 export async function toggleStoreStatus(isOpen: boolean) {
@@ -81,7 +54,11 @@ export async function toggleStoreStatus(isOpen: boolean) {
     updateTag(`store-status-${session.restaurantId}`);
     revalidatePath("/", "layout");
 
-    const effectiveIsOpen = await getCachedStoreStatus(session.restaurantId)();
+    const [restaurant] = await db.select({ isActive: restaurants.isActive })
+      .from(restaurants).where(eq(restaurants.id, session.restaurantId)).limit(1);
+    const effectiveIsOpen = restaurant
+      ? (await getCachedStoreAvailability(session.restaurantId, restaurant.isActive)()).isOpen
+      : false;
     return { success: true, isOpen: effectiveIsOpen };
   } catch (error) {
     console.error("Failed to toggle store status:", error);

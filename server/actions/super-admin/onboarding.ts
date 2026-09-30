@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
 import { z } from "zod";
+import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 
 const tenantOnboardingSchema = z.object({
   name: z.string().trim().min(2).max(120),
@@ -106,6 +107,7 @@ export type FeatureFlagsInput = {
     whatsapp:    boolean;
     qr:          boolean;
     delivery:    boolean;
+    pickup?:     boolean;
     dineIn:      boolean;
     onlineStore: boolean;
   };
@@ -116,7 +118,7 @@ export async function updateTenantFeatures(input: FeatureFlagsInput) {
   await checkGodMode();
   const parsed = z.object({
     restaurantId: z.string().uuid(),
-    features: z.object({ whatsapp: z.boolean(), qr: z.boolean(), delivery: z.boolean(), dineIn: z.boolean(), onlineStore: z.boolean() }),
+    features: restaurantFeaturesSchema,
     subscriptionTier: z.enum(["starter", "pro", "enterprise"]),
   }).parse(input);
 

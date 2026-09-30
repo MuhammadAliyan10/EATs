@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import type { CartItem } from "@/lib/store/cart-store";
 import { getPublicStorefrontSettings } from "@/server/actions/storefront";
 import { DEFAULT_PAYMENT_OPTIONS, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
+import { addRecentOrder } from "@/lib/storefront/recent-orders";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -71,12 +72,29 @@ function parseDealSlots(specialInstructions: string | undefined): string[] {
 
 export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
   const router = useRouter();
-  const { items, getTotals, updateQuantity, removeItem, clearCart, getGroupedCart } = useCartStore();
+  const items = useCartStore((state) => state.items);
+  const restaurant = useCartStore((state) => state.restaurant);
+  const getTotals = useCartStore((state) => state.getTotals);
+  const updateQuantity = useCartStore((state) => state.updateQuantity);
+  const removeItem = useCartStore((state) => state.removeItem);
+  const clearCart = useCartStore((state) => state.clearCart);
+  const getGroupedCart = useCartStore((state) => state.getGroupedCart);
   const { totalPrice } = getTotals();
 
-  const [successOrderId, setSuccessOrderId] = useState<string | null>(null);
+  const [successOrder, setSuccessOrder] = useState<{
+    orderNumber: string;
+    trackingToken: string;
+    restaurantName: string;
+    restaurantSlug: string;
+    citySlug: string;
+    createdAt: string;
+  } | null>(null);
   const [paymentOptions, setPaymentOptions] = useState<RestaurantProfileInput["paymentOptions"]>(DEFAULT_PAYMENT_OPTIONS);
-  const [paymentSettingsReady, setPaymentSettingsReady] = useState(false);
+  const [paymentSettingsRoute, setPaymentSettingsRoute] = useState<string | null>(null);
+  const citySlug = restaurant?.citySlug;
+  const restaurantSlug = restaurant?.restaurantSlug;
+  const currentPaymentRoute = citySlug && restaurantSlug ? `${citySlug}/${restaurantSlug}` : null;
+  const paymentSettingsReady = !!currentPaymentRoute && paymentSettingsRoute === currentPaymentRoute;
 
   // Coupon state
 
@@ -100,9 +118,9 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
   const isDelivery = orderType === "delivery";
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !citySlug || !restaurantSlug) return;
     let isCurrent = true;
-    void getPublicStorefrontSettings().then(({ paymentOptions: options }) => {
+    void getPublicStorefrontSettings({ citySlug, restaurantSlug }).then(({ paymentOptions: options }) => {
       if (!isCurrent) return;
       setPaymentOptions(options);
       const availableMethods: CheckoutValues["paymentMethod"][] = [];
@@ -113,15 +131,13 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
       if (!availableMethods.includes(form.getValues("paymentMethod"))) {
         form.setValue("paymentMethod", availableMethods[0] ?? "COD");
       }
-      setPaymentSettingsReady(true);
+      setPaymentSettingsRoute(`${citySlug}/${restaurantSlug}`);
     }).catch(() => {
       if (!isCurrent) return;
-      setPaymentOptions(DEFAULT_PAYMENT_OPTIONS);
-      form.setValue("paymentMethod", "COD");
-      setPaymentSettingsReady(true);
+      setPaymentSettingsRoute(null);
     });
     return () => { isCurrent = false; };
-  }, [open, form]);
+  }, [open, form, citySlug, restaurantSlug]);
 
   const paymentChoices = [
     ...(paymentOptions.cashOnDelivery ? [{ value: "COD" as const, label: isDelivery ? "Cash on Delivery" : "Cash at counter", desc: isDelivery ? "Pay the rider when your order arrives" : "Pay when you collect your order", account: null }] : []),
@@ -139,16 +155,43 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
 
   const onSubmit = async (data: CheckoutValues) => {
     if (items.length === 0) return;
-    if (!paymentSettingsReady) {
+    if (!restaurant) {
+      toast.error("Your cart is missing its restaurant. Please return to the menu and add your items again.");
+      return;
+    }
+    if (!currentPaymentRoute || paymentSettingsRoute !== currentPaymentRoute) {
       toast.error("Payment methods are still loading. Please try again.");
       return;
     }
     const idempotencyKey = crypto.randomUUID();
     try {
-      const response = await submitOrder(data, items, idempotencyKey);
-      if (response.success && response.orderId) {
+      const response = await submitOrder({
+        route: { citySlug: restaurant.citySlug, restaurantSlug: restaurant.restaurantSlug },
+        customer: data,
+        items: items.map((item) => item.dealId
+          ? { kind: "deal", dealId: item.dealId, quantity: item.quantity, selections: item.dealSelections ?? [] }
+          : {
+              kind: "menu_item",
+              menuItemId: item.menuItemId,
+              quantity: item.quantity,
+              variantId: item.variantId,
+              addOnIds: item.addOns?.map((addOn) => addOn.id) ?? [],
+              specialInstructions: item.specialInstructions,
+            }),
+        idempotencyKey,
+        qrToken: new URLSearchParams(window.location.search).get("table") ?? undefined,
+      });
+      if (response.success) {
+        addRecentOrder({
+          trackingToken: response.trackingToken,
+          orderNumber: response.orderNumber,
+          restaurantName: response.restaurantName,
+          restaurantSlug: response.restaurantSlug,
+          citySlug: response.citySlug,
+          createdAt: response.createdAt,
+        });
         clearCart();
-        setSuccessOrderId(response.orderId);
+        setSuccessOrder(response);
       } else {
         toast.error(response.error ?? "Failed to place order. Please try again.");
       }
@@ -160,14 +203,14 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
   const handleClose = () => {
     onOpenChange(false);
     setTimeout(() => {
-      setSuccessOrderId(null);
+      setSuccessOrder(null);
       form.reset();
     }, 300);
   };
 
   // ── Success screen ────────────────────────────────────────────────────────
 
-  if (successOrderId) {
+  if (successOrder) {
     return (
       <AppDrawer open={open} onOpenChange={handleClose} className="max-h-[95vh] h-[95vh]">
         <div className="flex flex-col items-center justify-center h-full p-6 text-center bg-background">
@@ -185,12 +228,12 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
             </span>
             <div className="flex items-center justify-center gap-3">
               <span className="text-xl font-bold tracking-widest font-mono">
-                {successOrderId}
+                {successOrder.orderNumber}
               </span>
               <button
                 type="button"
                 onClick={() => {
-                  navigator.clipboard.writeText(successOrderId);
+                  navigator.clipboard.writeText(successOrder.orderNumber);
                   toast.success("Copied!");
                 }}
                 className="text-muted-foreground hover:text-foreground transition-colors p-1"
@@ -206,7 +249,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
               className="w-full h-12 rounded-none font-bold"
               onClick={() => {
                 handleClose();
-                router.push(`/track/${successOrderId}`);
+                router.push(`/${successOrder.citySlug}/track/${successOrder.trackingToken}`);
               }}
             >
               <MapPin className="w-4 h-4 mr-2" />
@@ -216,7 +259,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
               className="w-full h-12 rounded-none font-bold bg-green-600 hover:bg-green-700 text-white"
               onClick={() =>
                 window.open(
-                  `https://wa.me/${STORE_CONSTANTS.WHATSAPP_NUMBER}?text=Hi, I want to track my order ${successOrderId}`,
+                  `https://wa.me/${STORE_CONSTANTS.WHATSAPP_NUMBER}?text=Hi, I want to track my order ${successOrder.orderNumber}`,
                   "_blank"
                 )
               }

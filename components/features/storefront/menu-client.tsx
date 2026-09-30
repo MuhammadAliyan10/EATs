@@ -10,9 +10,14 @@ import { Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCartStore } from "@/lib/store/cart-store";
 import { toast } from "sonner";
+import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 
 interface MenuItem {
   id: string;
+  restaurantId: string;
+  restaurantName: string;
+  restaurantSlug: string;
+  citySlug: string;
   name: string;
   description: string | null;
   basePrice: number;
@@ -79,14 +84,18 @@ export function MenuClient({ categories, isStoreOpen = true }: MenuClientProps) 
   };
 
   const handleQuickAdd = (item: any) => {
-    addItem({
+    const result = addItem({
       menuItemId: item.id,
+      restaurantId: item.restaurantId,
+      restaurantName: item.restaurantName,
+      restaurantSlug: item.restaurantSlug,
+      citySlug: item.citySlug,
       name: item.name,
       unitPrice: Number(item.basePrice ?? item.price) || 0,
       quantity: 1,
       imageUrl: item.imageUrl ?? null,
     });
-    toast.success("Added to cart");
+    reportCartAddResult(result, "Added to cart");
   };
 
   return (

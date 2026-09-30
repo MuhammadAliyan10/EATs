@@ -9,12 +9,12 @@ import { Badge } from "@/components/ui/badge";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { useCartStore } from "@/lib/store/cart-store";
-import { toast } from "sonner";
 import {
   ShoppingBag, CheckCircle2, Minus, Plus, Sparkles, Utensils,
   Clock, ArrowRight
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -53,6 +53,10 @@ export interface DealSlot {
 
 export interface DealItem {
   id: string;
+  restaurantId: string;
+  restaurantName: string;
+  restaurantSlug: string;
+  citySlug: string;
   name: string;
   description?: string | null;
   imageUrl?: string | null;
@@ -517,22 +521,23 @@ export function DealCard({ deal }: { deal: DealItem }) {
     const parts = dealSelectionsArray.map((sel) => sel.name);
     const summaryText = `[DEAL: ${deal.name}] - ${parts.join(", ")}`;
 
-    addItemStore({
+    const result = addItemStore({
       menuItemId: deal.id,
+      dealId: deal.id,
+      restaurantId: deal.restaurantId,
+      restaurantName: deal.restaurantName,
+      restaurantSlug: deal.restaurantSlug,
+      citySlug: deal.citySlug,
       name: `[DEAL] ${deal.name}`,
       unitPrice: deal.dealPrice,
       quantity,
       variantName: deal.eventLabel ?? "Combo Offer",
-      addOns: dealSelectionsArray.map((sel) => ({ 
-        name: sel.name, 
-        price: 0 
-      })),
       specialInstructions: summaryText,
       imageUrl: deal.imageUrl ?? null,
       dealSelections: dealSelectionsArray, // Pass structured JSONB data
     });
 
-    toast.success(`${quantity}× "${deal.name}" added to cart!`);
+    if (!reportCartAddResult(result, `${quantity}× "${deal.name}" added to cart!`)) return;
     setDrawerOpen(false);
     setQuantity(1);
     setSelections({});

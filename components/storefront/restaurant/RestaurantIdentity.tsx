@@ -1,0 +1,204 @@
+"use client";
+
+import Image from "next/image";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, Clock3, Info, MapPin, Phone, Store } from "lucide-react";
+import { IconBrandFacebook, IconBrandInstagram, IconBrandTiktok, IconBrandWhatsapp, IconToolsKitchen2 } from "@tabler/icons-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
+  DrawerTrigger,
+} from "@/components/ui/drawer";
+import type { StorefrontCapabilities } from "@/lib/storefront/storefront-capabilities";
+
+type RestaurantIdentityProps = {
+  restaurant: Pick<
+    StorefrontCapabilities,
+    | "restaurantName" | "logoUrl" | "bannerUrl" | "headline" | "description" | "location"
+    | "latitude" | "longitude" | "phoneNumber" | "socialLinks"
+    | "acceptedPayments" | "isOpen" | "isPaused"
+  >;
+  tableName: string | null;
+  cityHref: string;
+};
+
+function safeExternalUrl(value: string | undefined, provider: string): string | null {
+  if (!value) return null;
+  const rawValue = value.trim();
+  if (!rawValue) return null;
+
+  if (provider === "whatsapp" && /^[+\d\s().-]+$/.test(rawValue)) {
+    const digits = rawValue.replace(/\D/g, "");
+    return digits.length >= 8 ? `https://wa.me/${digits}` : null;
+  }
+
+  const username = rawValue.match(/^@([\w.]{2,})$/);
+  if (username) {
+    const hosts: Record<string, string> = {
+      instagram: "instagram.com",
+      tiktok: "tiktok.com",
+      facebook: "facebook.com",
+    };
+    const host = hosts[provider];
+    if (host) return `https://${host}/${encodeURIComponent(username[1])}`;
+  }
+
+  const normalizedValue = /^https?:\/\//i.test(rawValue) ? rawValue : `https://${rawValue.replace(/^\/\//, "")}`;
+  try {
+    const url = new URL(normalizedValue);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname || url.username || url.password) return null;
+    return url.protocol === "https:" ? url.toString() : `https://${url.host}${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+function statusLabel(isOpen: boolean, isPaused: boolean): string {
+  if (isPaused) return "Paused";
+  return isOpen ? "Open" : "Closed";
+}
+
+function RestaurantInfoDrawer({ restaurant }: { restaurant: RestaurantIdentityProps["restaurant"] }) {
+  const location = restaurant.location?.trim();
+  const phone = restaurant.phoneNumber?.trim() || "";
+  const phoneHref = phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
+  const socials = [
+    { key: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp },
+    { key: "instagram", label: "Instagram", icon: IconBrandInstagram },
+    { key: "facebook", label: "Facebook", icon: IconBrandFacebook },
+    { key: "tiktok", label: "TikTok", icon: IconBrandTiktok },
+  ].flatMap(({ key, label, icon: Icon }) => {
+    const href = safeExternalUrl(restaurant.socialLinks[key], key);
+    return href ? [{ key, label, href, Icon }] : [];
+  });
+
+  return (
+    <DrawerContent className="max-h-[85svh] rounded-t-2xl px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+      <DrawerHeader className="px-0 text-left">
+        <DrawerTitle className="text-xl">About {restaurant.restaurantName}</DrawerTitle>
+        <DrawerDescription>Restaurant details and accepted payment methods.</DrawerDescription>
+      </DrawerHeader>
+      <div className="space-y-4 overflow-y-auto pb-2 text-sm">
+        {restaurant.description?.trim() ? <p className="whitespace-pre-line leading-6 text-foreground">{restaurant.description.trim()}</p> : null}
+        <Separator />
+        <section className="space-y-2">
+          <h3 className="font-semibold">Restaurant details</h3>
+          <p className="flex items-start gap-2 text-muted-foreground">
+            <IconToolsKitchen2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>{statusLabel(restaurant.isOpen, restaurant.isPaused)}</span>
+          </p>
+          {location ? <p className="flex items-start gap-2 text-muted-foreground"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><span>{location}</span></p> : null}
+          {phoneHref ? <a className="flex min-h-10 items-center gap-2 text-foreground underline-offset-4 hover:underline" href={phoneHref}><Phone className="size-4" aria-hidden="true" />{phone}</a> : null}
+          {socials.length ? <div className="flex flex-wrap gap-2">{socials.map(({ key, label, href, Icon }) => <Button key={key} asChild variant="outline" size="sm" className="h-10 rounded-lg"><a href={href} target="_blank" rel="noopener noreferrer"><Icon className="mr-2 size-4" aria-hidden="true" />{label}</a></Button>)}</div> : null}
+        </section>
+        {restaurant.acceptedPayments.length ? <>
+          <Separator />
+          <section className="space-y-2">
+            <h3 className="font-semibold">Accepted payments</h3>
+            <div className="flex flex-wrap gap-2">{restaurant.acceptedPayments.map((method) => <Badge key={method} variant="secondary" className="rounded-md px-2.5 py-1 font-medium">{method}</Badge>)}</div>
+          </section>
+        </> : null}
+      </div>
+    </DrawerContent>
+  );
+}
+
+export function RestaurantIdentity({ restaurant, tableName, cityHref }: RestaurantIdentityProps) {
+  const [canExpandDescription, setCanExpandDescription] = useState(false);
+  const descriptionRef = useRef<HTMLParagraphElement>(null);
+  const initial = Array.from(restaurant.restaurantName.trim())[0]?.toLocaleUpperCase() ?? "R";
+  const bannerUrl = restaurant.bannerUrl?.trim() || null;
+  const logoUrl = restaurant.logoUrl?.trim() || null;
+  const headline = restaurant.headline?.trim() || null;
+  const description = restaurant.description?.trim() || null;
+  const location = restaurant.location?.trim() || null;
+  const latitude = Number(restaurant.latitude);
+  const longitude = Number(restaurant.longitude);
+  const hasCoordinates = Number.isFinite(latitude) && Number.isFinite(longitude)
+    && latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+  const mapQuery = hasCoordinates ? `${latitude},${longitude}` : [restaurant.restaurantName, location].filter(Boolean).join(" ");
+  const mapHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
+  const phone = restaurant.phoneNumber?.trim() || "";
+  const phoneHref = phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
+  const socials = [
+    { key: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp },
+    { key: "instagram", label: "Instagram", icon: IconBrandInstagram },
+    { key: "facebook", label: "Facebook", icon: IconBrandFacebook },
+    { key: "tiktok", label: "TikTok", icon: IconBrandTiktok },
+  ].flatMap(({ key, label, icon: Icon }) => {
+    const href = safeExternalUrl(restaurant.socialLinks[key], key);
+    return href ? [{ key, label, href, Icon }] : [];
+  });
+
+  useEffect(() => {
+    const element = descriptionRef.current;
+    if (!element || !description) return;
+    const measure = () => setCanExpandDescription(element.scrollHeight > element.clientHeight + 1);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [description]);
+
+  const status = restaurant.isPaused
+    ? { label: "Paused", className: "border-amber-200 bg-amber-50 text-amber-950", Icon: Clock3 }
+    : restaurant.isOpen
+      ? { label: "Open", className: "border-emerald-200 bg-emerald-50 text-emerald-950", Icon: Store }
+      : { label: "Closed", className: "border-slate-200 bg-slate-50 text-slate-800", Icon: Store };
+
+  return (
+    <header className="bg-background">
+      <div className="relative aspect-[16/7] w-full overflow-hidden bg-muted sm:aspect-[16/6]">
+        {bannerUrl ? <Image src={bannerUrl} alt={`${restaurant.restaurantName} cover photo`} fill sizes="100vw" className="object-cover" preload /> : <div className="absolute inset-0 bg-muted" aria-hidden="true" />}
+        <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-3 p-3 sm:p-5">
+          <Button asChild variant="secondary" size="sm" className="h-9 rounded-lg border border-white/70 bg-background/90 px-2.5 shadow-none backdrop-blur-sm hover:bg-background">
+            <Link href={cityHref} aria-label="Back to restaurants"><ArrowLeft className="mr-1 size-4" aria-hidden="true" /><span>Back</span></Link>
+          </Button>
+          <Badge className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-none ${status.className}`}>
+            <status.Icon className="size-3.5" aria-hidden="true" />{status.label}
+          </Badge>
+        </div>
+      </div>
+
+      <div className="mx-auto max-w-6xl px-4 pb-5 sm:px-6 lg:px-8">
+        <div className="relative -mt-6 flex min-w-0 items-end gap-3 sm:-mt-6 sm:gap-4">
+          <div className="relative size-[76px] shrink-0 overflow-hidden rounded-xl border-4 border-background bg-background shadow-sm sm:size-20">
+            {logoUrl ? <Image src={logoUrl} alt={`${restaurant.restaurantName} logo`} fill sizes="80px" className="object-contain p-1.5" /> : <div className="flex size-full items-center justify-center bg-muted text-2xl font-semibold text-foreground" aria-hidden="true">{initial}</div>}
+          </div>
+          <div className="min-w-0 flex-1 pb-1">
+            <h1 className="line-clamp-2 break-words text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{restaurant.restaurantName}</h1>
+            {headline ? <p className="mt-1 line-clamp-2 text-sm leading-5 text-muted-foreground sm:text-base">{headline}</p> : null}
+          </div>
+          {tableName ? <Badge variant="secondary" className="mb-1 hidden max-w-36 truncate rounded-md sm:inline-flex">Table {tableName}</Badge> : null}
+        </div>
+
+        {location ? <a href={mapHref} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} location in Google Maps`} className="mt-3 flex w-fit min-h-10 max-w-full items-center gap-1.5 text-sm text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="line-clamp-2 min-w-0 break-words">{location}</span>
+        </a> : null}
+
+        {phoneHref || socials.length || restaurant.acceptedPayments.length > 0 ? <nav aria-label="Restaurant contact and social links" className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {phoneHref ? <Button asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={phoneHref} aria-label={`Call ${restaurant.restaurantName}`}><Phone className="mr-2 size-4" aria-hidden="true" />Call</a></Button> : null}
+          {socials.map(({ key, label, href, Icon }) => <Button key={key} asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} on ${label}`}><Icon className="mr-2 size-4" aria-hidden="true" />{label}</a></Button>)}
+          {restaurant.acceptedPayments.length > 0 ? <Drawer><DrawerTrigger asChild><Button type="button" variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><Info className="mr-2 size-4" aria-hidden="true" />More info</Button></DrawerTrigger><RestaurantInfoDrawer restaurant={restaurant} /></Drawer> : null}
+        </nav> : null}
+
+        {tableName ? <p className="mt-2 text-xs font-medium text-muted-foreground sm:hidden">Dine-in · Table {tableName}</p> : null}
+
+        {description ? <div className="mt-3 max-w-3xl">
+          <p ref={descriptionRef} className="line-clamp-3 whitespace-pre-line break-words text-sm leading-6 text-muted-foreground">{description}</p>
+          {canExpandDescription ? <Drawer>
+            <DrawerTrigger asChild><Button type="button" variant="link" className="mt-1 h-8 px-0 text-sm font-medium text-foreground">Read more</Button></DrawerTrigger>
+            <RestaurantInfoDrawer restaurant={restaurant} />
+          </Drawer> : null}
+        </div> : null}
+      </div>
+    </header>
+  );
+}

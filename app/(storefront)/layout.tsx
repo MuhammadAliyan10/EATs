@@ -19,10 +19,10 @@ export default async function StorefrontLayout({
       } as React.CSSProperties}
     >
       <Navbar />
-      <main className="flex-1">
+      <div className="flex-1">
         {children}
-      </main>
-      <FloatingBucket />
+      </div>
+      <FloatingBucket suppressOnRestaurantRoute />
     </div>
   );
 }

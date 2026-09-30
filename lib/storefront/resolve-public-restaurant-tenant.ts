@@ -1,0 +1,37 @@
+import "server-only";
+
+import { and, eq } from "drizzle-orm";
+import { db } from "@/database/db";
+import { restaurants } from "@/database/schema";
+
+export interface ResolvedPublicRestaurantTenant {
+  restaurantId: string;
+  citySlug: string;
+  restaurantSlug: string;
+  restaurantName: string;
+}
+
+/** Resolve the public route pair to an active restaurant's trusted database ID. */
+export async function resolvePublicRestaurantTenant(
+  citySlug: string,
+  restaurantSlug: string,
+): Promise<ResolvedPublicRestaurantTenant | null> {
+  if (!citySlug.trim() || !restaurantSlug.trim()) return null;
+
+  const [restaurant] = await db
+    .select({
+      restaurantId: restaurants.id,
+      citySlug: restaurants.citySlug,
+      restaurantSlug: restaurants.slug,
+      restaurantName: restaurants.name,
+    })
+    .from(restaurants)
+    .where(and(
+      eq(restaurants.citySlug, citySlug),
+      eq(restaurants.slug, restaurantSlug),
+      eq(restaurants.isActive, true),
+    ))
+    .limit(1);
+
+  return restaurant ?? null;
+}

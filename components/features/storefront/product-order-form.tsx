@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useCartStore } from "@/lib/store/cart-store";
 import { toast } from "sonner";
 import { STORE_CONSTANTS } from "@/lib/constants";
+import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 
 interface ProductOrderFormProps {
   item: any;
@@ -107,12 +108,17 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
     // 1. Add Main Item
     const selectedAddOnsData = selectedAddOns.map(id => {
       const a = addOns.find((addon: any) => addon.id === id);
-      return a ? { name: a.name, price: a.price } : null;
-    }).filter(Boolean) as { name: string; price: number }[];
+      return a ? { id: a.id, name: a.name, price: a.price } : null;
+    }).filter(Boolean) as { id: string; name: string; price: number }[];
 
-    addItemStore({
+    const result = addItemStore({
       menuItemId: item.id,
+      restaurantId: item.restaurantId,
+      restaurantName: item.restaurantName,
+      restaurantSlug: item.restaurantSlug,
+      citySlug: item.citySlug,
       name: item.name,
+      variantId: selectedVariant?.id,
       unitPrice: mainItemPrice,
       quantity,
       variantName: selectedVariant ? selectedVariant.name : undefined,
@@ -121,6 +127,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
       imageUrl: item.imageUrl ?? null,
     });
 
+    if (!reportCartAddResult(result, `${quantity} item(s) added to cart!`)) return;
     let addedCount = quantity;
 
     // 2. Add Global Cross-Sells
@@ -129,6 +136,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
         const qty = crossSellQuantities[crossItem.id] || 0;
         if (qty > 0) {
           let variantName: string | undefined = undefined;
+          let variantId: string | undefined = undefined;
           let unitPrice = Number(crossItem.basePrice) || 0;
 
           if (crossItem.variants?.length > 0) {
@@ -139,13 +147,19 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
             );
             if (variant) {
               variantName = variant.name;
+              variantId = variant.id;
               unitPrice = Number(variant.price) || 0;
             }
           }
 
           addItemStore({
             menuItemId: crossItem.id,
+            restaurantId: item.restaurantId,
+            restaurantName: item.restaurantName,
+            restaurantSlug: item.restaurantSlug,
+            citySlug: item.citySlug,
             name: crossItem.name,
+            variantId,
             unitPrice,
             quantity: qty,
             variantName,
@@ -157,7 +171,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
       });
     });
     
-    toast.success(`${addedCount} item(s) added to cart!`);
+    if (addedCount > quantity) toast.success(`${addedCount - quantity} add-on item(s) also added to cart.`);
     
     // Reset cross sells after adding
     setCrossSellQuantities({});

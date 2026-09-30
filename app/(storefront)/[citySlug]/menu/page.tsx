@@ -40,12 +40,14 @@ export default async function MenuPage({
       .filter(item => item.categoryId === cat.id)
       .map(item => ({
         id: String(item.id),
+        restaurantId: String(item.restaurant.id),
         name: String(item.name),
         description: String(item.description || ""),
         basePrice: Number(item.basePrice),
         imageUrl: String(item.imageUrl || ""),
         restaurantName: String(item.restaurant.name),
         restaurantSlug: String(item.restaurant.slug),
+        citySlug: String(item.restaurant.citySlug),
         isAvailable: Boolean(item.isAvailable ?? true),
         variants: item.variants ? item.variants.map((v: any) => ({
           id: String(v.id),

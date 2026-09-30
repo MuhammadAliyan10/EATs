@@ -1,18 +1,15 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useSyncExternalStore } from "react";
 import { useCartStore } from "@/lib/store/cart-store";
 import { ShoppingBag } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-export function FloatingCart({ onOpen, disabled }: { onOpen: () => void; disabled?: boolean }) {
-  const [mounted, setMounted] = useState(false);
-  const { getTotals } = useCartStore();
-  const { itemCount } = getTotals();
+const subscribeToNothing = () => () => {};
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+export function FloatingCart({ onOpen, disabled }: { onOpen: () => void; disabled?: boolean }) {
+  const mounted = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+  const itemCount = useCartStore((state) => state.getTotalItems());
 
   if (!mounted || itemCount === 0) return null;
 

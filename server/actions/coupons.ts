@@ -5,9 +5,9 @@ import { coupons, menuItems } from "@/database/schema";
 import { eq, and, inArray, desc, ilike, count } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { STORE_CONSTANTS } from "@/lib/constants";
 import { z } from "zod";
 import { getDatabaseErrorDetails } from "@/lib/db-error";
+import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 
 const couponInputFields = z.object({
   code: z.string().trim().min(2).max(50).regex(/^[A-Za-z0-9_-]+$/),
@@ -48,15 +48,17 @@ export interface CouponValidationResult {
  */
 export async function validateCoupon(
   code: string,
-  orderTotal: number
+  orderTotal: number,
+  route: { citySlug: string; restaurantSlug: string },
 ): Promise<CouponValidationResult> {
   try {
-    const restaurantId = STORE_CONSTANTS.RESTAURANT_ID;
-    if (!/^[A-Za-z0-9_-]{2,50}$/.test(code) || !Number.isSafeInteger(orderTotal) || orderTotal < 0 || !restaurantId) {
+    if (!/^[A-Za-z0-9_-]{2,50}$/.test(code) || !Number.isSafeInteger(orderTotal) || orderTotal < 0) {
       return { valid: false, message: "Invalid coupon code" };
     }
+    const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
+    if (!tenant) return { valid: false, message: "Invalid coupon code" };
     const coupon = await db.query.coupons.findFirst({
-      where: and(eq(coupons.code, code.toUpperCase().trim()), eq(coupons.restaurantId, restaurantId)),
+      where: and(eq(coupons.code, code.toUpperCase().trim()), eq(coupons.restaurantId, tenant.restaurantId)),
     });
 
     if (!coupon) return { valid: false, message: "Invalid coupon code" };

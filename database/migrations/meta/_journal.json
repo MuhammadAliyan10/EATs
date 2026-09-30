@@ -400,6 +400,20 @@
       "when": 1790702769398,
       "tag": "0056_overconfident_tigra",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1790705317282,
+      "tag": "0057_add_restaurant_pickup_feature",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1790705919446,
+      "tag": "0058_add_table_qr_token",
+      "breakpoints": true
     }
   ]
 }

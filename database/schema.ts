@@ -12,11 +12,13 @@ import {
   index,
   real,
   unique,
+  uniqueIndex,
   primaryKey,
   check,
   numeric,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { DEFAULT_RESTAURANT_FEATURES, type RestaurantFeatures } from "@/lib/restaurant-features";
 import { relations } from "drizzle-orm";
 import { DEFAULT_RBAC_MATRIX, type RBACMatrix } from "@/lib/auth/rbac";
 
@@ -60,13 +62,7 @@ export const restaurants = pgTable("restaurants", {
   socialLinks:            jsonb("social_links"),
   averageRating:          real("average_rating").default(0),
   reviewCount:            integer("review_count").default(0),
-  features:               jsonb("features").$type<{
-    whatsapp:  boolean;
-    qr:        boolean;
-    delivery:  boolean;
-    dineIn:    boolean;
-    onlineStore: boolean;
-  }>().default({ whatsapp: true, qr: true, delivery: true, dineIn: true, onlineStore: true }).notNull(),
+  features:               jsonb("features").$type<RestaurantFeatures>().default(DEFAULT_RESTAURANT_FEATURES).notNull(),
   paymentOptions:         jsonb("payment_options").$type<{
     cashOnDelivery: boolean;
     jazzCash: { enabled: boolean; accountTitle: string; accountNumber: string };
@@ -543,8 +539,10 @@ export const restaurantTables = pgTable("restaurant_tables", {
    *  outdoor shares hallType=general so it appears in the General Hall selector,
    *  but is visually labelled as OutDoor. */
   tableZone:    tableZoneEnum("table_zone").default("general").notNull(),
+  qrToken:      varchar("qr_token", { length: 43 }),
 }, (table) => ({
   tenantIdx:    index("restaurant_tables_tenant_idx").on(table.restaurantId),
+  qrTokenUnique: uniqueIndex("restaurant_tables_qr_token_unique").on(table.qrToken),
 }));
 
 // -----------------------------------------------------------------------------

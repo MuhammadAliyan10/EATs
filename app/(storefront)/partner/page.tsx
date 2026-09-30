@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
@@ -8,7 +7,7 @@ export const metadata: Metadata = {
 
 export default function PartnerLandingPage() {
   return (
-    <div className="min-h-[80vh] flex flex-col items-center justify-center text-center px-4 bg-zinc-50">
+    <main className="min-h-[80vh] flex flex-col items-center justify-center text-center px-4 bg-zinc-50">
       <div className="max-w-3xl space-y-8">
         <h1 className="text-5xl md:text-7xl font-black tracking-tighter text-zinc-900 leading-tight text-balance">
           Grow your restaurant with <span className="text-primary">Eats.</span>
@@ -22,6 +21,6 @@ export default function PartnerLandingPage() {
           </Button>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

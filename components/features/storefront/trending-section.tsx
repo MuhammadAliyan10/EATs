@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { MenuItemCard } from "./menu-item-card";
 import { ProductDetailDrawer } from "./product-detail-drawer";
 import { useCartStore } from "@/lib/store/cart-store";
-import { toast } from "sonner";
+import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
@@ -36,14 +36,18 @@ export function TrendingSection({ categories, title = "Bestsellers" }: TrendingS
   if (!displayItems.length) return null;
 
   const handleQuickAdd = (item: any) => {
-    addItem({
+    const result = addItem({
       menuItemId: item.id,
+      restaurantId: item.restaurantId,
+      restaurantName: item.restaurantName,
+      restaurantSlug: item.restaurantSlug,
+      citySlug: item.citySlug,
       name: item.name,
       unitPrice: Number(item.basePrice ?? item.price) || 0,
       quantity: 1,
       imageUrl: item.imageUrl ?? null,
     });
-    toast.success(`${item.name} added to cart!`);
+    reportCartAddResult(result, `${item.name} added to cart!`);
   };
 
   return (

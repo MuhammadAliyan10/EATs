@@ -13,6 +13,7 @@ export default async function GlobalLandingPage() {
 
   return (
     <div className="min-h-screen bg-zinc-50 flex flex-col font-sans selection:bg-primary/30">
+      <main>
       {/* Light Theme 40/60 Hero Section */}
       <section className="relative w-full min-h-screen flex items-center pt-20 overflow-hidden border-b border-zinc-200">
         <div className="absolute inset-0 z-0">
@@ -78,6 +79,7 @@ export default async function GlobalLandingPage() {
 
       {/* B2B Partner CTA */}
       <PartnerBanner />
+      </main>
 
       <Footer />
     </div>

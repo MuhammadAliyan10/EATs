@@ -1,22 +1,33 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Search, Receipt, MapPin, Globe, User, Home, Menu } from "lucide-react";
 import { IconBucket } from "@tabler/icons-react";
 import { useCartStore } from "@/lib/store/cart-store";
+import { usePathname } from "next/navigation";
+import { isRestaurantStorefrontPath } from "@/lib/storefront/is-restaurant-storefront-path";
 
 interface CityNavbarProps {
   citySlug: string;
 }
 
 export function CityNavbar({ citySlug }: CityNavbarProps) {
+  const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
+  const [isCartHydrated, setIsCartHydrated] = useState(false);
   const totalItems = useCartStore((state) => state.getTotalItems());
   const setCartOpen = useCartStore((state) => state.setCartOpen);
+
+  useEffect(() => {
+    const markCartHydrated = () => setIsCartHydrated(true);
+    if (useCartStore.persist.hasHydrated()) markCartHydrated();
+    return useCartStore.persist.onFinishHydration(markCartHydrated);
+  }, []);
+
+  if (isRestaurantStorefrontPath(pathname, citySlug)) return null;
 
   const formattedCity = citySlug.replace("-", " ");
   const eatsMatch = formattedCity.match(/^(.*?)(eats)$/i);
@@ -141,7 +152,7 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
           onClick={() => setCartOpen(true)}
         >
           <IconBucket size={26} stroke={2} />
-          {totalItems > 0 && (
+          {isCartHydrated && totalItems > 0 && (
             <span className="absolute -top-1 -right-1 h-5 w-5 rounded-full bg-primary text-[10px] font-bold text-primary-foreground flex items-center justify-center shadow-sm">
               {totalItems > 99 ? "99+" : totalItems}
             </span>

@@ -4,8 +4,8 @@ import { db } from "@/database/db";
 import { menuItems, categories, orders, restaurants } from "@/database/schema";
 import { eq, asc, and } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
-import { STORE_CONSTANTS } from "@/lib/constants";
 import { DEFAULT_PAYMENT_OPTIONS, paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
+import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 
 const defaultPublicPaymentOptions = paymentOptionsSchema.parse(DEFAULT_PAYMENT_OPTIONS);
 
@@ -25,11 +25,12 @@ const getCachedPublicStorefrontSettings = (restaurantId: string) => unstable_cac
   { revalidate: 3600, tags: [`restaurant-theme-${restaurantId}`, `public-payment-options-${restaurantId}`] },
 );
 
-export async function getPublicStorefrontSettings() {
-  const restaurantId = STORE_CONSTANTS.RESTAURANT_ID;
-  if (!restaurantId) return { themeColor: "#FF5733", paymentOptions: defaultPublicPaymentOptions };
+export async function getPublicStorefrontSettings(route?: { citySlug: string; restaurantSlug: string }) {
+  if (!route) return { themeColor: "#FF5733", paymentOptions: defaultPublicPaymentOptions };
   try {
-    return await getCachedPublicStorefrontSettings(restaurantId)();
+    const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
+    if (!tenant) return { themeColor: "#FF5733", paymentOptions: defaultPublicPaymentOptions };
+    return await getCachedPublicStorefrontSettings(tenant.restaurantId)();
   } catch (error) {
     console.error("Failed to load public storefront settings:", error);
     return { themeColor: "#FF5733", paymentOptions: defaultPublicPaymentOptions };
@@ -95,27 +96,6 @@ const getCachedMenu = (restaurantId: string) =>
 
 export async function getPublicMenu(restaurantId: string) {
   return getCachedMenu(restaurantId);
-}
-
-// ─── Restaurant by Slug ───────────────────────────────────────────────────────
-// Cached for 1 hour. Restaurants change rarely. Invalidate on admin edit.
-
-export async function getRestaurantBySlug(slug: string) {
-  return unstable_cache(
-    async () => {
-      try {
-        const restaurant = await db.query.restaurants.findFirst({
-          where: eq(restaurants.slug, slug),
-        });
-        return restaurant ?? null;
-      } catch (error) {
-        console.error("Error fetching restaurant by slug:", error);
-        return null;
-      }
-    },
-    [`restaurant-slug-${slug}`],
-    { tags: [`restaurant-slug-${slug}`, "restaurants"], revalidate: 3600 }
-  )();
 }
 
 // ─── City/Geo Data ────────────────────────────────────────────────────────────

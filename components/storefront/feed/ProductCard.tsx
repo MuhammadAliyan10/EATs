@@ -13,6 +13,9 @@ export interface ProductCardProps {
   price: number;
   imageUrl: string;
   restaurantName: string;
+  restaurantId: string;
+  restaurantSlug: string;
+  citySlug: string;
   restaurantLink?: string;
   isAvailable?: boolean;
   variants?: { id: string; name: string; price: number }[];
@@ -29,6 +32,9 @@ export function ProductCard({
   price,
   imageUrl,
   restaurantName,
+  restaurantId,
+  restaurantSlug,
+  citySlug,
   restaurantLink,
   isAvailable = true,
   variants,
@@ -44,6 +50,9 @@ export function ProductCard({
     price,
     imageUrl,
     restaurantName,
+    restaurantId,
+    restaurantSlug,
+    citySlug,
     categoryName,
     variants,
     addOns,

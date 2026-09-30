@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 
 const payoutAccountSchema = z.object({
   enabled: z.boolean(),
@@ -63,13 +64,7 @@ export const restaurantProfileSchema = z.object({
   maxDeliveryRadiusKm: z.string().trim().regex(/^\d{1,2}(\.\d)?$/).nullable().optional(),
   themeColor: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   paymentOptions: paymentOptionsSchema,
-  features: z.object({
-    qr: z.boolean(),
-    dineIn: z.boolean(),
-    delivery: z.boolean(),
-    whatsapp: z.boolean(),
-    onlineStore: z.boolean(),
-  }),
+  features: restaurantFeaturesSchema,
 });
 
 export type RestaurantProfileInput = z.infer<typeof restaurantProfileSchema>;

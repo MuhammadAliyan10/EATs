@@ -11,7 +11,9 @@ interface MenuItem {
   basePrice: number;
   imageUrl: string;
   restaurantName: string;
+  restaurantId: string;
   restaurantSlug: string;
+  citySlug: string;
   isAvailable: boolean;
   variants?: { id: string; name: string; price: number }[];
   addOns?: { id: string; name: string; price: number }[];
@@ -196,6 +198,9 @@ export function MenuClient({ citySlug, initialData }: MenuClientProps) {
                       price={item.basePrice}
                       imageUrl={item.imageUrl}
                       restaurantName={item.restaurantName}
+                      restaurantId={item.restaurantId}
+                      restaurantSlug={item.restaurantSlug}
+                      citySlug={item.citySlug}
                       restaurantLink={`/${citySlug}/${item.restaurantSlug}`}
                       isAvailable={item.isAvailable}
                       variants={item.variants}
@@ -243,6 +248,9 @@ export function MenuClient({ citySlug, initialData }: MenuClientProps) {
                             price={item.basePrice}
                             imageUrl={item.imageUrl}
                             restaurantName={item.restaurantName}
+                            restaurantId={item.restaurantId}
+                            restaurantSlug={item.restaurantSlug}
+                            citySlug={item.citySlug}
                             restaurantLink={`/${citySlug}/${item.restaurantSlug}`}
                             isAvailable={item.isAvailable}
                             variants={item.variants}

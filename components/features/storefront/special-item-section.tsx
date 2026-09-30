@@ -5,7 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { ProductDetailDrawer } from "./product-detail-drawer";
 import { useCartStore } from "@/lib/store/cart-store";
-import { toast } from "sonner";
+import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 import { Star, Flame, ShoppingBag, ChevronRight } from "lucide-react";
 
 interface SpecialItemSectionProps {
@@ -32,14 +32,18 @@ export function SpecialItemSection({ categories }: SpecialItemSectionProps) {
       setSelectedItem(specialItem);
       return;
     }
-    addItem({
+    const result = addItem({
       menuItemId: specialItem.id,
+      restaurantId: specialItem.restaurantId,
+      restaurantName: specialItem.restaurantName,
+      restaurantSlug: specialItem.restaurantSlug,
+      citySlug: specialItem.citySlug,
       name: specialItem.name,
       unitPrice: Number(specialItem.basePrice ?? specialItem.price) || 0,
       quantity: 1,
       imageUrl: specialItem.imageUrl ?? null,
     });
-    toast.success(`${specialItem.name} added to cart!`);
+    reportCartAddResult(result, `${specialItem.name} added to cart!`);
   };
 
   const price = specialItem.basePrice || specialItem.price || 0;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState, useSyncExternalStore } from "react";
 import { IconBucket } from "@tabler/icons-react";
 import { 
   Sheet, 
@@ -14,29 +14,59 @@ import { useCartStore } from "@/lib/store/cart-store";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
+import { toast } from "sonner";
+import { usePathname } from "next/navigation";
+import { isRestaurantStorefrontPath } from "@/lib/storefront/is-restaurant-storefront-path";
 
-export function FloatingBucket() {
-  const [mounted, setMounted] = useState(false);
+const subscribeToNothing = () => () => {};
+
+export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppressOnRestaurantRoute?: boolean }) {
+  const pathname = usePathname();
+  const mounted = useSyncExternalStore(subscribeToNothing, () => true, () => false);
+  const [hasOpenOverlay, setHasOpenOverlay] = useState(false);
   const items = useCartStore((state) => state.items);
   const getTotals = useCartStore((state) => state.getTotals);
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const removeItem = useCartStore((state) => state.removeItem);
   const isCartOpen = useCartStore((state) => state.isCartOpen);
   const setCartOpen = useCartStore((state) => state.setCartOpen);
+  const migrationNotice = useCartStore((state) => state.migrationNotice);
+  const dismissMigrationNotice = useCartStore((state) => state.dismissMigrationNotice);
+  const isRestaurantRoute = pathname.split("/").filter(Boolean).length === 2
+    && isRestaurantStorefrontPath(pathname, pathname.split("/").filter(Boolean)[0] ?? "");
 
   useEffect(() => {
-    setMounted(true);
+    if (!migrationNotice) return;
+    toast.warning("Your saved cart was reset because it could not be safely linked to one restaurant.");
+    dismissMigrationNotice();
+  }, [migrationNotice, dismissMigrationNotice]);
+
+  useEffect(() => {
+    const syncOverlayState = () => {
+      setHasOpenOverlay(Boolean(document.querySelector(
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+      )));
+    };
+    syncOverlayState();
+    const observer = new MutationObserver(syncOverlayState);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-state"],
+    });
+    return () => observer.disconnect();
   }, []);
 
-  if (!mounted) return null;
+  if (!mounted || (suppressOnRestaurantRoute && isRestaurantRoute)) return null;
 
   const { itemCount, totalPrice } = getTotals();
 
   return (
     <Sheet open={isCartOpen} onOpenChange={setCartOpen}>
       <SheetTrigger asChild>
-        {itemCount > 0 ? (
-          <button className="fixed bottom-[88px] right-4 z-[60] bg-primary text-primary-foreground w-14 h-14 rounded-full shadow-[0_4px_20px_rgb(0,0,0,0.2)] hover:scale-105 active:scale-95 transition-all flex items-center justify-center">
+        {itemCount > 0 && !hasOpenOverlay ? (
+          <button className={`fixed ${isRestaurantRoute ? "bottom-4" : "bottom-[88px]"} right-4 z-[60] bg-primary text-primary-foreground w-14 h-14 rounded-full shadow-[0_4px_20px_rgb(0,0,0,0.2)] hover:scale-105 active:scale-95 transition-all flex items-center justify-center`} aria-label={`Open cart with ${itemCount} ${itemCount === 1 ? "item" : "items"}`}>
             <IconBucket size={24} strokeWidth={2.2} />
             <span className="absolute -top-1 -right-1 bg-white text-primary text-[10px] font-black min-w-[20px] h-[20px] flex items-center justify-center rounded-full shadow-sm border border-primary">
               {itemCount}
@@ -60,7 +90,7 @@ export function FloatingBucket() {
             <div className="h-full flex flex-col items-center justify-center text-muted-foreground">
               <IconBucket size={48} className="opacity-20 mb-4" />
               <p className="font-medium">Your bucket is empty.</p>
-              <p className="text-sm opacity-70">Looks like you haven't added anything yet.</p>
+              <p className="text-sm opacity-70">Looks like you haven&apos;t added anything yet.</p>
             </div>
           ) : (
             <div className="flex flex-col gap-6">
