@@ -9,9 +9,13 @@ export default function RestaurantsLoading() {
           <Skeleton className="h-5 w-64 max-w-full" />
         </div>
       </div>
-      <div className="mx-auto w-full max-w-7xl space-y-3 px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
-        <div className="mb-5 grid grid-cols-[minmax(0,7fr)_minmax(7rem,3fr)] gap-3"><Skeleton className="h-11" /><Skeleton className="h-11" /></div>
-        {Array.from({ length: 5 }, (_, index) => <div key={index} className="flex items-center gap-4 rounded-2xl border bg-white p-4 sm:p-5"><Skeleton className="size-[76px] shrink-0 rounded-full sm:size-20" /><div className="flex-1 space-y-2"><Skeleton className="h-5 w-2/3" /><Skeleton className="h-4 w-1/3" /><Skeleton className="h-4 w-1/2" /></div></div>)}
+      <div className="mx-auto w-full max-w-7xl space-y-4 px-4 py-5 sm:px-6 sm:py-7 lg:px-8">
+        <Skeleton className="h-11 w-full rounded-xl" />
+        <Skeleton className="h-9 w-full rounded-full" />
+        <Skeleton className="h-8 w-2/3 rounded-full" />
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {Array.from({ length: 6 }, (_, index) => <div key={index} className="overflow-hidden rounded-2xl border bg-white"><Skeleton className="aspect-[16/8] w-full rounded-none" /><div className="space-y-3 p-4"><Skeleton className="h-6 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="h-4 w-full" /></div></div>)}
+        </div>
       </div>
     </div>
   );

@@ -94,7 +94,10 @@ export const restaurants = pgTable("restaurants", {
     layoutOrder: ["header", "orderInfo", "customerInfo", "items", "totals", "footer"],
   }),
   createdAt:              timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ({
+  cityActiveIdx: index("restaurants_city_active_idx").on(table.citySlug, table.isActive),
+  discoveryKeywordsGinIdx: index("restaurants_discovery_keywords_gin_idx").using("gin", table.discoveryKeywords),
+}));
 
 // -----------------------------------------------------------------------------
 // Enums

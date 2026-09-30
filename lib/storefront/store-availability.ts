@@ -13,6 +13,47 @@ export interface StoreAvailability {
 
 const availabilityKeys = ["is_store_open", "store_pause_until", "business_hours"] as const;
 
+export function resolveStoreAvailability(values: ReadonlyMap<string, string>, isActive: boolean, now = new Date()): StoreAvailability {
+  const pauseUntil = values.get("store_pause_until");
+  const isPaused = pauseUntil !== undefined && Number.isFinite(Date.parse(pauseUntil)) && Date.parse(pauseUntil) > now.getTime();
+  if (!isActive || values.get("is_store_open") === "false" || isPaused) return { isOpen: false, isPaused };
+  const hoursValue = values.get("business_hours");
+  if (hoursValue === undefined) return { isOpen: true, isPaused: false };
+  try {
+    const hours = businessHoursSchema.safeParse(JSON.parse(hoursValue));
+    return { isOpen: hours.success && isWithinBusinessHours(hours.data, now), isPaused: false };
+  } catch {
+    return { isOpen: false, isPaused: false };
+  }
+}
+
+export async function getBatchStoreAvailability(
+  restaurantRows: ReadonlyArray<{ id: string; isActive: boolean }>,
+  now = new Date(),
+): Promise<Map<string, StoreAvailability>> {
+  const result = new Map<string, StoreAvailability>();
+  if (restaurantRows.length === 0) return result;
+  const restaurantIds = restaurantRows.map(({ id }) => id);
+  try {
+    const settings = await db.select({ restaurantId: tenantSettings.restaurantId, key: tenantSettings.key, value: tenantSettings.value })
+      .from(tenantSettings)
+      .where(and(inArray(tenantSettings.restaurantId, restaurantIds), inArray(tenantSettings.key, [...availabilityKeys])));
+    const valuesByRestaurant = new Map<string, Map<string, string>>();
+    for (const setting of settings) {
+      const values = valuesByRestaurant.get(setting.restaurantId) ?? new Map<string, string>();
+      values.set(setting.key, setting.value);
+      valuesByRestaurant.set(setting.restaurantId, values);
+    }
+    for (const restaurant of restaurantRows) {
+      result.set(restaurant.id, resolveStoreAvailability(valuesByRestaurant.get(restaurant.id) ?? new Map(), restaurant.isActive, now));
+    }
+  } catch (error) {
+    console.error("Failed to get batch store availability:", error);
+    for (const restaurant of restaurantRows) result.set(restaurant.id, { isOpen: false, isPaused: false });
+  }
+  return result;
+}
+
 export function getCachedStoreAvailability(restaurantId: string, isActive: boolean) {
   return unstable_cache(
     async (): Promise<StoreAvailability> => {
@@ -23,26 +64,7 @@ export function getCachedStoreAvailability(restaurantId: string, isActive: boole
             eq(tenantSettings.restaurantId, restaurantId),
             inArray(tenantSettings.key, [...availabilityKeys]),
           ));
-        const values = new Map(settings.map(({ key, value }) => [key, value]));
-        const pauseUntil = values.get("store_pause_until");
-        const isPaused = pauseUntil !== undefined && Date.parse(pauseUntil) > Date.now();
-
-        if (values.get("is_store_open") === "false" || !isActive || isPaused) {
-          return { isOpen: false, isPaused };
-        }
-
-        const hoursValue = values.get("business_hours");
-        if (hoursValue === undefined) return { isOpen: true, isPaused: false };
-
-        try {
-          const hours = businessHoursSchema.safeParse(JSON.parse(hoursValue));
-          return {
-            isOpen: hours.success && isWithinBusinessHours(hours.data),
-            isPaused: false,
-          };
-        } catch {
-          return { isOpen: false, isPaused: false };
-        }
+        return resolveStoreAvailability(new Map(settings.map(({ key, value }) => [key, value])), isActive);
       } catch (error) {
         console.error("Failed to get store availability:", error);
         return { isOpen: false, isPaused: false };

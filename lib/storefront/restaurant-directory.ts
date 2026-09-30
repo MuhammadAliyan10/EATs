@@ -1,171 +1,231 @@
 import "server-only";
 
 import { unstable_cache } from "next/cache";
-import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/database/db";
-import { restaurants, tenantSettings } from "@/database/schema";
+import { menuItems, restaurants, reviews } from "@/database/schema";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
-import { businessHoursSchema, isWithinBusinessHours } from "@/lib/store-hours";
+import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 12;
+const CANDIDATE_BATCH_SIZE = 40;
+const MAX_BATCHES_PER_REQUEST = 5;
 
-export interface RestaurantDirectoryFilters {
-  delivery: boolean;
-  pickup: boolean;
-}
+export const restaurantDiscoveryInputSchema = z.object({
+  citySlug: z.string().trim().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  search: z.string().trim().max(80).default(""),
+  openNow: z.boolean().default(false),
+  delivery: z.boolean().default(false),
+  pickup: z.boolean().default(false),
+  dineIn: z.boolean().default(false),
+  sort: z.enum(["recommended", "nearest", "top-rated"]).default("recommended"),
+  latitude: z.number().finite().min(-90).max(90).optional(),
+  longitude: z.number().finite().min(-180).max(180).optional(),
+  cursor: z.number().int().min(0).max(1_000_000).default(0),
+}).superRefine((value, ctx) => {
+  if ((value.latitude === undefined) !== (value.longitude === undefined)) {
+    ctx.addIssue({ code: "custom", path: ["latitude"], message: "Both coordinates are required." });
+  }
+});
+export type RestaurantDiscoveryInput = z.infer<typeof restaurantDiscoveryInputSchema>;
 
 export interface PublicRestaurantListing {
   id: string;
   name: string;
   slug: string;
   citySlug: string;
+  bannerUrl: string | null;
   logoUrl: string | null;
+  headline: string | null;
   location: string | null;
-  phoneNumber: string | null;
+  latitude: number;
+  longitude: number;
   rating: number | null;
   reviewCount: number;
   deliveryEnabled: boolean;
   pickupEnabled: boolean;
-  keywords: string[];
+  dineInEnabled: boolean;
+  digitalMenuOnly: boolean;
+  distanceKm: number | null;
   isOpen: boolean;
   isPaused: boolean;
 }
 
 export interface RestaurantDirectoryPage {
   restaurants: PublicRestaurantListing[];
-  total: number;
-  page: number;
-  pageCount: number;
-  pageSize: number;
-  search: string;
-}
-
-interface RestaurantDirectoryRow {
-  id: string;
-  name: string;
-  slug: string;
-  citySlug: string;
-  logoUrl: string | null;
-  bannerUrl: string | null;
-  phoneNumber: string | null;
-  location: string | null;
-  averageRating: number | null;
-  reviewCount: number | null;
-  features: unknown;
-  discoveryKeywords: string[];
+  hasMore: boolean;
+  nextCursor: number | null;
+  scannedCount: number;
 }
 
 function escapeLikePattern(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
-async function getCachedRestaurants(citySlug: string, page: number, search: string, filters: RestaurantDirectoryFilters) {
-  const conditions = [eq(restaurants.citySlug, citySlug), eq(restaurants.isActive, true)];
-  if (search) {
-    const pattern = `%${escapeLikePattern(search)}%`;
+function distanceKm(latitude: number, longitude: number, targetLatitude: string, targetLongitude: string): number | null {
+  const lat = Number(targetLatitude);
+  const lng = Number(targetLongitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const deltaLatitude = radians(lat - latitude);
+  const deltaLongitude = radians(lng - longitude);
+  const a = Math.sin(deltaLatitude / 2) ** 2
+    + Math.cos(radians(latitude)) * Math.cos(radians(lat)) * Math.sin(deltaLongitude / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(Math.min(1, Math.max(0, a))), Math.sqrt(1 - Math.min(1, Math.max(0, a))));
+}
+
+function buildConditions(input: RestaurantDiscoveryInput) {
+  const conditions = [eq(restaurants.citySlug, input.citySlug), eq(restaurants.isActive, true)];
+  if (input.search) {
+    const pattern = `%${escapeLikePattern(input.search)}%`;
     conditions.push(or(
       ilike(restaurants.name, pattern),
+      ilike(sql`coalesce(${restaurants.headline}, '')`, pattern),
       ilike(sql`coalesce(${restaurants.location}, '')`, pattern),
       ilike(sql`array_to_string(${restaurants.discoveryKeywords}, ' ')`, pattern),
     )!);
   }
-  if (filters.delivery && filters.pickup) {
-    conditions.push(sql`(${restaurants.features}->>'delivery' = 'true' OR ${restaurants.features}->>'pickup' = 'true')`);
-  } else if (filters.delivery || filters.pickup) {
-    conditions.push(sql`(${restaurants.features}->>${filters.delivery ? "delivery" : "pickup"}) = 'true'`);
-  }
-  const where = and(...conditions);
-  const getPageRows = (pageNumber: number) => db.select({
+  if (input.delivery) conditions.push(sql`${restaurants.features}->>'delivery' = 'true'`);
+  if (input.pickup) conditions.push(sql`${restaurants.features}->>'pickup' = 'true'`);
+  if (input.dineIn) conditions.push(sql`${restaurants.features}->>'dineIn' = 'true'`);
+  // In expressions, PostgreSQL can treat an unqualified selected alias as an
+  // input column and report ambiguity. Always qualify aggregate columns by
+  // their joined relation name.
+  if (input.sort === "top-rated") conditions.push(sql`coalesce("restaurant_review_ratings"."rating", 0) > 0`);
+  return and(...conditions);
+}
+
+function buildRestaurantRatings(citySlug: string) {
+  return db.select({
+    restaurantId: menuItems.restaurantId,
+    rating: sql<number>`avg(${reviews.rating})::real`.as("rating"),
+    reviewCount: sql<number>`count(*)::int`.as("review_count"),
+  }).from(menuItems)
+    .innerJoin(reviews, eq(reviews.menuItemId, menuItems.id))
+    .where(sql`${menuItems.restaurantId} in (select ${restaurants.id} from ${restaurants} where ${restaurants.citySlug} = ${citySlug} and ${restaurants.isActive} = true)`)
+    .groupBy(menuItems.restaurantId)
+    .as("restaurant_review_ratings");
+}
+
+async function getCandidateBatch(input: RestaurantDiscoveryInput, cursor: number, limit: number) {
+  const ratingStats = buildRestaurantRatings(input.citySlug);
+  const where = buildConditions(input);
+  const latitude = input.latitude;
+  const longitude = input.longitude;
+  const distanceExpression = latitude !== undefined && longitude !== undefined
+    ? sql<number>`6371 * 2 * asin(sqrt(least(1, greatest(0,
+        power(sin(radians(${restaurants.latitude}::double precision - ${latitude}) / 2), 2)
+        + cos(radians(${latitude})) * cos(radians(${restaurants.latitude}::double precision))
+        * power(sin(radians(${restaurants.longitude}::double precision - ${longitude}) / 2), 2)
+      ))))`
+    : sql<number>`null`;
+  const orderBy = input.sort === "nearest" && latitude !== undefined && longitude !== undefined
+    ? [asc(distanceExpression), asc(restaurants.name), asc(restaurants.id)]
+    : [
+      desc(sql`coalesce("restaurant_review_ratings"."rating", 0)`),
+      desc(sql`coalesce("restaurant_review_ratings"."review_count", 0)`),
+      asc(restaurants.name),
+      asc(restaurants.id),
+    ];
+
+  const query = () => db.select({
     id: restaurants.id,
     name: restaurants.name,
     slug: restaurants.slug,
     citySlug: restaurants.citySlug,
-    logoUrl: restaurants.logoUrl,
     bannerUrl: restaurants.bannerUrl,
-    phoneNumber: restaurants.phoneNumber,
+    logoUrl: restaurants.logoUrl,
+    headline: restaurants.headline,
     location: restaurants.location,
-    averageRating: restaurants.averageRating,
-    reviewCount: restaurants.reviewCount,
+    latitude: restaurants.latitude,
+    longitude: restaurants.longitude,
+    maxDeliveryRadiusKm: restaurants.maxDeliveryRadiusKm,
+    rating: sql<number | null>`"restaurant_review_ratings"."rating"`,
+    reviewCount: sql<number>`"restaurant_review_ratings"."review_count"`,
     features: restaurants.features,
-    discoveryKeywords: restaurants.discoveryKeywords,
+    distanceKm: distanceExpression,
   }).from(restaurants)
+    .leftJoin(ratingStats, eq(ratingStats.restaurantId, restaurants.id))
     .where(where)
-    .orderBy(desc(sql`coalesce(${restaurants.averageRating}, 0)`), desc(sql`coalesce(${restaurants.reviewCount}, 0)`), asc(restaurants.name))
-    .limit(PAGE_SIZE)
-    .offset((pageNumber - 1) * PAGE_SIZE);
+    .orderBy(...orderBy)
+    .limit(limit)
+    .offset(cursor);
 
-  const [countRows, firstPageRows] = await Promise.all([
-    db.select({ total: sql<number>`count(*)::int` }).from(restaurants).where(where),
-    getPageRows(page),
-  ]);
-  const total = Number(countRows[0]?.total ?? 0);
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const safePage = Math.min(page, pageCount);
-  const rows: RestaurantDirectoryRow[] = safePage === page ? firstPageRows : await getPageRows(safePage);
-
-  return { rows, total, pageCount, page: safePage };
+  // Coordinate-specific results are not cached, so precise location never becomes cache-key data.
+  if (latitude !== undefined || input.openNow) return query();
+  const cachedQuery = unstable_cache(
+    query,
+    ["public-restaurant-discovery-v4", input.citySlug, input.search, String(input.delivery), String(input.pickup), String(input.dineIn), input.sort, String(cursor), String(limit)],
+    { revalidate: 45, tags: ["restaurants", `restaurants-city-${input.citySlug}`] },
+  );
+  return cachedQuery();
 }
 
-export async function getRestaurantDirectory(citySlug: string, requestedPage: number, search: string, filters: RestaurantDirectoryFilters): Promise<RestaurantDirectoryPage> {
-  const normalizedSearch = search.trim().slice(0, 80);
-  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
-  const getCachedPage = unstable_cache(
-    () => getCachedRestaurants(citySlug, page, normalizedSearch, filters),
-    ["public-restaurant-directory-v2", citySlug, String(page), normalizedSearch, String(filters.delivery), String(filters.pickup)],
-    { revalidate: 45, tags: ["restaurants", `restaurants-city-${citySlug}`] },
-  );
-  const result = await getCachedPage();
-  const ids = result.rows.map((restaurant) => restaurant.id);
-  const settings = ids.length
-    ? await db.select({ restaurantId: tenantSettings.restaurantId, key: tenantSettings.key, value: tenantSettings.value })
-      .from(tenantSettings)
-      .where(and(
-        inArray(tenantSettings.restaurantId, ids),
-        inArray(tenantSettings.key, ["is_store_open", "store_pause_until", "business_hours"]),
-      ))
-    : [];
-  const settingsByRestaurant = new Map<string, Map<string, string>>();
-  for (const setting of settings) {
-    const values = settingsByRestaurant.get(setting.restaurantId) ?? new Map<string, string>();
-    values.set(setting.key, setting.value);
-    settingsByRestaurant.set(setting.restaurantId, values);
+export async function getRestaurantDirectory(input: RestaurantDiscoveryInput): Promise<RestaurantDirectoryPage> {
+  const parsedInput = restaurantDiscoveryInputSchema.parse(input);
+  const result: PublicRestaurantListing[] = [];
+  let cursor = parsedInput.cursor;
+  let scannedCount = 0;
+  let hasMore = false;
+  const now = new Date();
+
+  for (let batchIndex = 0; batchIndex < MAX_BATCHES_PER_REQUEST && result.length < PAGE_SIZE; batchIndex += 1) {
+    const candidates = await getCandidateBatch(parsedInput, cursor, CANDIDATE_BATCH_SIZE);
+    if (candidates.length === 0) {
+      hasMore = false;
+      break;
+    }
+    const availability = await getBatchStoreAvailability(candidates.map(({ id }) => ({ id, isActive: true })), now);
+    const selected = candidates.flatMap((row, candidateIndex): Array<{ listing: PublicRestaurantListing; candidateIndex: number }> => {
+      const status = availability.get(row.id) ?? { isOpen: false, isPaused: false };
+      if (parsedInput.openNow && !status.isOpen) return [];
+      const features = restaurantFeaturesSchema.safeParse(row.features);
+      const normalizedFeatures = features.success ? features.data : null;
+      if (!normalizedFeatures) return [];
+      const distance = parsedInput.latitude !== undefined && parsedInput.longitude !== undefined
+        ? distanceKm(parsedInput.latitude, parsedInput.longitude, row.latitude, row.longitude)
+        : null;
+      if (parsedInput.delivery && parsedInput.latitude !== undefined && (distance === null || distance > Number(row.maxDeliveryRadiusKm))) return [];
+      return [{ listing: {
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        citySlug: row.citySlug,
+        bannerUrl: row.bannerUrl?.trim() || null,
+        logoUrl: row.logoUrl?.trim() || null,
+        headline: row.headline?.trim() || null,
+        location: row.location?.trim() || null,
+        latitude: Number(row.latitude),
+        longitude: Number(row.longitude),
+        rating: row.rating !== null && row.rating > 0 && Number(row.reviewCount) > 0 ? Number(row.rating) : null,
+        reviewCount: Number(row.reviewCount ?? 0),
+        deliveryEnabled: normalizedFeatures.delivery,
+        pickupEnabled: normalizedFeatures.pickup,
+        dineInEnabled: normalizedFeatures.dineIn,
+        digitalMenuOnly: !normalizedFeatures.onlineStore,
+        distanceKm: distance,
+        isOpen: status.isOpen,
+        isPaused: status.isPaused,
+      }, candidateIndex }];
+    });
+    if (parsedInput.sort === "recommended") selected.sort((first, second) => Number(second.listing.isOpen) - Number(first.listing.isOpen));
+    const remaining = PAGE_SIZE - result.length;
+    const selectedForPage = selected.slice(0, remaining);
+    result.push(...selectedForPage.map(({ listing }) => listing));
+    const consumedInBatch = selected.length > remaining && selectedForPage.length > 0
+      ? selectedForPage[selectedForPage.length - 1]!.candidateIndex + 1
+      : candidates.length;
+    cursor += consumedInBatch;
+    scannedCount += consumedInBatch;
+    hasMore = consumedInBatch < candidates.length || candidates.length === CANDIDATE_BATCH_SIZE;
+    if (!hasMore || result.length >= PAGE_SIZE) break;
   }
 
-  const now = new Date();
-  const listings = result.rows.map((restaurant): PublicRestaurantListing => {
-    const values = settingsByRestaurant.get(restaurant.id);
-    const pauseUntilValue = values?.get("store_pause_until");
-    const pauseUntil = pauseUntilValue ? Date.parse(pauseUntilValue) : Number.NaN;
-    const isPaused = Number.isFinite(pauseUntil) && pauseUntil > now.getTime();
-    let isOpen = !isPaused && values?.get("is_store_open") !== "false";
-    const hoursValue = values?.get("business_hours");
-    if (isOpen && hoursValue !== undefined) {
-      try {
-        const hours = businessHoursSchema.safeParse(JSON.parse(hoursValue));
-        isOpen = hours.success && isWithinBusinessHours(hours.data, now);
-      } catch {
-        isOpen = false;
-      }
-    }
-    const features = restaurantFeaturesSchema.safeParse(restaurant.features);
-    const parsedFeatures = features.success ? features.data : null;
-    return {
-      id: restaurant.id,
-      name: restaurant.name,
-      slug: restaurant.slug,
-      citySlug: restaurant.citySlug,
-      logoUrl: restaurant.logoUrl?.trim() || null,
-      location: restaurant.location,
-      phoneNumber: restaurant.phoneNumber?.trim() || null,
-      rating: restaurant.averageRating !== null && restaurant.averageRating > 0 ? restaurant.averageRating : null,
-      reviewCount: restaurant.reviewCount ?? 0,
-      deliveryEnabled: parsedFeatures?.delivery ?? false,
-      pickupEnabled: parsedFeatures?.pickup ?? false,
-      keywords: restaurant.discoveryKeywords,
-      isOpen,
-      isPaused,
-    };
-  });
-
-  return { restaurants: listings, total: result.total, page: result.page, pageCount: result.pageCount, pageSize: PAGE_SIZE, search: normalizedSearch };
+  return {
+    restaurants: result,
+    hasMore,
+    nextCursor: hasMore ? cursor : null,
+    scannedCount,
+  };
 }

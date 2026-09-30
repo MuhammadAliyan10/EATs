@@ -421,6 +421,13 @@
       "when": 1790765409266,
       "tag": "0059_restaurant_discovery_profile_assets",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1790768834946,
+      "tag": "0060_spicy_saracen",
+      "breakpoints": true
     }
   ]
 }

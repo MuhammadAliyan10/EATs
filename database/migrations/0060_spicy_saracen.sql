@@ -1,0 +1,2 @@
+CREATE INDEX "restaurants_city_active_idx" ON "restaurants" USING btree ("city_slug","is_active");--> statement-breakpoint
+CREATE INDEX "restaurants_discovery_keywords_gin_idx" ON "restaurants" USING gin ("discovery_keywords");
