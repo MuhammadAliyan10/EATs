@@ -1,27 +1,35 @@
-import React from "react";
+import type { Metadata } from "next";
+import { CityHomeDiscovery } from "@/components/storefront/home/CityHomeDiscovery";
+import { getCityHomeData, type CityHomeData } from "@/lib/storefront/city-home-data";
+import { getCityDealsPage } from "@/server/actions/city-deals";
+import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
+import type { CityMenuSmartFilters } from "@/lib/storefront/city-menu-types";
 
-export default async function CityPortalPage({
-  params,
-}: {
-  params: Promise<{ citySlug: string }>;
-}) {
+export const metadata: Metadata = {
+  title: "Eats | Find food near you",
+  description: "Discover popular food, local restaurant deals, and places to order in your city.",
+};
+
+const EMPTY_HOME: CityHomeData = { categories: [], popular: [], featured: [], restaurants: [] };
+const defaultSmartFilters: CityMenuSmartFilters = {
+  product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },
+  fulfillment: { delivery: false, pickup: false, dineIn: false },
+  availability: { openNow: false },
+  location: { nearMe: false },
+};
+
+export default async function CityPortalPage({ params }: { params: Promise<{ citySlug: string }> }) {
   const { citySlug } = await params;
-
-  return (
-    <div className="w-full min-h-screen bg-zinc-50 p-6 pb-32">
-      <h1 className="text-3xl font-bold text-zinc-900 mb-4">Welcome to {citySlug}</h1>
-      <p className="text-zinc-600">
-        This is a fresh, blank home page as requested. The top navbar and bottom navigation should now be clearly visible!
-      </p>
-
-      {/* Some dummy content to make the page scrollable so we can test the sticky navs */}
-      <div className="mt-10 space-y-4">
-        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => (
-          <div key={i} className="h-24 bg-white rounded-xl border border-zinc-200 shadow-sm flex items-center justify-center text-zinc-400">
-            Placeholder Card {i}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  const [discoveryResult, dealsResult] = await Promise.allSettled([
+    getCityHomeData(citySlug, null),
+    getCityDealsPage({ citySlug, search: "", types: [], smartFilters: defaultSmartFilters, cursor: null, limit: 6 }),
+  ]);
+  const data = discoveryResult.status === "fulfilled" ? discoveryResult.value : EMPTY_HOME;
+  const deals: CityDealSummary[] = dealsResult.status === "fulfilled" ? dealsResult.value.items.slice(0, 6) : [];
+  return <CityHomeDiscovery
+    data={data}
+    citySlug={citySlug}
+    deals={deals}
+    failed={{ discovery: discoveryResult.status === "rejected", deals: dealsResult.status === "rejected" }}
+  />;
 }

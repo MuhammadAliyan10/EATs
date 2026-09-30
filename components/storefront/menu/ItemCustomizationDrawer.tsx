@@ -41,8 +41,10 @@ export interface CustomizationProduct {
 
 interface ItemCustomizationDrawerProps {
   product: CustomizationProduct;
-  trigger: React.ReactNode;
+  trigger?: React.ReactNode;
   allowOrdering?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 function detailInput(product: CustomizationProduct) {
@@ -368,14 +370,17 @@ function ProductExperienceContent({
   </>;
 }
 
-export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true }: ItemCustomizationDrawerProps) {
-  const [isOpen, setIsOpen] = useState(false);
+export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true, open, onOpenChange }: ItemCustomizationDrawerProps) {
+  const [internalIsOpen, setInternalIsOpen] = useState(false);
+  const isControlled = open !== undefined;
+  const isOpen = open ?? internalIsOpen;
   const [activeProduct, setActiveProduct] = useState(product);
   const [session, setSession] = useState(0);
 
-  const handleOpenChange = (open: boolean) => {
-    setIsOpen(open);
-    if (open) setActiveProduct(product);
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!isControlled) setInternalIsOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+    if (nextOpen) setActiveProduct(product);
     else {
       setActiveProduct(product);
       setSession((current) => current + 1);
@@ -383,7 +388,7 @@ export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true
   };
 
   return <Drawer open={isOpen} onOpenChange={handleOpenChange} shouldScaleBackground={false}>
-    <DrawerTrigger asChild>{trigger}</DrawerTrigger>
+    {trigger ? <DrawerTrigger asChild>{trigger}</DrawerTrigger> : null}
     {isOpen ? <DrawerContent
       style={{ top: "10dvh", right: 0, bottom: 0, left: 0, height: "90dvh", maxHeight: "90dvh", minHeight: "90dvh", marginTop: 0 }}
       className="w-full max-w-none overflow-hidden rounded-t-2xl border-x border-t p-0 text-sm focus:outline-none [&>div:first-child]:hidden"
@@ -392,7 +397,7 @@ export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true
         key={`${activeProduct.id}-${session}`}
         product={activeProduct}
         allowOrdering={allowOrdering}
-        onClose={() => setIsOpen(false)}
+        onClose={() => handleOpenChange(false)}
         onSelectProduct={setActiveProduct}
       />
     </DrawerContent> : null}

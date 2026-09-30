@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowUpRight, Home, MapPinned, Utensils, ClipboardList } from "lucide-react";
+import { ArrowUpRight, Home, MapPinned, Utensils, ClipboardList, Tags } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SheetClose, SheetTitle } from "@/components/ui/sheet";
 
@@ -16,6 +16,7 @@ export function StorefrontSidebarContent({ citySlug, cityName }: StorefrontSideb
   const links = [
     { label: "Home", href: `/${citySlug}`, icon: Home },
     { label: "Browse menu", href: `/${citySlug}/menu`, icon: Utensils },
+    { label: "Deals", href: `/${citySlug}/deals`, icon: Tags },
     { label: "Track an order", href: `/${citySlug}/track`, icon: ClipboardList },
     { label: "Restaurants nearby", href: `/${citySlug}/restaurants`, icon: MapPinned },
   ];
@@ -32,7 +33,11 @@ export function StorefrontSidebarContent({ citySlug, cityName }: StorefrontSideb
 
       <nav aria-label="Storefront navigation" className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {links.map(({ label, href, icon: Icon }) => {
-          const isActive = pathname === href || pathname.startsWith(`${href}/`);
+          // The city home URL is a prefix of every storefront route, so it must
+          // match exactly. Other links can remain active on their nested pages.
+          const isActive = label === "Home"
+            ? pathname === href
+            : pathname === href || pathname.startsWith(`${href}/`);
 
           return (
             <SheetClose asChild key={href}>

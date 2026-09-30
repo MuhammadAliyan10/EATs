@@ -1,11 +1,10 @@
 import "server-only";
 
 import { unstable_cache } from "next/cache";
-import { and, asc, desc, eq, gte, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/database/db";
 import {
   categories,
-  deals,
   itemAddOns,
   itemVariants,
   menuItems,
@@ -21,7 +20,6 @@ import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 
 const PRODUCT_LIMIT = 12;
 const RESTAURANT_LIMIT = 10;
-const DEAL_LIMIT = 8;
 const CATEGORY_LIMIT = 8;
 const RECENT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -39,6 +37,8 @@ export interface CityHomeRestaurant {
   citySlug: string;
   imageUrl: string | null;
   location: string | null;
+  latitude: number | null;
+  longitude: number | null;
   rating: number | null;
   reviewCount: number;
   deliveryEnabled: boolean;
@@ -46,19 +46,6 @@ export interface CityHomeRestaurant {
   isOpen: boolean;
   isPaused: boolean;
   distanceKm: number | null;
-}
-
-export interface CityHomeDeal {
-  id: string;
-  name: string;
-  description: string | null;
-  imageUrl: string | null;
-  originalPrice: number;
-  dealPrice: number;
-  restaurantName: string;
-  restaurantSlug: string;
-  citySlug: string;
-  isOpen: boolean;
 }
 
 export interface CityHomeProduct {
@@ -78,11 +65,8 @@ export interface CityHomeProduct {
 export interface CityHomeData {
   categories: CityHomeCategory[];
   popular: CityHomeProduct[];
-  trending: CityHomeProduct[];
   featured: CityHomeProduct[];
-  deals: CityHomeDeal[];
   restaurants: CityHomeRestaurant[];
-  hero: { title: string; eyebrow: string; imageUrl: string; href: string } | null;
 }
 
 interface CityHomeBase extends CityHomeData {
@@ -120,29 +104,21 @@ function distanceOrder<T extends { distanceKm: number | null; canOrder?: boolean
 function omitRestaurantLocations({
   categories: homeCategories,
   popular,
-  trending,
   featured,
-  deals: homeDeals,
   restaurants: homeRestaurants,
-  hero,
 }: CityHomeBase): CityHomeData {
   return {
     categories: homeCategories,
     popular,
-    trending,
     featured,
-    deals: homeDeals,
     restaurants: homeRestaurants,
-    hero,
   };
 }
 
 async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
   const now = new Date();
   const recentCutoff = new Date(now.getTime() - RECENT_WINDOW_MS);
-  const weekCutoff = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-
-  const [restaurantRows, categoryRows, popularRows, trendingRows, featuredRows, dealRows] = await Promise.all([
+  const [restaurantRows, categoryRows, popularRows] = await Promise.all([
     db.select({
       id: restaurants.id,
       name: restaurants.name,
@@ -165,18 +141,18 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
     db.select({
       id: sql<string>`min(${categories.slug})`,
       name: sql<string>`min(${categories.name})`,
-      slug: sql<string>`min(${categories.slug})`,
+      slug: sql<string>`lower(regexp_replace(trim(${categories.name}), '[^a-zA-Z0-9]+', '-', 'g'))`,
       itemCount: sql<number>`count(${menuItems.id})::int`,
     }).from(categories)
       .innerJoin(restaurants, eq(restaurants.id, categories.restaurantId))
-      .innerJoin(menuItems, and(eq(menuItems.categoryId, categories.id), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false)))
+      .innerJoin(menuItems, and(eq(menuItems.categoryId, categories.id), eq(menuItems.restaurantId, categories.restaurantId), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false)))
       .where(and(eq(restaurants.citySlug, citySlug), eq(restaurants.isActive, true), eq(categories.isActive, true), eq(categories.isArchived, false)))
-      .groupBy(sql`lower(${categories.name})`)
+      .groupBy(sql`lower(regexp_replace(trim(${categories.name}), '[^a-zA-Z0-9]+', '-', 'g'))`)
       .orderBy(desc(sql`count(${menuItems.id})`), asc(sql`min(${categories.name})`))
       .limit(CATEGORY_LIMIT),
     getRankedItems(citySlug, recentCutoff, PRODUCT_LIMIT),
-    getRankedItems(citySlug, weekCutoff, PRODUCT_LIMIT),
-    db.select({
+  ]);
+  const featuredRows = popularRows.length ? [] : await db.select({
       id: menuItems.id,
       name: menuItems.name,
       description: menuItems.description,
@@ -194,42 +170,19 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       features: restaurants.features,
     }).from(menuItems)
       .innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId))
-      .innerJoin(categories, eq(categories.id, menuItems.categoryId))
+      .innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, menuItems.restaurantId)))
       .where(and(
         eq(restaurants.citySlug, citySlug), eq(restaurants.isActive, true),
         eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(menuItems.isFeatured, true),
         eq(categories.isActive, true), eq(categories.isArchived, false),
       ))
       .orderBy(desc(menuItems.updatedAt), asc(menuItems.name))
-      .limit(PRODUCT_LIMIT),
-    db.select({
-      id: deals.id,
-      name: deals.name,
-      description: deals.description,
-      imageUrl: deals.imageUrl,
-      originalPrice: deals.originalPrice,
-      dealPrice: deals.dealPrice,
-      restaurantName: restaurants.name,
-      restaurantSlug: restaurants.slug,
-      citySlug: restaurants.citySlug,
-      restaurantId: restaurants.id,
-    }).from(deals)
-      .innerJoin(restaurants, eq(restaurants.id, deals.restaurantId))
-      .where(and(
-        eq(restaurants.citySlug, citySlug), eq(restaurants.isActive, true),
-        eq(deals.isActive, true), eq(deals.isArchived, false),
-        or(sql`${deals.validFrom} is null`, sql`${deals.validFrom} <= ${now}`),
-        or(sql`${deals.validUntil} is null`, sql`${deals.validUntil} >= ${now}`),
-      ))
-      .orderBy(asc(deals.dealPrice), desc(deals.createdAt))
-      .limit(DEAL_LIMIT),
-  ]);
+      .limit(PRODUCT_LIMIT);
 
-  const productRows = [...popularRows, ...trendingRows, ...featuredRows];
+  const productRows = [...popularRows, ...featuredRows];
   const restaurantIds = [...new Set([
     ...restaurantRows.map((row) => row.id),
     ...productRows.map((row) => row.restaurantId),
-    ...dealRows.map((row) => row.restaurantId),
   ])];
   const itemIds = [...new Set(productRows.map((row) => row.id))];
   const [settings, variants, addOns, ratings] = await Promise.all([
@@ -308,13 +261,7 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
 
   const popularityMap = new Map<string, number>();
   for (const row of popularRows) popularityMap.set(row.id, row.orderCount);
-  const trendingMap = new Map<string, number>();
-  for (const row of trendingRows) trendingMap.set(row.id, row.orderCount);
-
   const popular = distanceOrder(popularRows.map((row) => mapProduct(row, row.orderCount)));
-  const trending = distanceOrder(trendingRows
-    .filter((row) => (trendingMap.get(row.id) ?? 0) > 0)
-    .map((row) => mapProduct(row, row.orderCount)));
   const featured = distanceOrder(featuredRows.map((row) => mapProduct(row, popularityMap.get(row.id) ?? 0)));
 
   const mappedRestaurants = distanceOrder(restaurantRows.map((row) => {
@@ -328,6 +275,8 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       citySlug: row.citySlug,
       imageUrl: row.bannerUrl?.trim() || row.logoUrl,
       location: row.location,
+      latitude: row.latitude !== null && Number.isFinite(Number(row.latitude)) ? Number(row.latitude) : null,
+      longitude: row.longitude !== null && Number.isFinite(Number(row.longitude)) ? Number(row.longitude) : null,
       rating: row.averageRating && row.averageRating > 0 ? row.averageRating : null,
       reviewCount: row.reviewCount ?? 0,
       deliveryEnabled: features?.delivery ?? false,
@@ -337,46 +286,11 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       distanceKm: null,
     };
   }));
-  const mappedDeals = dealRows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    imageUrl: row.imageUrl,
-    originalPrice: row.originalPrice,
-    dealPrice: row.dealPrice,
-    restaurantName: row.restaurantName,
-    restaurantSlug: row.restaurantSlug,
-    citySlug: row.citySlug,
-    isOpen: availability(row.restaurantId).isOpen,
-  }));
-
-  const heroDeal = mappedDeals.find((deal) => deal.imageUrl && deal.isOpen);
-  const heroProduct = featured.find((product) => product.item.imageUrl && product.canOrder);
-  let hero: CityHomeData["hero"] = null;
-  if (heroDeal?.imageUrl) {
-    hero = {
-      title: heroDeal.name,
-      eyebrow: "TODAY’S DEAL",
-      imageUrl: heroDeal.imageUrl,
-      href: `/${heroDeal.citySlug}/${heroDeal.restaurantSlug}`,
-    };
-  } else if (heroProduct?.item.imageUrl) {
-    hero = {
-      title: heroProduct.item.name,
-      eyebrow: "FEATURED PICK",
-      imageUrl: heroProduct.item.imageUrl,
-      href: `/${heroProduct.restaurant.citySlug}/${heroProduct.restaurant.restaurantSlug}`,
-    };
-  }
-
   return {
     categories: categoryRows.map((row) => ({ ...row, itemCount: Number(row.itemCount) })),
     popular,
-    trending,
     featured,
-    deals: mappedDeals,
     restaurants: mappedRestaurants,
-    hero,
     restaurantLocations: [...new Map([
       ...restaurantRows.map((row) => [row.id, { restaurantId: row.id, latitude: String(row.latitude), longitude: String(row.longitude) }] as const),
       ...productRows.map((row) => [row.restaurantId, { restaurantId: row.restaurantId, latitude: String(row.latitude), longitude: String(row.longitude) }] as const),
@@ -406,7 +320,7 @@ async function getRankedItems(citySlug: string, cutoff: Date, limit: number) {
     .innerJoin(orders, eq(orders.id, orderItems.orderId))
     .innerJoin(menuItems, eq(menuItems.id, orderItems.menuItemId))
     .innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId))
-    .innerJoin(categories, eq(categories.id, menuItems.categoryId))
+    .innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, menuItems.restaurantId)))
     .where(and(
       eq(restaurants.citySlug, citySlug), eq(restaurants.isActive, true),
       eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false),
@@ -442,7 +356,6 @@ export async function getCityHomeData(citySlug: string, coordinates: Coordinates
   return {
     ...omitRestaurantLocations(data),
     popular: sortProducts(data.popular),
-    trending: sortProducts(data.trending),
     featured: sortProducts(data.featured),
     restaurants: distanceOrder(restaurantsWithDistance),
   };

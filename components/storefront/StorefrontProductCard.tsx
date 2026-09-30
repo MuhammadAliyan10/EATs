@@ -14,6 +14,7 @@ export type StorefrontProductCardProps = {
   showRestaurantName?: boolean;
   canOrder?: boolean;
   variant?: "menu" | "rail" | "catalog";
+  priority?: boolean;
 };
 
 /** Shared customer-facing product card for restaurant menus and future discovery grids. */
@@ -24,6 +25,7 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
     categoryName,
     showRestaurantName = true,
     canOrder = true,
+    priority = false,
   } = props;
   const product: CustomizationProduct = {
     id: item.id,
@@ -51,10 +53,10 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
       trigger={(
         <button type="button" aria-label={`View ${item.name} from ${restaurant.restaurantName}`} className="group block min-w-0 w-full self-start overflow-hidden rounded-xs border border-border/70 bg-card text-left outline-none transition-colors hover:border-border focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
           <span className="relative block aspect-[16/10] w-full overflow-hidden bg-muted">
-            {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill sizes="(max-width: 639px) 46vw, (max-width: 1023px) 30vw, 23vw" className="object-cover transition-transform duration-300 group-hover:scale-[1.02]" /> : <span className="flex size-full items-center justify-center text-muted-foreground" aria-hidden="true"><Utensils className="size-8" /></span>}
+            {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill preload={priority} sizes="(max-width: 639px) 46vw, (max-width: 1023px) 30vw, 23vw" className="object-cover transition-transform duration-300 group-hover:scale-[1.02]" /> : <span className="flex size-full items-center justify-center text-muted-foreground" aria-hidden="true"><Utensils className="size-8" /></span>}
           </span>
           <span className="flex min-w-0 flex-col p-2.5 sm:p-3">
-            <span className="line-clamp-2 text-sm font-semibold leading-[18px] text-foreground">{item.name}</span>
+            <span className="truncate text-sm font-semibold leading-[18px] text-foreground" title={item.name}>{item.name}</span>
             {showRestaurantName ? <span className="mt-0.5 truncate text-xs leading-4 text-muted-foreground underline decoration-muted-foreground/50 underline-offset-2">{restaurant.restaurantName}</span> : null}
             <span className="mt-2 flex min-h-7 items-center justify-between gap-2">
               <span className={`inline-flex min-h-6 items-center gap-1 rounded-full px-2 text-xs font-semibold ${ratingTone}`} aria-label={hasRating ? `${ratingText} out of 5, ${item.reviewCount} reviews` : "No reviews yet, rating 0"}>

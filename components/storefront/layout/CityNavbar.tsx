@@ -36,12 +36,12 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
   const cityName = cityPrefix.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
   return (
-    <header className="sticky top-0 z-50 grid h-14 w-full grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center border-b border-border/50 bg-background/90 px-4 backdrop-blur-md md:h-16">
+    <header className="sticky top-0 z-50 grid h-16 w-full grid-cols-[2.75rem_minmax(0,1fr)_2.75rem] items-center border-b border-border/50 bg-card/95 px-4 shadow-sm backdrop-blur-md md:h-[4.5rem]">
       {/* Left: Sidebar Trigger */}
       <Sheet open={isOpen} onOpenChange={setIsOpen}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Open navigation" className="size-11 shrink-0 text-black hover:bg-muted hover:text-black">
-            <Menu className="size-5" strokeWidth={2} aria-hidden="true" />
+          <Button variant="ghost" size="icon" aria-label="Open navigation" className="size-11 shrink-0 text-primary hover:bg-primary/10 hover:text-primary">
+            <Menu className="size-6 text-black" stroke="currentColor" strokeWidth={2} aria-hidden="true" />
             <span className="sr-only">Open menu</span>
           </Button>
         </SheetTrigger>
@@ -67,10 +67,11 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
         <Button 
           variant="ghost" 
           size="icon" 
-          className="relative size-11 shrink-0 text-black hover:bg-muted hover:text-black"
+          aria-label="Open bucket"
+          className="relative size-11 shrink-0 text-primary hover:bg-primary/10 hover:text-primary"
           onClick={() => setCartOpen(true)}
         >
-          <IconBucket size={30} stroke={2} aria-hidden="true" />
+          <IconBucket className="size-6 text-black" color="currentColor" stroke={2} aria-hidden="true" />
           {isCartHydrated && totalItems > 0 && (
             <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border border-primary/20 bg-background px-1 text-[10px] font-bold text-primary shadow-sm">
               {totalItems > 99 ? "99+" : totalItems}

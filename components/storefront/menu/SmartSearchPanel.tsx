@@ -45,6 +45,7 @@ function SmartSearchFields({
   sort,
   setSort,
   options,
+  showSort = true,
   citySlug,
   locationMessage,
   setLocationMessage,
@@ -54,6 +55,7 @@ function SmartSearchFields({
   sort: CityMenuSort;
   setSort: (sort: CityMenuSort) => void;
   options: CityMenuSmartOptions;
+  showSort?: boolean;
   citySlug: string;
   locationMessage: string | null;
   setLocationMessage: (message: string | null) => void;
@@ -104,7 +106,7 @@ function SmartSearchFields({
   ];
 
   return <div className="space-y-5 px-4 py-4 sm:px-5">
-    <fieldset className="space-y-2">
+    {showSort ? <fieldset className="space-y-2">
       <legend className="mb-1 text-sm font-bold">Sort results</legend>
       <RadioGroup value={sort} onValueChange={(value) => setSort(value === "top-rated" ? "top-rated" : "recommended")} className="grid grid-cols-2 gap-2">
         <label htmlFor="city-menu-sort-recommended" className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-border/70 px-3 text-sm hover:bg-muted/60">
@@ -114,9 +116,9 @@ function SmartSearchFields({
           <RadioGroupItem id="city-menu-sort-top-rated" value="top-rated" /><Star className="size-4 text-amber-500" aria-hidden="true" /><span>Top rated</span>
         </label>
       </RadioGroup>
-    </fieldset>
+    </fieldset> : null}
 
-    <Separator />
+    {showSort ? <Separator /> : null}
 
     {productOptions.some(({ key }) => options[key]) ? <fieldset className="space-y-2">
       <legend className="mb-1 text-sm font-bold">What are you in the mood for?</legend>
@@ -165,6 +167,7 @@ export function SmartSearchPanel({
   activeFilters,
   activeSort,
   options,
+  showSort = true,
   activeCount,
   onApply,
 }: {
@@ -172,6 +175,7 @@ export function SmartSearchPanel({
   activeFilters: CityMenuSmartFilters;
   activeSort: CityMenuSort;
   options: CityMenuSmartOptions;
+  showSort?: boolean;
   activeCount: number;
   onApply: (filters: CityMenuSmartFilters, sort: CityMenuSort) => void;
 }) {
@@ -216,7 +220,7 @@ export function SmartSearchPanel({
   const trigger = <Button type="button" variant={activeCount > 0 ? "default" : "outline"} className={`h-10 shrink-0 rounded-full px-3 ${activeCount > 0 ? "text-white hover:text-white" : ""}`} aria-label="Open Smart Search filters">
     <Filter className="size-4" /><span>Smart Search</span>{activeCount > 0 ? <Badge variant="secondary" className="ml-0.5 h-5 min-w-5 justify-center rounded-full px-1 text-[10px]">{activeCount}</Badge> : null}
   </Button>;
-  const fields = <SmartSearchFields filters={draft} setFilters={setDraft} sort={draftSort} setSort={setDraftSort} options={options} citySlug={citySlug} locationMessage={locationMessage} setLocationMessage={setLocationMessage} />;
+  const fields = <SmartSearchFields filters={draft} setFilters={setDraft} sort={draftSort} setSort={setDraftSort} options={options} citySlug={citySlug} locationMessage={locationMessage} setLocationMessage={setLocationMessage} showSort={showSort} />;
   const footer = <div className="flex gap-2 border-t border-border/60 p-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
     <Button type="button" variant="outline" className="flex-1 rounded-full" onClick={resetDraft}>Reset</Button>
     <Button type="button" className="flex-1 rounded-full" onClick={applyDraft}>Show results</Button>
