@@ -5,10 +5,18 @@ import { getCityDealsPage } from "@/server/actions/city-deals";
 import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import type { CityMenuSmartFilters } from "@/lib/storefront/city-menu-types";
 
-export const metadata: Metadata = {
-  title: "Eats | Find food near you",
-  description: "Discover popular food, local restaurant deals, and places to order in your city.",
-};
+export async function generateMetadata({ params }: { params: Promise<{ citySlug: string }> }): Promise<Metadata> {
+  const { citySlug } = await params;
+  const cityName = citySlug.replace(/eats$/i, "").replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()).trim();
+  const title = `Food, Restaurants & Deals in ${cityName} | Eats`;
+  const description = `Discover popular food, local restaurant menus, and current deals in ${cityName}. Browse Eats and find your next meal.`;
+  return {
+    title,
+    description,
+    alternates: { canonical: `/${encodeURIComponent(citySlug)}` },
+    openGraph: { title, description, url: `/${encodeURIComponent(citySlug)}`, siteName: "Eats", type: "website" },
+  };
+}
 
 const EMPTY_HOME: CityHomeData = { categories: [], popular: [], featured: [], restaurants: [] };
 const defaultSmartFilters: CityMenuSmartFilters = {

@@ -2,13 +2,21 @@ import type { Metadata } from "next";
 import { RestaurantDirectoryClient } from "@/components/storefront/directory/RestaurantDirectoryClient";
 import { getRestaurantDirectory } from "@/lib/storefront/restaurant-directory";
 
-export const metadata: Metadata = {
-  title: "Restaurants",
-  description: "Browse active restaurants and find your next meal.",
-};
-
 function formatCityName(citySlug: string): string {
   return citySlug.replace(/eats$/i, "").replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()).trim();
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ citySlug: string }> }): Promise<Metadata> {
+  const { citySlug } = await params;
+  const cityName = formatCityName(citySlug);
+  const title = `Restaurants in ${cityName} | Eats`;
+  const description = `Browse restaurants in ${cityName}. Compare menus, check delivery options, and find your next meal with Eats.`;
+  return {
+    title,
+    description,
+    alternates: { canonical: `/${encodeURIComponent(citySlug)}/restaurants` },
+    openGraph: { title, description, url: `/${encodeURIComponent(citySlug)}/restaurants`, siteName: "Eats", type: "website" },
+  };
 }
 
 function parseCursor(value: string | string[] | undefined): number {

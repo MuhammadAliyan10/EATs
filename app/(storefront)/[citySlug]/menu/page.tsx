@@ -1,8 +1,22 @@
+import type { Metadata } from "next";
 import { MenuClient } from "@/components/storefront/menu/MenuClient";
 import { getCityMenuPage, getCityMenuSmartOptions, getCityMenuTags } from "@/server/actions/city-menu";
 import { CITY_MENU_PAGE_SIZE, type CityMenuSort } from "@/lib/storefront/city-menu-types";
 
 type SearchParams = Record<string, string | string[] | undefined>;
+
+export async function generateMetadata({ params }: { params: Promise<{ citySlug: string }> }): Promise<Metadata> {
+  const { citySlug } = await params;
+  const cityName = citySlug.replace(/eats$/i, "").replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()).trim();
+  const title = `Food Menu in ${cityName} | Eats`;
+  const description = `Explore dishes and restaurant menus in ${cityName}. Find local favorites, compare options, and order with Eats.`;
+  return {
+    title,
+    description,
+    alternates: { canonical: `/${encodeURIComponent(citySlug)}/menu` },
+    openGraph: { title, description, url: `/${encodeURIComponent(citySlug)}/menu`, siteName: "Eats", type: "website" },
+  };
+}
 
 function first(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;

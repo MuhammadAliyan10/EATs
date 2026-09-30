@@ -2,13 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { LogOut, Settings, Sun, Moon, Monitor } from "lucide-react";
 import { useTheme } from "next-themes";
 import { adminNavConfig } from "@/config/admin-nav";
 import { useTenant } from "@/components/providers/tenant-provider";
 import { logoutAdmin } from "@/server/actions/auth";
+import { EatsBrand } from "@/components/branding/EatsBrand";
 import { getLiveOrders } from "@/server/actions/live-orders";
 import { useQuery } from "@tanstack/react-query";
 import type { SessionPayload } from "@/lib/auth/session";
@@ -105,21 +105,12 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
         <SidebarMenu>
           <SidebarMenuItem>
             <Link href="/admin/dashboard" className="flex items-center justify-center gap-0.5 transition-opacity hover:opacity-90">
-              {state === "collapsed" ? (
-                <Image 
-                  src="/Eats/Logo.png" 
-                  alt={`${session?.role !== "super-admin" && session?.restaurantName ? session.restaurantName : "Tenant"} Logo`} 
-                  width={32} 
-                  height={32} 
-                  className="w-8 h-8 rounded object-contain"
-                  priority
-                />
-              ) : (
-                <span className="font-heading font-black text-xl tracking-tight text-sidebar-foreground truncate max-w-[160px]">
-                  {session?.role !== "super-admin" && session?.restaurantName ? session.restaurantName : "Tenant Dashboard"}
-                  <span className="text-primary">.</span>
-                </span>
-              )}
+              <EatsBrand
+                compact={state === "collapsed"}
+                priority
+                markSize={state === "collapsed" ? 32 : 28}
+                className={state === "collapsed" ? "justify-center" : ""}
+              />
             </Link>
           </SidebarMenuItem>
         </SidebarMenu>

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { ArrowUpRight, Home, MapPinned, Utensils, ClipboardList, Tags } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SheetClose, SheetTitle } from "@/components/ui/sheet";
+import { EatsBrand } from "@/components/branding/EatsBrand";
 
 interface StorefrontSidebarContentProps {
   citySlug: string;
@@ -25,7 +26,7 @@ export function StorefrontSidebarContent({ citySlug, cityName }: StorefrontSideb
     <div className="flex h-full min-h-0 flex-col">
       <div className="border-b border-border/70 bg-muted/30 px-5 pb-5 pt-7">
         <SheetTitle className="flex items-center gap-2 text-left">
-          <span className="font-signature text-4xl font-normal text-primary">Eats</span>
+          <EatsBrand markSize={32} />
           <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{cityName}</span>
         </SheetTitle>
         <p className="mt-2 text-sm text-muted-foreground">Find food and manage your orders.</p>

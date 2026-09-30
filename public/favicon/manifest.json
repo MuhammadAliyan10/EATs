@@ -1,0 +1,22 @@
+{
+  "name": "Eats",
+  "short_name": "Eats",
+  "icons": [
+    {
+      "src": "/favicon/web-app-manifest-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/favicon/web-app-manifest-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "theme_color": "#ff5733",
+  "background_color": "#ffffff",
+  "display": "standalone",
+  "description": "Discover local restaurants, food, and deals with Eats."
+}

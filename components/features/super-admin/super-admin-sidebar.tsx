@@ -2,11 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { LogOut, Settings, Sun, Moon, Monitor, LayoutDashboard, Store, Wallet, Globe, Layers, Users, ChevronRight, TrendingUp, Activity } from "lucide-react";
 import { useTheme } from "next-themes";
 import { logoutAdmin } from "@/server/actions/auth";
+import { EatsBrand } from "@/components/branding/EatsBrand";
 import type { SessionPayload } from "@/lib/auth/session";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
@@ -152,14 +152,7 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
         <SidebarMenu>
           <SidebarMenuItem>
             <Link href="/super-admin" className="flex items-center justify-center gap-0.5 transition-opacity hover:opacity-90">
-              {state === "collapsed" ? (
-                <Image src="/SuperAdminLogo.png" alt="EATs Logo" width={32} height={32} className="object-contain" />
-              ) : (
-                <span className="font-heading font-black text-xl tracking-tight text-sidebar-foreground flex items-center gap-2">
-                  <Image src="/SuperAdminLogo.png" alt="EATs Logo" width={24} height={24} className="object-contain" />
-                  EATs<span className="text-primary">.</span>
-                </span>
-              )}
+              <EatsBrand compact={state === "collapsed"} priority markSize={state === "collapsed" ? 32 : 28} />
             </Link>
           </SidebarMenuItem>
         </SidebarMenu>

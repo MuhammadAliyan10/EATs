@@ -37,21 +37,20 @@ const styleScript = Style_Script({
 // SEO — Root Metadata
 // ─────────────────────────────────────────────
 export const metadata: Metadata = {
-  metadataBase: new URL("https://eatspk.vercel.app/"),
+  metadataBase: new URL("https://eatspk.com/"),
   title: {
-    default: "Eats | Premium Fast Food",
+    default: "Eats | Discover Local Restaurants, Food & Deals",
     template: "%s | Eats",
   },
   description:
-    "Order burgers, pizza, wings, rolls, desserts and more online from Eats — Your finest fast food delivery platform. Fast delivery, fresh ingredients, premium taste.",
+    "Discover local restaurants, browse menus, find deals, and order food in supported cities across Pakistan.",
   keywords: [
     "Eats",
     "order food online",
-    "burger delivery",
-    "pizza delivery Pakistan",
-    "fast food online",
-    "online food order Pakistan",
-    "best burger delivery",
+    "local restaurants Pakistan",
+    "food delivery Pakistan",
+    "restaurant menus Pakistan",
+    "local food deals",
   ],
   authors: [{ name: "Eats", url: "https://eatspk.com" }],
   creator: "Eats",
@@ -72,22 +71,21 @@ export const metadata: Metadata = {
     locale: "en_PK",
     url: "https://eatspk.com",
     siteName: "Eats",
-    title: "Eats | Premium Fast Food | Order Online",
-    description:
-      "Your finest burgers, pizza, wings & more. Order online for delivery or pickup.",
+    title: "Eats | Discover Local Restaurants, Food & Deals",
+    description: "Find restaurants, explore menus, discover local deals, and order food in your city with Eats.",
     images: [
       {
         url: "/og-image.jpg",
         width: 1200,
         height: 630,
-        alt: "Eats — Premium Fast Food",
+        alt: "Eats — Discover local restaurants and food",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Eats | Premium Fast Food",
-    description: "Order burgers, pizza & more online from Eats.",
+    title: "Eats | Discover Local Restaurants, Food & Deals",
+    description: "Find restaurants, explore menus, and order food in your city with Eats.",
     images: ["/og-image.jpg"],
   },
   icons: {
@@ -95,7 +93,7 @@ export const metadata: Metadata = {
       { url: "/favicon.ico", sizes: "any" },
       { url: "/icon.png", type: "image/png" },
     ],
-    apple: "/icon.png",
+    apple: "/apple-icon.png",
   },
   manifest: "/site.webmanifest",
   category: "food",
@@ -122,50 +120,31 @@ export default function RootLayout({ children }: LayoutProps) {
         {/* Preconnect to Google Fonts CDN */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        {/* Structured Data — Local Business */}
+        {/* Structured data for the Eats marketplace, not an individual restaurant. */}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
-              "@context": "https://schema.org",
-              "@type": "Restaurant",
-              name: "Eats",
-              description:
-                "Premium fast food platform offering burgers, pizza, wings, rolls, and desserts.",
-              url: "https://eatspk.com",
-              telephone: "+923441588883",
-              address: {
-                "@type": "PostalAddress",
-                streetAddress: "Pakistan",
-                addressLocality: "Pakistan",
-                addressRegion: "Punjab",
-                postalCode: "40250",
-                addressCountry: "PK",
-              },
-              geo: {
-                "@type": "GeoCoordinates",
-                latitude: "31.1748",
-                longitude: "72.8616",
-              },
-              servesCuisine: ["Burgers", "Pizza", "Fast Food", "Wings", "Desserts"],
-              priceRange: "$$",
-              openingHoursSpecification: [
-                {
-                  "@type": "OpeningHoursSpecification",
-                  dayOfWeek: [
-                    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
-                  ],
-                  opens: "00:00",
-                  closes: "23:59",
+            __html: JSON.stringify([
+              {
+                "@context": "https://schema.org",
+                "@type": "Organization",
+                name: "Eats",
+                description: "A platform to discover local restaurants, browse menus, find deals, and order food.",
+                url: "https://eatspk.com",
+                logo: {
+                  "@type": "ImageObject",
+                  url: "https://eatspk.com/Eats/Logo.png",
                 },
-              ],
-              hasMenu: "https://eatspk.com/menu",
-              acceptsReservations: false,
-              potentialAction: {
-                "@type": "OrderAction",
-                target: "https://eatspk.com/menu",
               },
-            }),
+              {
+                "@context": "https://schema.org",
+                "@type": "WebSite",
+                name: "Eats",
+                url: "https://eatspk.com",
+                inLanguage: "en-PK",
+                publisher: { "@type": "Organization", name: "Eats", url: "https://eatspk.com" },
+              },
+            ]),
           }}
         />
       </head>

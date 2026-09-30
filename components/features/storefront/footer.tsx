@@ -4,6 +4,7 @@ import Link from "next/link";
 import { MapPin, Phone, Clock, MessageCircle } from "lucide-react";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { usePathname } from "next/navigation";
+import { EatsBrand } from "@/components/branding/EatsBrand";
 
 // ---------------------------------------------------------------------------
 // Inline social icons — avoiding heavy icon-pack imports for a minor asset
@@ -96,8 +97,8 @@ export function Footer() {
 
         {/* Brand headline + tagline */}
         <div className="mb-7">
-          <h2 className="font-heading font-black text-2xl text-white mb-1.5 tracking-tight flex items-center">
-            Eats<span className="text-primary">.</span>
+          <h2 className="mb-1.5 flex items-center tracking-tight">
+            <EatsBrand markSize={30} wordmarkClassName="text-white" />
           </h2>
           <p className="text-zinc-400 text-sm leading-relaxed max-w-xs">
             Pakistan ka sab se tasty aur fast delivery wala restaurant platform. Fresh banao, hot milao.
