@@ -28,6 +28,7 @@ export interface StorefrontCapabilities {
   citySlug: string;
   logoUrl: string | null;
   bannerUrl: string | null;
+  menuImages: string[];
   headline: string | null;
   description: string | null;
   location: string | null;
@@ -73,6 +74,7 @@ export async function getStorefrontCapabilities(
     isActive: restaurants.isActive,
     logoUrl: restaurants.logoUrl,
     bannerUrl: restaurants.bannerUrl,
+    menuImages: restaurants.menuImages,
     headline: restaurants.headline,
     description: restaurants.description,
     location: restaurants.location,
@@ -116,6 +118,9 @@ export async function getStorefrontCapabilities(
     citySlug: restaurant.citySlug,
     logoUrl: restaurant.logoUrl,
     bannerUrl: restaurant.bannerUrl,
+    menuImages: Array.isArray(restaurant.menuImages)
+      ? restaurant.menuImages.filter((image): image is string => typeof image === "string")
+      : [],
     headline: restaurant.headline,
     description: restaurant.description,
     location: restaurant.location,

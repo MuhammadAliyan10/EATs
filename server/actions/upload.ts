@@ -3,9 +3,13 @@
 import { randomUUID } from "node:crypto";
 import { requireAdmin, requireRole } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
-import { s3Client, R2_BUCKET_NAME } from "@/lib/s3";
+import { deleteImageFromR2, s3Client, R2_BUCKET_NAME } from "@/lib/s3";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { db } from "@/database/db";
+import { restaurants } from "@/database/schema";
+import { eq } from "drizzle-orm";
+import { z } from "zod";
 
 export async function getPresignedUploadUrl(
   fileName: string,
@@ -62,4 +66,42 @@ export async function getPresignedUploadUrl(
   const publicUrl = `${publicUrlBase}/${key}`;
 
   return { presignedUrl, publicUrl };
+}
+
+export async function discardUnattachedRestaurantProfileImage(input: unknown) {
+  const session = await requireRole(["admin"]);
+  if (!session.restaurantId) throw new Error("Unauthorized: No restaurant context");
+  const parsed = z.string().url().safeParse(input);
+  if (!parsed.success) return { success: false as const, error: "Invalid image URL." };
+
+  const url = parsed.data;
+  const publicUrl = process.env.NEXT_PUBLIC_R2_PUBLIC_URL;
+  if (!publicUrl) return { success: false as const, error: "Image storage is not configured." };
+
+  try {
+    const asset = new URL(url);
+    const base = new URL(publicUrl);
+    const prefix = `${base.pathname.replace(/\/+$/, "")}/tenants/${session.restaurantId}/restaurant/`;
+    const fileName = asset.pathname.startsWith(prefix) ? asset.pathname.slice(prefix.length) : "";
+    const validOwnedAsset = asset.origin === base.origin
+      && !asset.search
+      && !asset.hash
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp|avif)$/i.test(fileName);
+    if (!validOwnedAsset) return { success: false as const, error: "Image does not belong to this restaurant." };
+  } catch {
+    return { success: false as const, error: "Invalid image URL." };
+  }
+
+  const [restaurant] = await db.select({
+    logoUrl: restaurants.logoUrl,
+    bannerUrl: restaurants.bannerUrl,
+    menuImages: restaurants.menuImages,
+  }).from(restaurants).where(eq(restaurants.id, session.restaurantId)).limit(1);
+  if (!restaurant) return { success: false as const, error: "Restaurant profile not found." };
+  if (restaurant.logoUrl === url || restaurant.bannerUrl === url || restaurant.menuImages.includes(url)) {
+    return { success: false as const, error: "This image is already in use." };
+  }
+
+  await deleteImageFromR2(url);
+  return { success: true as const };
 }

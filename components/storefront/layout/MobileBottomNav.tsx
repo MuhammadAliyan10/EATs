@@ -41,7 +41,7 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
     {
       name: "Restaurant",
       icon: Store,
-      href: `${basePath}#restaurants`,
+      href: `${basePath}/restaurants`,
       isFeatured: true,
     },
     {
@@ -74,12 +74,12 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
               key={item.name}
               href={item.href}
               aria-current={isActive ? "page" : undefined}
-              className="flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-primary outline-none transition-transform active:scale-95 focus-visible:ring-2 focus-visible:ring-primary"
+              className="relative flex h-full min-w-0 items-center justify-center rounded-xl px-1 text-center outline-none transition-transform active:scale-95 focus-visible:ring-2 focus-visible:ring-primary"
             >
-              <span className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-md shadow-primary/25 ring-1 ring-primary/20">
-                <Icon className="size-6" aria-hidden="true" />
+              <span className="absolute -top-4 left-1/2 flex size-14 -translate-x-1/2 items-center justify-center rounded-full bg-primary text-white shadow-lg shadow-primary/30 ring-1 ring-primary/20">
+                <Icon className="size-7 text-white" aria-hidden="true" />
               </span>
-              <span className="max-w-full truncate text-[10px] font-semibold leading-3">{item.name}</span>
+              <span className={cn("absolute bottom-3 left-0 right-0 max-w-full truncate text-[10px] leading-3", isActive ? "font-semibold text-primary" : "font-medium text-muted-foreground")}>{item.name}</span>
             </Link>
           );
         }
@@ -91,11 +91,11 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
             aria-current={isActive ? "page" : undefined}
             className={cn(
               "flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary",
-              isActive ? "bg-primary/5 text-primary" : "text-muted-foreground hover:text-primary",
+              isActive ? "text-primary" : "text-muted-foreground hover:text-primary",
             )}
           >
-            <Icon className={cn("size-5 shrink-0", isActive && "stroke-[2.25px]")} aria-hidden="true" />
-            <span className={cn("max-w-full truncate text-[10px] leading-3", isActive ? "font-semibold" : "font-medium")}>{item.name}</span>
+            <Icon className="size-5 shrink-0" aria-hidden="true" />
+            <span className={cn("max-w-full truncate text-[10px] leading-3", isActive ? "font-semibold text-primary" : "font-medium")}>{item.name}</span>
           </Link>
         );
       })}

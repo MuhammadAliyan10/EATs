@@ -53,6 +53,8 @@ export const restaurants = pgTable("restaurants", {
   // Profile Fields
   logoUrl:                text("logo_url"),
   bannerUrl:              text("banner_url"),
+  menuImages:             text("menu_images").array().default(sql`'{}'::text[]`).notNull(),
+  discoveryKeywords:      text("discovery_keywords").array().default(sql`'{}'::text[]`).notNull(),
   themeColor:             varchar("theme_color", { length: 7 }).default("#FF5733").notNull(),
   headline:               text("headline"),
   description:            text("description"),

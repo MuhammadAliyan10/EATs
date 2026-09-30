@@ -40,7 +40,7 @@ export default async function RestaurantProfilePage() {
   };
   
   return (
-    <div className="w-full">
+    <div className="-mx-4 -mt-4 w-auto sm:-mx-6 sm:-mt-6 md:-mx-8">
       <RestaurantProfileForm initialData={initialData} />
     </div>
   );

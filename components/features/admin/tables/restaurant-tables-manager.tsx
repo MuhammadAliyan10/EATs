@@ -2,9 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, MapPin, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Loader2, MapPin, Pencil, Plus, QrCode, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { createRestaurantTableCategory, deleteRestaurantTable, deleteRestaurantTableCategory, saveRestaurantTable, updateRestaurantTableCategory } from "@/server/actions/tables";
+import { createRestaurantTableCategory, deleteRestaurantTable, deleteRestaurantTableCategory, getOrCreateTableQrLink, regenerateTableQrLink, saveRestaurantTable, updateRestaurantTableCategory } from "@/server/actions/tables";
 import type { RestaurantTableCategory, getRestaurantTables } from "@/server/actions/tables";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +43,7 @@ export function RestaurantTablesManager({
   const [tablePage, setTablePage] = useState(1);
   const [tablePageSize, setTablePageSize] = useState(10);
   const [deleteTarget, setDeleteTarget] = useState<{ type: "table"; table: RestaurantTable } | { type: "place"; category: RestaurantTableCategory } | null>(null);
+  const [qrRegenerationTarget, setQrRegenerationTarget] = useState<RestaurantTable | null>(null);
   const [pending, startTransition] = useTransition();
   const defaultCategory = categories.find((category) => category.name.toLowerCase() === "general");
   const filteredTables = tables.filter((table) => `${table.name} ${table.categoryName} ${table.isActive ? "active" : "inactive"}`.toLowerCase().includes(tableSearch.trim().toLowerCase()));
@@ -122,6 +123,20 @@ export function RestaurantTablesManager({
     router.refresh();
   });
 
+  const copyQrLink = (table: RestaurantTable, regenerate = false) => startTransition(async () => {
+    const result = regenerate
+      ? await regenerateTableQrLink(table.id)
+      : await getOrCreateTableQrLink(table.id);
+    if (!result.success) { toast.error(result.error); return; }
+    if (regenerate) setQrRegenerationTarget(null);
+    try {
+      await navigator.clipboard.writeText(new URL(result.path, window.location.origin).toString());
+      toast.success(regenerate ? "QR link regenerated and copied. The previous link is now invalid." : "Table QR link copied.");
+    } catch {
+      toast.error(regenerate ? "The new QR link is active, but this browser could not copy it. Use Copy QR link to copy it." : "The QR link is ready, but this browser could not copy it.");
+    }
+  });
+
   return (
     <div className="space-y-4">
       {initialError && <div role="alert" className="border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{initialError}</div>}
@@ -146,7 +161,7 @@ export function RestaurantTablesManager({
                       <TableCell><Badge variant="outline" className={placeBadgeColors[categories.findIndex((category) => category.id === table.categoryId) % placeBadgeColors.length]}>{table.categoryName}</Badge></TableCell>
                       <TableCell>{table.capacity}</TableCell>
                       <TableCell><Badge variant={table.isActive ? "default" : "secondary"}>{table.isActive ? "Active" : "Inactive"}</Badge></TableCell>
-                      <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => openEdit(table)}>Manage</Button></TableCell>
+                      <TableCell className="text-right"><div className="flex justify-end gap-2"><Button type="button" variant="outline" size="icon" aria-label={`Copy ${table.name} QR link`} title="Copy QR link" disabled={!table.isActive || pending} onClick={() => copyQrLink(table)}><QrCode className="h-4 w-4" /></Button><Button variant="outline" size="sm" onClick={() => openEdit(table)}>Manage</Button></div></TableCell>
                     </TableRow>)}
                     {filteredTables.length === 0 && <TableRow><TableCell colSpan={5} className="h-28 text-center text-sm text-muted-foreground">{tables.length === 0 ? "No tables yet. Add your first table to get started." : "No tables match your search."}</TableCell></TableRow>}
                   </TableBody>
@@ -197,7 +212,7 @@ export function RestaurantTablesManager({
             {editing && <div className="flex items-center justify-between rounded-md border p-3"><div><Label htmlFor="table-active">Available for new orders</Label><p className="text-xs text-muted-foreground">Inactive tables stay in records but are hidden from order entry.</p></div><Switch id="table-active" checked={form.isActive} onCheckedChange={(isActive) => setForm((current) => ({ ...current, isActive }))} /></div>}
           </div>
           <DialogFooter className="flex-col-reverse sm:flex-row sm:justify-between">
-            <div>{editing && <Button type="button" variant="ghost" className="text-destructive hover:text-destructive" disabled={pending || editing.activeOrderCount > 0} onClick={() => setDeleteTarget({ type: "table", table: editing })}><Trash2 className="mr-2 h-4 w-4" />Delete table</Button>}</div>
+            <div className="flex flex-wrap gap-2">{editing && <><Button type="button" variant="outline" disabled={pending || !editing.isActive} onClick={() => setQrRegenerationTarget(editing)}><RotateCcw className="mr-2 h-4 w-4" />Regenerate QR link</Button><Button type="button" variant="ghost" className="text-destructive hover:text-destructive" disabled={pending || editing.activeOrderCount > 0} onClick={() => setDeleteTarget({ type: "table", table: editing })}><Trash2 className="mr-2 h-4 w-4" />Delete table</Button></>}</div>
             <div className="flex gap-2"><Button variant="outline" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button><Button onClick={save} disabled={pending || !form.name.trim() || !form.categoryId}>{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editing ? "Save changes" : "Add table"}</Button></div>
           </DialogFooter>
         </DialogContent>
@@ -216,6 +231,20 @@ export function RestaurantTablesManager({
             <AlertDialogDescription>{deleteTarget?.type === "table" ? "The table will be removed from setup. Past orders keep their recorded table name. Tables with active orders cannot be deleted." : "Any tables in this place will move to General. Past orders are preserved. This place cannot be deleted while one of its tables has an active order."}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter><AlertDialogCancel disabled={pending}>Keep it</AlertDialogCancel><AlertDialogAction disabled={pending} onClick={(event) => { event.preventDefault(); confirmDelete(); }} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Delete {deleteTarget?.type === "table" ? "table" : "place"}</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={qrRegenerationTarget !== null} onOpenChange={(value) => { if (!value && !pending) setQrRegenerationTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Regenerate {qrRegenerationTarget?.name} QR link?</AlertDialogTitle>
+            <AlertDialogDescription>The old QR link will stop working immediately. The new link will be copied after regeneration.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={pending || !qrRegenerationTarget} onClick={(event) => { event.preventDefault(); if (qrRegenerationTarget) copyQrLink(qrRegenerationTarget, true); }}>
+              {pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Regenerate link
+            </AlertDialogAction>
+          </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </div>

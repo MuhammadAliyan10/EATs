@@ -110,7 +110,7 @@ export function MenuNavigation({ categories, restaurant }: MenuNavigationProps) 
 
   return (
     <section aria-labelledby="storefront-menu-heading" className="space-y-4">
-      <h2 id="storefront-menu-heading" className="text-xl font-semibold tracking-tight">Menu</h2>
+      <h2 id="storefront-menu-heading" className="text-xl font-bold tracking-tight sm:text-2xl">Menu</h2>
       {categories.length === 0 ? <p role="status" className="py-6 text-sm text-muted-foreground">This menu doesn’t have any available items right now.</p> : <>
         <div className="sticky top-0 z-30 -mx-4 border-y border-border bg-background/95 px-4 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/90 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
           <div className="relative mx-auto max-w-6xl">
@@ -136,7 +136,7 @@ export function MenuNavigation({ categories, restaurant }: MenuNavigationProps) 
         </div>
 
         {isSearching ? <div className="space-y-4 pt-1">
-          <div className="flex items-baseline justify-between gap-3"><h3 className="text-base font-semibold">Search results</h3><p className="text-xs text-muted-foreground" aria-live="polite">{matchingItemCount} {matchingItemCount === 1 ? "item" : "items"}</p></div>
+          <div className="flex items-baseline justify-between gap-3"><h3 className="text-xl font-bold tracking-tight sm:text-2xl">Search results</h3><p className="text-xs text-muted-foreground" aria-live="polite">{matchingItemCount} {matchingItemCount === 1 ? "item" : "items"}</p></div>
           {matchingItemCount === 0 ? <div className="flex flex-col items-center gap-2 py-10 text-center" role="status"><Search className="size-5 text-muted-foreground" aria-hidden="true" /><p className="font-medium">No menu items found</p><p className="text-sm text-muted-foreground">Try another search or clear it to browse the menu.</p><Button type="button" variant="outline" onClick={clearSearch} className="mt-2 h-10 rounded-lg px-4">Clear search</Button></div> : <div className="space-y-5">{filteredCategories.map((category) => <section key={category.id} aria-label={category.name} className="space-y-3"><h4 className="text-sm font-semibold text-muted-foreground">{category.name}</h4>{renderGrid(category, category.items)}</section>)}</div>}
         </div> : <div className="space-y-7">
           {categories.map((category) => {
@@ -147,7 +147,7 @@ export function MenuNavigation({ categories, restaurant }: MenuNavigationProps) 
               if (element) categorySectionsRef.current.set(category.id, element);
               else categorySectionsRef.current.delete(category.id);
             }} style={{ scrollMarginTop: `calc(${MENU_NAVIGATION_OFFSET_PX}px + env(safe-area-inset-top))`, contentVisibility: "auto", containIntrinsicSize: "auto 420px" }} className="space-y-3">
-              <h3 id={`menu-category-heading-${category.id}`} className="break-words text-lg font-semibold tracking-tight">{category.name}</h3>
+              <h3 id={`menu-category-heading-${category.id}`} className="break-words text-xl font-bold tracking-tight sm:text-2xl">{category.name}</h3>
               {renderGrid(category, visibleItems)}
               {remaining > 0 ? <Button type="button" variant="ghost" onClick={() => toggleCategory(category.id)} className="h-10 rounded-lg px-0 text-sm font-medium text-foreground hover:bg-transparent hover:underline">
                 {expanded ? "Show fewer" : `View all ${category.items.length} ${category.name}`}

@@ -149,7 +149,7 @@ export function CityHomeDiscovery({ data, citySlug }: { data: CityHomeData; city
         <ProductDiscoveryRail title="Trending this week" subtitle="Most ordered in the last 7 days" products={distinctTrending} citySlug={citySlug} />
         <ProductDiscoveryRail title="Featured picks" subtitle="Highlighted by restaurants" products={data.featured} citySlug={citySlug} />
         {data.deals.length ? <DiscoveryRail id="deals" title="Today’s deals" subtitle="Real offers available from local restaurants">{data.deals.map((deal) => <DealCard key={deal.id} deal={deal} />)}</DiscoveryRail> : null}
-        {data.restaurants.length ? <DiscoveryRail id="restaurants" title="Restaurants near you" subtitle="Explore active restaurants in your city">{data.restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</DiscoveryRail> : null}
+        {data.restaurants.length ? <DiscoveryRail id="restaurants" title="Restaurants near you" subtitle="Explore active restaurants in your city" seeAllHref={`/${citySlug}/restaurants`}>{data.restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</DiscoveryRail> : null}
       </div>
     </div>
   );

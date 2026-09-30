@@ -1,13 +1,14 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Clock3, Info, MapPin, Phone, Store } from "lucide-react";
+import { ArrowLeft, Clock3, ImageIcon, Info, MapPin, Phone, Store } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandTiktok, IconBrandWhatsapp, IconToolsKitchen2 } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   Drawer,
   DrawerContent,
@@ -22,6 +23,7 @@ type RestaurantIdentityProps = {
   restaurant: Pick<
     StorefrontCapabilities,
     | "restaurantName" | "logoUrl" | "bannerUrl" | "headline" | "description" | "location"
+    | "menuImages"
     | "latitude" | "longitude" | "phoneNumber" | "socialLinks"
     | "acceptedPayments" | "isOpen" | "isPaused"
   >;
@@ -111,13 +113,16 @@ function RestaurantInfoDrawer({ restaurant }: { restaurant: RestaurantIdentityPr
 }
 
 export function RestaurantIdentity({ restaurant, tableName, cityHref }: RestaurantIdentityProps) {
+  const router = useRouter();
   const [canExpandDescription, setCanExpandDescription] = useState(false);
+  const [selectedMenuImage, setSelectedMenuImage] = useState<string | null>(null);
   const descriptionRef = useRef<HTMLParagraphElement>(null);
   const initial = Array.from(restaurant.restaurantName.trim())[0]?.toLocaleUpperCase() ?? "R";
   const bannerUrl = restaurant.bannerUrl?.trim() || null;
   const logoUrl = restaurant.logoUrl?.trim() || null;
   const headline = restaurant.headline?.trim() || null;
   const description = restaurant.description?.trim() || null;
+  const menuImages = restaurant.menuImages.filter((image) => image.trim().length > 0);
   const location = restaurant.location?.trim() || null;
   const latitude = Number(restaurant.latitude);
   const longitude = Number(restaurant.longitude);
@@ -151,15 +156,18 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
     ? { label: "Paused", className: "border-amber-200 bg-amber-50 text-amber-950", Icon: Clock3 }
     : restaurant.isOpen
       ? { label: "Open", className: "border-emerald-200 bg-emerald-50 text-emerald-950", Icon: Store }
-      : { label: "Closed", className: "border-slate-200 bg-slate-50 text-slate-800", Icon: Store };
+      : { label: "Closed", className: "border-red-200 bg-red-50 text-red-800", Icon: Store };
 
   return (
     <header className="bg-background">
       <div className="relative aspect-[16/7] w-full overflow-hidden bg-muted sm:aspect-[16/6]">
         {bannerUrl ? <Image src={bannerUrl} alt={`${restaurant.restaurantName} cover photo`} fill sizes="100vw" className="object-cover" preload /> : <div className="absolute inset-0 bg-muted" aria-hidden="true" />}
         <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-3 p-3 sm:p-5">
-          <Button asChild variant="secondary" size="sm" className="h-9 rounded-lg border border-white/70 bg-background/90 px-2.5 shadow-none backdrop-blur-sm hover:bg-background">
-            <Link href={cityHref} aria-label="Back to restaurants"><ArrowLeft className="mr-1 size-4" aria-hidden="true" /><span>Back</span></Link>
+          <Button type="button" variant="secondary" size="sm" onClick={() => {
+            if (window.history.length > 1) router.back();
+            else router.push(cityHref);
+          }} aria-label="Go back" className="h-9 rounded-lg border border-white/70 bg-background/90 px-2.5 shadow-none backdrop-blur-sm hover:bg-background">
+            <ArrowLeft className="mr-1 size-4" aria-hidden="true" /><span>Back</span>
           </Button>
           <Badge className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold shadow-none ${status.className}`}>
             <status.Icon className="size-3.5" aria-hidden="true" />{status.label}
@@ -198,6 +206,32 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
             <RestaurantInfoDrawer restaurant={restaurant} />
           </Drawer> : null}
         </div> : null}
+
+        {menuImages.length > 0 ? <section aria-label="Restaurant menu photos" className="mt-4">
+          <div className="mb-3 flex items-center gap-2">
+            <ImageIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+            <h2 className="text-xl font-bold tracking-tight sm:text-2xl">Menu photos</h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-2 [scrollbar-width:thin]">
+            {menuImages.map((image, index) => <button
+              key={`${image}-${index}`}
+              type="button"
+              onClick={() => setSelectedMenuImage(image)}
+              aria-label={`View menu photo ${index + 1}`}
+              className="relative aspect-[4/3] w-40 shrink-0 overflow-hidden rounded-xl border bg-muted text-left outline-none transition hover:border-primary focus-visible:ring-2 focus-visible:ring-ring sm:w-48"
+            >
+              <Image src={image} alt={`${restaurant.restaurantName} menu photo ${index + 1}`} fill sizes="(min-width: 640px) 192px, 160px" className="object-cover" />
+            </button>)}
+          </div>
+          <Dialog open={selectedMenuImage !== null} onOpenChange={(open) => { if (!open) setSelectedMenuImage(null); }}>
+            <DialogContent className="max-w-3xl border-0 bg-transparent p-0 shadow-none sm:max-w-3xl" showCloseButton>
+              <DialogTitle className="sr-only">{restaurant.restaurantName} menu photo</DialogTitle>
+              {selectedMenuImage ? <div className="relative max-h-[85svh] min-h-48 w-full overflow-hidden rounded-xl bg-background">
+                <Image src={selectedMenuImage} alt={`${restaurant.restaurantName} menu`} width={1600} height={1200} className="max-h-[85svh] w-full object-contain" />
+              </div> : null}
+            </DialogContent>
+          </Dialog>
+        </section> : null}
       </div>
     </header>
   );

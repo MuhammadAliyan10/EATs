@@ -1,0 +1,2 @@
+ALTER TABLE "restaurants" ADD COLUMN "menu_images" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+ALTER TABLE "restaurants" ADD COLUMN "discovery_keywords" text[] DEFAULT '{}'::text[] NOT NULL;

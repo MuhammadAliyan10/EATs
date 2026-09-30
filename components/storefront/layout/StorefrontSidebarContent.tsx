@@ -17,7 +17,7 @@ export function StorefrontSidebarContent({ citySlug, cityName }: StorefrontSideb
     { label: "Home", href: `/${citySlug}`, icon: Home },
     { label: "Browse menu", href: `/${citySlug}/menu`, icon: Utensils },
     { label: "Track an order", href: `/${citySlug}/track`, icon: ClipboardList },
-    { label: "Restaurants nearby", href: `/${citySlug}#restaurants`, icon: MapPinned },
+    { label: "Restaurants nearby", href: `/${citySlug}/restaurants`, icon: MapPinned },
   ];
 
   return (
@@ -32,11 +32,7 @@ export function StorefrontSidebarContent({ citySlug, cityName }: StorefrontSideb
 
       <nav aria-label="Storefront navigation" className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {links.map(({ label, href, icon: Icon }) => {
-          const isActive = label === "Restaurants nearby"
-            ? false
-            : label === "Home"
-              ? pathname === href
-              : pathname === href || pathname.startsWith(`${href}/`);
+          const isActive = pathname === href || pathname.startsWith(`${href}/`);
 
           return (
             <SheetClose asChild key={href}>

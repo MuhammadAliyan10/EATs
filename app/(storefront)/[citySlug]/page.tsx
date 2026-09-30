@@ -1,39 +1,27 @@
-import Link from "next/link";
-import { SearchX } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { CityHomeDiscovery } from "@/components/storefront/home/CityHomeDiscovery";
-import { getCityHomeData } from "@/lib/storefront/city-home-data";
-
-function parseCoordinates(lat?: string, lng?: string) {
-  if (!lat || !lng) return null;
-  const latitude = Number(lat);
-  const longitude = Number(lng);
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
-  return { latitude, longitude };
-}
+import React from "react";
 
 export default async function CityPortalPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ citySlug: string }>;
-  searchParams: Promise<{ lat?: string; lng?: string }>;
 }) {
-  const [{ citySlug }, query] = await Promise.all([params, searchParams]);
-  const data = await getCityHomeData(citySlug, parseCoordinates(query.lat, query.lng));
-  const hasAnyDiscovery = data.hero || data.categories.length || data.popular.length || data.trending.length || data.featured.length || data.deals.length || data.restaurants.length;
+  const { citySlug } = await params;
 
-  if (!hasAnyDiscovery) {
-    const cityName = citySlug.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-    return (
-      <div className="mx-auto flex min-h-[55vh] w-full max-w-2xl flex-col items-center justify-center px-5 py-14 text-center">
-        <span className="mb-4 flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground"><SearchX className="size-7" aria-hidden="true" /></span>
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-950">No restaurants in {cityName} yet</h1>
-        <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">We don&apos;t have active restaurants to show here right now. Check back soon.</p>
-        <Button asChild className="mt-5"><Link href="/">Explore other cities</Link></Button>
+  return (
+    <div className="w-full min-h-screen bg-zinc-50 p-6 pb-32">
+      <h1 className="text-3xl font-bold text-zinc-900 mb-4">Welcome to {citySlug}</h1>
+      <p className="text-zinc-600">
+        This is a fresh, blank home page as requested. The top navbar and bottom navigation should now be clearly visible!
+      </p>
+
+      {/* Some dummy content to make the page scrollable so we can test the sticky navs */}
+      <div className="mt-10 space-y-4">
+        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((i) => (
+          <div key={i} className="h-24 bg-white rounded-xl border border-zinc-200 shadow-sm flex items-center justify-center text-zinc-400">
+            Placeholder Card {i}
+          </div>
+        ))}
       </div>
-    );
-  }
-
-  return <CityHomeDiscovery data={data} citySlug={citySlug} />;
+    </div>
+  );
 }

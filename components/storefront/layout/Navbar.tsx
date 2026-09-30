@@ -17,10 +17,10 @@ import { usePathname } from "next/navigation";
 
 export function Navbar() {
   const pathname = usePathname();
-  // Hide this global navbar on city-specific routes (which handle their own mobile navbar)
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  // The home page and city-specific routes have their own page navigation.
   const isCityRoute = pathname !== "/" && pathname !== "/partner" && !pathname.startsWith("/admin") && !pathname.startsWith("/super-admin");
-  
-  if (isCityRoute) {
+  if (pathname === "/" || isCityRoute) {
     return null; // Or you could use `className="hidden md:block"` if you want it on desktop
   }
   const navItems = [
@@ -37,8 +37,6 @@ export function Navbar() {
       link: "#",
     },
   ];
-
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
   return (
     <AceternityNavbar>

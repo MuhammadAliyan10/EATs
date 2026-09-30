@@ -1,25 +1,26 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { updateRestaurantProfile } from "@/server/actions/settings";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Form, FormControl, FormField, FormItem, FormMessage, FormDescription, FormLabel } from "@/components/ui/form";
 import imageCompression from "browser-image-compression";
-import { getPresignedUploadUrl } from "@/server/actions/upload";
-import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Wallet, Landmark } from "lucide-react";
+import { discardUnattachedRestaurantProfileImage, getPresignedUploadUrl } from "@/server/actions/upload";
+import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Wallet, Landmark, ImagePlus, X } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandWhatsapp, IconBrandTiktok } from "@tabler/icons-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { restaurantProfileSchema, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
+import { normalizeRestaurantKeyword, restaurantProfileSchema, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
 
 type RestaurantFormValues = RestaurantProfileInput;
-const FEATURE_KEYS: Array<keyof RestaurantFormValues["features"]> = ["qr", "dineIn", "delivery", "whatsapp", "onlineStore"];
+const FEATURE_KEYS: Array<keyof RestaurantFormValues["features"]> = ["qr", "dineIn", "delivery", "pickup", "whatsapp", "onlineStore"];
 
 // @ts-expect-error - React Hook Form / Zod Resolver type mismatch in library definitions
 const typedResolver: import("react-hook-form").Resolver<RestaurantFormValues> = zodResolver(restaurantProfileSchema);
@@ -30,6 +31,8 @@ interface Props {
     contactPhone?: string | null;
     logoUrl?: string | null;
     bannerUrl?: string | null;
+    menuImages: string[];
+    discoveryKeywords: string[];
     themeColor: string;
     paymentOptions: RestaurantProfileInput["paymentOptions"];
     headline?: string | null;
@@ -51,6 +54,7 @@ interface Props {
       qr: boolean;
       dineIn: boolean;
       delivery: boolean;
+      pickup: boolean;
       whatsapp: boolean;
       onlineStore: boolean;
     };
@@ -64,12 +68,17 @@ export function RestaurantProfileForm({ initialData }: Props) {
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
+  const [isUploadingMenuImage, setIsUploadingMenuImage] = useState(false);
+  const [keywordDraft, setKeywordDraft] = useState("");
+  const menuUploadLock = useRef(false);
 
   const form = useForm<RestaurantFormValues>({
     resolver: typedResolver,
     defaultValues: {
       logoUrl: initialData.logoUrl || null,
       bannerUrl: initialData.bannerUrl || null,
+      menuImages: initialData.menuImages,
+      discoveryKeywords: initialData.discoveryKeywords,
       themeColor: initialData.themeColor || "#FF5733",
       paymentOptions: initialData.paymentOptions,
       headline: initialData.headline || "",
@@ -93,6 +102,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
         qr: initialData.features?.qr ?? true,
         dineIn: initialData.features?.dineIn ?? true,
         delivery: initialData.features?.delivery ?? true,
+        pickup: initialData.features?.pickup ?? true,
         whatsapp: initialData.features?.whatsapp ?? true,
         onlineStore: initialData.features?.onlineStore ?? true,
       },
@@ -121,26 +131,43 @@ export function RestaurantProfileForm({ initialData }: Props) {
     }
   };
 
-  const uploadImage = async (file: File, type: "logo" | "banner") => {
+  const uploadImage = async (file: File, type: "logo" | "banner" | "menu") => {
+    const currentMenuImages = form.getValues("menuImages");
+    if (type === "menu" && (menuUploadLock.current || currentMenuImages.length >= 3)) {
+      toast.error("You can upload up to 3 menu images.");
+      return null;
+    }
+    if (type === "menu") menuUploadLock.current = true;
+
     if (file.size > 2 * 1024 * 1024) {
       toast.error("Image size must be less than 2MB");
+      if (type === "menu") menuUploadLock.current = false;
+      return null;
+    }
+    if (!["image/jpeg", "image/png", "image/webp", "image/avif"].includes(file.type)) {
+      toast.error("Use a JPEG, PNG, WebP, or AVIF image.");
+      if (type === "menu") menuUploadLock.current = false;
       return null;
     }
 
+    let uploadedPublicUrl: string | null = null;
+    let profileSaved = false;
     try {
-      const setUploading = type === "logo" ? setIsUploadingLogo : setIsUploadingBanner;
+      const setUploading = type === "logo" ? setIsUploadingLogo : type === "banner" ? setIsUploadingBanner : setIsUploadingMenuImage;
       setUploading(true);
-      toast.loading(`Compressing ${type}...`, { id: `upload-${type}` });
+      const label = type === "menu" ? "menu image" : type;
+      toast.loading(`Compressing ${label}...`, { id: `upload-${type}` });
 
       const options = {
         maxSizeMB: 0.5,
-        maxWidthOrHeight: type === "banner" ? 1920 : 512,
+        maxWidthOrHeight: type === "banner" ? 1920 : type === "menu" ? 1600 : 512,
         useWebWorker: true,
       };
       const compressedFile = await imageCompression(file, options);
       
       toast.loading("Preparing upload...", { id: `upload-${type}` });
       const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "restaurant");
+      uploadedPublicUrl = publicUrl;
       
       toast.loading("Uploading...", { id: `upload-${type}` });
       const uploadRes = await fetch(presignedUrl, {
@@ -150,34 +177,70 @@ export function RestaurantProfileForm({ initialData }: Props) {
       });
 
       if (!uploadRes.ok) throw new Error("Upload failed");
-      toast.success(`${type} uploaded successfully!`, { id: `upload-${type}` });
-      
-      // Auto-save on image upload to match Facebook's instant feel
-      const newValues = {
-        ...form.getValues(),
-        [type === "logo" ? "logoUrl" : "bannerUrl"]: publicUrl
-      };
-      // Save directly to database so we don't trigger the dirty state for images
-      await updateRestaurantProfile({
-        ...newValues,
-        socialLinks: newValues.socialLinks as Record<string, string>,
-      });
+      toast.loading("Saving image to restaurant profile...", { id: `upload-${type}` });
+      const values = form.getValues();
+      const newValues: RestaurantFormValues = type === "menu"
+        ? { ...values, menuImages: [...values.menuImages, publicUrl] }
+        : type === "logo"
+          ? { ...values, logoUrl: publicUrl }
+          : { ...values, bannerUrl: publicUrl };
+      const saved = await updateRestaurantProfile(newValues);
+      if (!saved.success) throw new Error(saved.error || "Could not save image to restaurant profile.");
+      profileSaved = true;
+
       form.reset(newValues);
       router.refresh();
+      toast.success(`${label[0]?.toUpperCase()}${label.slice(1)} uploaded successfully.`, { id: `upload-${type}` });
       
       return publicUrl;
     } catch (error) {
       console.error(error);
+      if (uploadedPublicUrl && !profileSaved) {
+        try {
+          await discardUnattachedRestaurantProfileImage(uploadedPublicUrl);
+        } catch (cleanupError) {
+          console.error("Failed to remove unattached restaurant image:", cleanupError);
+        }
+      }
       const msg = error instanceof Error ? error.message : "Upload failed";
       toast.error(msg, { id: `upload-${type}` });
       return null;
     } finally {
-      const setUploading = type === "logo" ? setIsUploadingLogo : setIsUploadingBanner;
+      const setUploading = type === "logo" ? setIsUploadingLogo : type === "banner" ? setIsUploadingBanner : setIsUploadingMenuImage;
       setUploading(false);
+      if (type === "menu") menuUploadLock.current = false;
     }
   };
 
   const isDirty = form.formState.isDirty;
+
+  const addRestaurantKeyword = (current: string[], onChange: (keywords: string[]) => void) => {
+    const keyword = normalizeRestaurantKeyword(keywordDraft);
+    if (!keyword) return;
+    if (keyword.length > 40) {
+      toast.error("Keywords must be 40 characters or fewer.");
+      return;
+    }
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(keyword)) {
+      toast.error("Use letters, numbers, and spaces in a keyword.");
+      return;
+    }
+    if (current.includes(keyword)) {
+      setKeywordDraft("");
+      return;
+    }
+    if (current.length >= 5) {
+      toast.error("You can add up to 5 restaurant keywords.");
+      return;
+    }
+    onChange([...current, keyword]);
+    setKeywordDraft("");
+  };
+
+  const displayKeyword = (keyword: string) => keyword
+    .split("-")
+    .map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`)
+    .join(" ");
 
   return (
     <div className="w-full pb-12">
@@ -185,7 +248,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
         <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col">
           
           {/* Banner Area */}
-          <div className="relative w-full h-[250px] sm:h-[300px] bg-muted group overflow-hidden rounded-t-xl rounded-b-sm border">
+          <div className="relative h-[250px] w-full overflow-hidden border-0 bg-muted group sm:h-[300px]">
             {isUploadingBanner && (
               <div className="absolute inset-0 z-50 bg-background/50 flex flex-col items-center justify-center backdrop-blur-sm">
                 <Loader2 className="w-8 h-8 animate-spin text-primary mb-2" />
@@ -217,10 +280,19 @@ export function RestaurantProfileForm({ initialData }: Props) {
           </div>
 
           {/* Profile Content Container */}
-          <div className="relative px-4 sm:px-8 lg:px-12 bg-transparent pb-8 w-full">
-            
-            {/* Header Section: Entire row overlaps the banner */}
-            <div className="flex flex-row items-center gap-4 sm:gap-6 relative -mt-12 sm:-mt-16 mb-6 z-20">
+          <div className="relative w-full bg-transparent px-4 pb-8 sm:px-8 lg:px-12">
+
+            <div className="flex justify-end pt-4">
+              {isDirty && (
+                <Button type="submit" disabled={isSaving} className="shadow-sm font-medium">
+                  {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                  Save Changes
+                </Button>
+              )}
+            </div>
+
+            {/* Restaurant identity sits below the banner, never over its image. */}
+            <div className="relative z-20 mb-8 mt-2 flex flex-row items-center gap-4 sm:gap-6">
               
               {/* Logo Avatar */}
               <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-full border-4 border-background bg-muted shadow-md group overflow-hidden shrink-0">
@@ -251,9 +323,9 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 </label>
               </div>
 
-              {/* Title & Headline (Overlapping banner, horizontally aligned with logo) */}
+              {/* Title & Headline */}
               <div className="flex-1 flex flex-col justify-center text-foreground">
-                <h1 className="text-3xl sm:text-4xl font-black tracking-tight mb-1">
+                <h1 className="mb-1 text-3xl font-black tracking-tight sm:text-5xl">
                   {initialData.name}
                 </h1>
                 
@@ -273,8 +345,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
               </div>
             </div>
 
-            {/* This adds the necessary top padding so the logo doesn't overlap the text */}
-            <div className="mt-8 sm:mt-12 grid grid-cols-1 lg:grid-cols-3 gap-12">
+            <div className="grid grid-cols-1 gap-12 lg:grid-cols-3">
               
               {/* Left Column: Main Profile Info */}
               <div className="lg:col-span-2 space-y-6">
@@ -325,7 +396,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 </div>
 
                 <div className="pt-4">
-                  <div className="text-sm font-semibold mb-2 px-2 text-foreground/80">Intro</div>
+                  <h2 className="mb-3 px-2 text-lg font-bold tracking-tight text-foreground sm:text-xl">Intro</h2>
                   <FormField control={form.control} name="description" render={({ field }) => (
                     <FormItem>
                       <FormControl>
@@ -341,8 +412,115 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   )} />
                 </div>
 
+                <div className="space-y-5 border-t pt-6">
+                  <FormField control={form.control} name="menuImages" render={({ field }) => (
+                    <FormItem>
+                      <div className="flex flex-wrap items-start justify-between gap-3 px-2">
+                        <div>
+                          <FormLabel className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Menu Images</FormLabel>
+                          <FormDescription className="mt-1">Upload up to 3 images of the restaurant&apos;s physical menu.</FormDescription>
+                        </div>
+                        <span className="text-xs font-medium text-muted-foreground">{field.value.length} / 3</span>
+                      </div>
+                      <FormControl>
+                        <div className="space-y-3 px-2">
+                          <input
+                            type="file"
+                            id="restaurant-menu-image-upload"
+                            className="hidden"
+                            accept="image/jpeg,image/png,image/webp,image/avif"
+                            disabled={isUploadingMenuImage || field.value.length >= 3}
+                            onChange={async (event) => {
+                              const file = event.target.files?.[0];
+                              if (file) await uploadImage(file, "menu");
+                              event.target.value = "";
+                            }}
+                          />
+                          <div className="flex flex-wrap items-center gap-3">
+                            {field.value.map((url, index) => (
+                              <div key={`${url}-${index}`} className="group relative size-24 overflow-hidden rounded-md border bg-muted">
+                                <Image src={url} alt={`Restaurant menu page ${index + 1}`} fill sizes="96px" className="object-cover" />
+                                <Button
+                                  type="button"
+                                  variant="destructive"
+                                  size="icon"
+                                  aria-label={`Remove menu image ${index + 1}`}
+                                  className="absolute right-1 top-1 size-7 rounded-full opacity-100 shadow-sm sm:opacity-0 sm:group-hover:opacity-100"
+                                  onClick={() => field.onChange(field.value.filter((_, imageIndex) => imageIndex !== index))}
+                                >
+                                  <X className="size-4" />
+                                </Button>
+                              </div>
+                            ))}
+                            {field.value.length < 3 && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="h-24 w-24 flex-col gap-1"
+                                disabled={isUploadingMenuImage}
+                                onClick={() => document.getElementById("restaurant-menu-image-upload")?.click()}
+                              >
+                                {isUploadingMenuImage ? <Loader2 className="size-5 animate-spin" /> : <ImagePlus className="size-5" />}
+                                <span className="text-xs">{isUploadingMenuImage ? "Uploading" : "Add image"}</span>
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </FormControl>
+                      <FormMessage className="px-2" />
+                    </FormItem>
+                  )} />
+
+                  <FormField control={form.control} name="discoveryKeywords" render={({ field }) => (
+                    <FormItem>
+                      <div className="flex flex-wrap items-start justify-between gap-3 px-2">
+                        <div>
+                          <FormLabel className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Restaurant Keywords</FormLabel>
+                          <FormDescription className="mt-1">Help customers discover your restaurant by the food you serve.</FormDescription>
+                        </div>
+                        <span className="text-xs font-medium text-muted-foreground">{field.value.length} / 5</span>
+                      </div>
+                      <FormControl>
+                        <div className="space-y-3 px-2">
+                          <Input
+                            value={keywordDraft}
+                            placeholder="e.g. Fast Food, Desi, Breakfast"
+                            maxLength={40}
+                            onChange={(event) => setKeywordDraft(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === ",") {
+                                event.preventDefault();
+                                addRestaurantKeyword(field.value, field.onChange);
+                              }
+                            }}
+                            aria-label="Add restaurant keyword"
+                          />
+                          {field.value.length > 0 && (
+                            <div className="flex flex-wrap gap-2" aria-label="Restaurant keywords">
+                              {field.value.map((keyword) => (
+                                <Badge key={keyword} variant="secondary" className="gap-1.5 rounded-full px-3 py-1">
+                                  {displayKeyword(keyword)}
+                                  <button
+                                    type="button"
+                                    className="rounded-full outline-none hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+                                    aria-label={`Remove ${displayKeyword(keyword)} keyword`}
+                                    onClick={() => field.onChange(field.value.filter((value) => value !== keyword))}
+                                  >
+                                    <X className="size-3" />
+                                  </button>
+                                </Badge>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </FormControl>
+                      <FormMessage className="px-2" />
+                    </FormItem>
+                  )} />
+                </div>
+
                 <div className="pt-6 border-t mt-4">
-                  <div className="text-sm font-semibold mb-4 px-2 text-foreground/80">Social Links</div>
+                  <h2 className="mb-4 px-2 text-lg font-bold tracking-tight text-foreground sm:text-xl">Social Links</h2>
                   <div className="space-y-4 px-2">
                     <FormField control={form.control} name="socialLinks.facebook" render={({ field }) => (
                       <FormItem className="flex items-center gap-3 space-y-0">
@@ -388,7 +566,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 </div>
 
                 <div className="pt-6 border-t mt-4">
-                  <div className="text-sm font-semibold mb-4 px-2 text-foreground/80">Internal Contacts (Private)</div>
+                  <h2 className="mb-4 px-2 text-lg font-bold tracking-tight text-foreground sm:text-xl">Internal Contacts (Private)</h2>
                   <div className="space-y-4 px-2">
                     <FormField control={form.control} name="contactName" render={({ field }) => (
                       <FormItem className="flex items-center gap-3 space-y-0">
@@ -414,7 +592,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 </div>
 
                 <div className="pt-6 border-t mt-6">
-                  <div className="text-sm font-semibold mb-4 px-2 text-foreground/80">Delivery Configuration</div>
+                  <h2 className="mb-4 px-2 text-lg font-bold tracking-tight text-foreground sm:text-xl">Delivery Configuration</h2>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-2">
                     <FormField control={form.control} name="baseDeliveryFee" render={({ field }) => (
                       <FormItem>
@@ -453,7 +631,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
 
                 <div className="pt-6 border-t mt-6 space-y-4">
                   <div className="px-2">
-                    <h3 className="text-sm font-semibold text-foreground/80">Checkout payment methods</h3>
+                    <h2 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Checkout payment methods</h2>
                     <p className="text-xs text-muted-foreground mt-1">Customers see the enabled methods and account details at checkout.</p>
                   </div>
                   <div className="space-y-3 px-2">
@@ -515,7 +693,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
               <div className="lg:col-span-1 space-y-4 pt-2">
 
                 <div className="space-y-3 pb-6 border-b">
-                  <h3 className="font-semibold text-lg tracking-tight text-foreground/80">Store theme</h3>
+                  <h2 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Store theme</h2>
                   <p className="text-xs text-muted-foreground">Used for menu buttons, highlights, and item cards on your storefront.</p>
                   <FormField control={form.control} name="themeColor" render={({ field }) => (
                     <FormItem>
@@ -537,7 +715,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 
                 {/* Features Toggles (Moved to Top) */}
                 <div className="space-y-6 pb-6 border-b mb-6">
-                  <h3 className="font-semibold text-lg tracking-tight text-foreground/80">Features & Availability</h3>
+                  <h2 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Features & Availability</h2>
                   
                   <div className="space-y-4">
                     {FEATURE_KEYS.map((featureKey) => {
@@ -545,6 +723,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                         qr: "QR Menu Ordering",
                         dineIn: "Dine-In Support",
                         delivery: "Delivery Available",
+                        pickup: "Pickup Available",
                         whatsapp: "WhatsApp Integration",
                         onlineStore: "Online Storefront"
                       };
@@ -553,7 +732,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                         <FormField
                           key={featureKey}
                           control={form.control}
-                          name={`features.${featureKey}` as "features.qr" | "features.dineIn" | "features.delivery" | "features.whatsapp" | "features.onlineStore"}
+                          name={`features.${featureKey}`}
                           render={({ field }) => (
                             <FormItem className="flex flex-row items-center justify-between">
                               <FormLabel className="text-sm font-medium">{featureMap[featureKey as string] || featureKey}</FormLabel>
@@ -573,7 +752,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
 
                 {/* Public Reputation (Moved to Bottom) */}
                 <div className="space-y-6">
-                  <h3 className="font-semibold text-lg tracking-tight border-b pb-3 text-foreground/80">Public Reputation</h3>
+                  <h2 className="border-b pb-3 text-lg font-bold tracking-tight text-foreground sm:text-xl">Public Reputation</h2>
                   
                   <div className="flex items-center gap-4">
                     <div className="flex items-center justify-center w-12 h-12 rounded-full bg-yellow-500/10">
@@ -597,7 +776,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 </div>
 
                 <div className="pt-6 border-t mt-6">
-                  <h3 className="font-semibold text-lg tracking-tight text-foreground/80 mb-4">Subscription & Billing</h3>
+                  <h2 className="mb-4 text-lg font-bold tracking-tight text-foreground sm:text-xl">Subscription & Billing</h2>
                   <div className="space-y-3 bg-muted/30 rounded-xl p-4 border text-sm">
                     <div className="flex justify-between items-center">
                       <span className="text-muted-foreground">Current Balance</span>
@@ -621,15 +800,6 @@ export function RestaurantProfileForm({ initialData }: Props) {
               </div>
             </div>
 
-            {/* Sticky Save Button at Bottom */}
-            {isDirty && (
-              <div className="mt-8 pt-6 border-t flex justify-end">
-                <Button type="submit" disabled={isSaving} className="shadow-sm font-medium">
-                  {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Save Changes
-                </Button>
-              </div>
-            )}
           </div>
         </form>
       </Form>

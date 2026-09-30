@@ -414,6 +414,13 @@
       "when": 1790705919446,
       "tag": "0058_add_table_qr_token",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1790765409266,
+      "tag": "0059_restaurant_discovery_profile_assets",
+      "breakpoints": true
     }
   ]
 }

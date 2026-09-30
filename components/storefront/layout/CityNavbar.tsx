@@ -40,7 +40,7 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
       {/* Left: Sidebar Trigger */}
       <Sheet open={isOpen} onOpenChange={setIsOpen}>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="Open navigation" className="size-11 shrink-0 text-primary hover:bg-primary/10 hover:text-primary">
+          <Button variant="ghost" size="icon" aria-label="Open navigation" className="size-11 shrink-0 text-black hover:bg-muted hover:text-black">
             <Menu className="size-5" strokeWidth={2} aria-hidden="true" />
             <span className="sr-only">Open menu</span>
           </Button>
@@ -67,10 +67,10 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
         <Button 
           variant="ghost" 
           size="icon" 
-          className="relative size-11 shrink-0 rounded-full bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 hover:text-primary-foreground" 
+          className="relative size-11 shrink-0 text-black hover:bg-muted hover:text-black"
           onClick={() => setCartOpen(true)}
         >
-          <IconBucket size={26} stroke={2} aria-hidden="true" />
+          <IconBucket size={30} stroke={2} aria-hidden="true" />
           {isCartHydrated && totalItems > 0 && (
             <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border border-primary/20 bg-background px-1 text-[10px] font-bold text-primary shadow-sm">
               {totalItems > 99 ? "99+" : totalItems}

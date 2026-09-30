@@ -13,6 +13,26 @@ import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { deleteSession } from "@/lib/auth/session";
 import { z } from "zod";
 
+function isRestaurantProfileAsset(url: string, restaurantId: string): boolean {
+  const publicUrl = process.env.NEXT_PUBLIC_R2_PUBLIC_URL;
+  if (!publicUrl) return false;
+
+  try {
+    const asset = new URL(url);
+    const base = new URL(publicUrl);
+    const basePath = base.pathname.replace(/\/+$/, "");
+    const prefix = `${basePath}/tenants/${restaurantId}/restaurant/`;
+    const fileName = asset.pathname.startsWith(prefix) ? asset.pathname.slice(prefix.length) : "";
+
+    return asset.origin === base.origin
+      && !asset.search
+      && !asset.hash
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp|avif)$/i.test(fileName);
+  } catch {
+    return false;
+  }
+}
+
 export async function getStoreStatus(restaurantId?: string) {
   const tenantId = restaurantId ?? (await getSession())?.restaurantId ?? STORE_CONSTANTS.RESTAURANT_ID;
   if (!tenantId) return false;
@@ -230,10 +250,23 @@ export async function updateRestaurantProfile(input: unknown) {
     if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid restaurant profile." };
     const data = parsed.data;
 
+    if (data.menuImages.some((url) => !isRestaurantProfileAsset(url, session.restaurantId!))) {
+      return { success: false, error: "Menu images must be uploaded to this restaurant's secure image storage." };
+    }
+
+    const [existing] = await db.select({
+      menuImages: restaurants.menuImages,
+      logoUrl: restaurants.logoUrl,
+      bannerUrl: restaurants.bannerUrl,
+    }).from(restaurants).where(eq(restaurants.id, session.restaurantId)).limit(1);
+    if (!existing) return { success: false, error: "Restaurant profile not found." };
+
     const [updated] = await db.update(restaurants)
       .set({
         logoUrl: data.logoUrl,
         bannerUrl: data.bannerUrl,
+        menuImages: data.menuImages,
+        discoveryKeywords: data.discoveryKeywords,
         headline: data.headline,
         description: data.description,
         location: data.location,
@@ -252,6 +285,21 @@ export async function updateRestaurantProfile(input: unknown) {
       })
       .where(eq(restaurants.id, session.restaurantId))
       .returning({ slug: restaurants.slug });
+
+    if (!updated) return { success: false, error: "Restaurant profile not found." };
+
+    const retainedAssets = new Set([
+      ...data.menuImages,
+      ...(data.logoUrl ? [data.logoUrl] : []),
+      ...(data.bannerUrl ? [data.bannerUrl] : []),
+    ]);
+    const removedMenuImages = existing.menuImages.filter((url) =>
+      !retainedAssets.has(url) && isRestaurantProfileAsset(url, session.restaurantId!),
+    );
+    if (removedMenuImages.length > 0) {
+      const { deleteImageFromR2 } = await import("@/lib/s3");
+      await Promise.all(removedMenuImages.map(deleteImageFromR2));
+    }
 
     updateTag("restaurants");
     updateTag(`restaurant-theme-${session.restaurantId}`);

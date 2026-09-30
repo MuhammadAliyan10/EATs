@@ -47,9 +47,24 @@ export const DEFAULT_PAYMENT_OPTIONS = {
   bankTransfer: { enabled: false, accountTitle: "", accountNumber: "", bankName: "", iban: "" },
 } satisfies z.input<typeof paymentOptionsSchema>;
 
+export function normalizeRestaurantKeyword(keyword: string): string {
+  return keyword.trim().toLowerCase().replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
+}
+
+export function normalizeRestaurantKeywords(keywords: string[]): string[] {
+  return [...new Set(keywords.map(normalizeRestaurantKeyword))];
+}
+
+const restaurantKeywordsSchema = z.array(z.string().trim().min(1, "Keyword cannot be empty.").max(40, "Keywords must be 40 characters or fewer."))
+  .max(5, "A restaurant can have up to 5 keywords.")
+  .transform(normalizeRestaurantKeywords)
+  .pipe(z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use letters, numbers, and single hyphens only.").max(40)).max(5));
+
 export const restaurantProfileSchema = z.object({
   logoUrl: z.string().url().nullable().optional(),
   bannerUrl: z.string().url().nullable().optional(),
+  menuImages: z.array(z.string().url().max(2048)).max(3, "You can upload up to 3 menu images."),
+  discoveryKeywords: restaurantKeywordsSchema,
   headline: z.string().trim().max(160).nullable().optional(),
   description: z.string().trim().max(2000).nullable().optional(),
   location: z.string().trim().max(300).nullable().optional(),
