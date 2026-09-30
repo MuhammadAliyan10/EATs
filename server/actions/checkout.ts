@@ -20,7 +20,7 @@ import {
 } from "@/database/schema";
 import { calculateDistanceKm } from "@/lib/utils/delivery-math";
 import { normalizePakistaniPhone } from "@/lib/phone";
-import { getCachedStoreAvailability } from "@/lib/storefront/store-availability";
+import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { resolveTableQrContext } from "@/lib/storefront/resolve-table-qr-context";
@@ -38,6 +38,7 @@ type CheckoutErrorCode =
   | "PAYMENT_UNAVAILABLE"
   | "PHONE_BLOCKED"
   | "ITEM_UNAVAILABLE"
+  | "PRICE_CHANGED"
   | "INVALID_SELECTION"
   | "DEAL_UNAVAILABLE"
   | "INVALID_COUPON"
@@ -54,6 +55,9 @@ type CheckoutResult =
       restaurantSlug: string;
       citySlug: string;
       createdAt: string;
+      totalAmount: number;
+      orderType: (typeof orders.$inferSelect)["orderType"];
+      paymentMethod: (typeof orders.$inferSelect)["paymentMethod"];
       isDuplicate?: true;
     }
   | { success: false; code: CheckoutErrorCode; error: string };
@@ -198,7 +202,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
 
     const existingOrder = await db.query.orders.findFirst({
       where: and(eq(orders.restaurantId, verifiedRestaurantId), eq(orders.idempotencyKey, tenantIdempotencyKey)),
-      columns: { id: true, trackingToken: true, createdAt: true },
+      columns: { id: true, trackingToken: true, createdAt: true, totalAmount: true, orderType: true, paymentMethod: true },
     });
     if (existingOrder) {
       return {
@@ -209,6 +213,9 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         restaurantSlug: tenant.restaurantSlug,
         citySlug: tenant.citySlug,
         createdAt: (existingOrder.createdAt ?? new Date()).toISOString(),
+        totalAmount: existingOrder.totalAmount,
+        orderType: existingOrder.orderType,
+        paymentMethod: existingOrder.paymentMethod,
         isDuplicate: true,
       };
     }
@@ -236,8 +243,9 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
 
     const features = restaurantFeaturesSchema.safeParse(restaurant.features);
     if (!features.success || !features.data.onlineStore) return fail("RESTAURANT_UNAVAILABLE", "This restaurant is not accepting website orders.");
-    const availability = await getCachedStoreAvailability(restaurant.id, restaurant.isActive)();
-    if (!availability.isOpen) return fail("STORE_CLOSED", "The restaurant is currently closed or paused.");
+    const availabilityByRestaurant = await getBatchStoreAvailability([{ id: restaurant.id, isActive: restaurant.isActive }]);
+    const availability = availabilityByRestaurant.get(restaurant.id);
+    if (!availability?.isOpen) return fail("STORE_CLOSED", "The restaurant is currently closed or paused.");
 
     const customer = request.customer;
     const paymentOptions = paymentOptionsSchema.safeParse(restaurant.paymentOptions);
@@ -401,6 +409,8 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         dealSelections: null,
       });
     }
+    const changedLine = orderLines.find((line, index) => line.unitPrice !== request.expectedUnitPrices[index]);
+    if (changedLine) return fail("PRICE_CHANGED", `The price for ${changedLine.itemName.replace(/^\[DEAL\]\s*/, "")} has changed. Review your bucket and try again.`);
     if (!isSafeAmount(subtotal)) return fail("INVALID_SELECTION", "The order total is too large to process.");
 
     let deliveryFee = 0;
@@ -410,22 +420,26 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     let deliveryAddress: string | null = null;
     if (customer.orderType === "delivery") {
       if (!features.data.delivery) return fail("INVALID_FULFILLMENT", "Delivery is not available at this restaurant.");
-      if (customer.latitude === undefined || customer.longitude === undefined || !customer.deliveryAddress) return fail("DELIVERY_UNAVAILABLE", "A delivery address and map location are required to verify delivery eligibility.");
-      const distance = calculateDistanceKm(
-        customer.latitude,
-        customer.longitude,
-        Number(restaurant.latitude),
-        Number(restaurant.longitude),
-      );
-      const maxRadius = Number(restaurant.maxDeliveryRadiusKm);
-      const baseDistance = Number(restaurant.baseDeliveryDistanceKm);
-      if (!Number.isFinite(distance) || !Number.isFinite(maxRadius) || maxRadius <= 0 || !Number.isFinite(baseDistance) || baseDistance < 0 || !isSafeAmount(restaurant.baseDeliveryFee) || !isSafeAmount(restaurant.extraFeePerKm)) return fail("DELIVERY_UNAVAILABLE", "Delivery settings are not valid for this restaurant.");
-      if (distance > maxRadius) return fail("OUTSIDE_DELIVERY_RADIUS", "The delivery address is outside this restaurant's delivery area.");
-      deliveryFee = calculateDeliveryFeeFromHundredths(distance, restaurant.baseDeliveryFee, baseDistance, restaurant.extraFeePerKm);
-      if (!isSafeAmount(deliveryFee)) return fail("DELIVERY_UNAVAILABLE", "The delivery fee could not be calculated.");
-      deliveryDistanceKm = Number(distance.toFixed(2));
-      deliveryLatitude = customer.latitude.toFixed(7);
-      deliveryLongitude = customer.longitude.toFixed(7);
+      if (!customer.deliveryAddress) return fail("DELIVERY_UNAVAILABLE", "Enter the delivery address.");
+      if (!isSafeAmount(restaurant.baseDeliveryFee) || restaurant.baseDeliveryFee < 0) return fail("DELIVERY_UNAVAILABLE", "Delivery pricing is not configured correctly.");
+      deliveryFee = restaurant.baseDeliveryFee;
+      if (customer.latitude !== undefined && customer.longitude !== undefined) {
+        const distance = calculateDistanceKm(
+          customer.latitude,
+          customer.longitude,
+          Number(restaurant.latitude),
+          Number(restaurant.longitude),
+        );
+        const maxRadius = Number(restaurant.maxDeliveryRadiusKm);
+        const baseDistance = Number(restaurant.baseDeliveryDistanceKm);
+        if (!Number.isFinite(distance) || !Number.isFinite(maxRadius) || maxRadius <= 0 || !Number.isFinite(baseDistance) || baseDistance < 0 || !isSafeAmount(restaurant.extraFeePerKm)) return fail("DELIVERY_UNAVAILABLE", "Delivery settings are not valid for this restaurant.");
+        if (distance > maxRadius) return fail("OUTSIDE_DELIVERY_RADIUS", "The delivery address is outside this restaurant's delivery area.");
+        deliveryFee = calculateDeliveryFeeFromHundredths(distance, restaurant.baseDeliveryFee, baseDistance, restaurant.extraFeePerKm);
+        if (!isSafeAmount(deliveryFee)) return fail("DELIVERY_UNAVAILABLE", "The delivery fee could not be calculated.");
+        deliveryDistanceKm = Number(distance.toFixed(2));
+        deliveryLatitude = customer.latitude.toFixed(7);
+        deliveryLongitude = customer.longitude.toFixed(7);
+      }
       deliveryAddress = customer.deliveryAddress;
     } else if (customer.orderType === "pickup") {
       if (!features.data.pickup) return fail("INVALID_FULFILLMENT", "Pickup is not available at this restaurant.");
@@ -485,7 +499,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         restaurantId: verifiedRestaurantId,
         trackingToken,
         customerName: customer.customerName,
-        customerPhone: customer.customerPhone,
+        customerPhone: normalizedPhone,
         orderType: customer.orderType,
         tableId: tableContext?.tableId ?? null,
         tableNumber: tableContext?.tableName ?? null,
@@ -521,6 +535,9 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
       restaurantSlug: tenant.restaurantSlug,
       citySlug: tenant.citySlug,
       createdAt: createdAt.toISOString(),
+      totalAmount,
+      orderType: customer.orderType,
+      paymentMethod: customer.paymentMethod,
     };
   } catch (error: unknown) {
     if (error instanceof Error && error.message === "CHECKOUT_COUPON_UNAVAILABLE") {
@@ -530,7 +547,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
       try {
         const existingOrder = await db.query.orders.findFirst({
           where: and(eq(orders.restaurantId, restaurantId), eq(orders.idempotencyKey, scopedIdempotencyKey)),
-          columns: { id: true, trackingToken: true, createdAt: true },
+          columns: { id: true, trackingToken: true, createdAt: true, totalAmount: true, orderType: true, paymentMethod: true },
         });
         if (existingOrder) {
           if (!publicTenant) return fail("RESTAURANT_UNAVAILABLE", "This restaurant is not available for online ordering.");
@@ -542,6 +559,9 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
             restaurantSlug: publicTenant.restaurantSlug,
             citySlug: publicTenant.citySlug,
             createdAt: (existingOrder.createdAt ?? new Date()).toISOString(),
+            totalAmount: existingOrder.totalAmount,
+            orderType: existingOrder.orderType,
+            paymentMethod: existingOrder.paymentMethod,
             isDuplicate: true,
           };
         }

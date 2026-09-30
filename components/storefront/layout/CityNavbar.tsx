@@ -27,7 +27,7 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
     return useCartStore.persist.onFinishHydration(markCartHydrated);
   }, []);
 
-  if (isRestaurantStorefrontPath(pathname, citySlug)) return null;
+  if (pathname === `/${citySlug}/checkout` || isRestaurantStorefrontPath(pathname, citySlug)) return null;
 
   const formattedCity = citySlug.replace("-", " ");
   const eatsMatch = formattedCity.match(/^(.*?)(eats)$/i);

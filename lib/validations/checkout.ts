@@ -34,7 +34,7 @@ const checkoutLineItemSchema = z.discriminatedUnion("kind", [
 export const checkoutSchema = z.object({
   orderType: z.enum(["delivery", "pickup", "dine_in"]),
   customerName: z.string().trim().min(2).max(50),
-  customerPhone: z.string().regex(/^03\d{9}$/),
+  customerPhone: z.string().trim().regex(/^03\d{9}$/, "Enter an 11-digit Pakistani mobile number starting with 03."),
   deliveryAddress: z.string().trim().max(500).optional(),
   // Retained only for compatibility with the existing form; it never affects pricing.
   deliveryZone: z.string().max(100).optional(),
@@ -48,8 +48,8 @@ export const checkoutSchema = z.object({
     if (!data.deliveryAddress || data.deliveryAddress.length < 5) {
       ctx.addIssue({ code: "custom", path: ["deliveryAddress"], message: "Enter a complete delivery address." });
     }
-    if (data.latitude === undefined || data.longitude === undefined) {
-      ctx.addIssue({ code: "custom", path: ["latitude"], message: "A delivery location is required to verify the delivery area." });
+    if ((data.latitude === undefined) !== (data.longitude === undefined)) {
+      ctx.addIssue({ code: "custom", path: ["latitude"], message: "Choose a map pin or leave both coordinates blank." });
     }
   }
 });
@@ -61,9 +61,14 @@ export const publicCheckoutRequestSchema = z.object({
   }).strict(),
   customer: checkoutSchema,
   items: z.array(checkoutLineItemSchema).min(1).max(50),
+  // A display-only snapshot used to reject a stale cart. Never used for charging.
+  expectedUnitPrices: z.array(z.number().int().min(0).max(1_000_000)).min(1).max(50),
   idempotencyKey: uuidSchema,
   qrToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
 }).strict().superRefine((request, ctx) => {
+  if (request.expectedUnitPrices.length !== request.items.length) {
+    ctx.addIssue({ code: "custom", path: ["expectedUnitPrices"], message: "The order summary changed. Review the items before continuing." });
+  }
   if (request.customer.orderType === "dine_in" && !request.qrToken) {
     ctx.addIssue({ code: "custom", path: ["qrToken"], message: "A verified table QR token is required for dine-in." });
   }

@@ -1,137 +1,91 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
-import { MapContainer, TileLayer, Marker, useMap, useMapEvents } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from "react-leaflet";
+import type { LeafletMouseEvent, LatLngExpression } from "leaflet";
 import L from "leaflet";
+import { LocateFixed, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { LocateFixed } from "lucide-react";
 
-// Fix for Leaflet marker icons in Next.js
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png",
-  iconUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png",
-  shadowUrl: "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png",
-});
+import "leaflet/dist/leaflet.css";
 
 interface LocationPickerProps {
-  onLocationSelect: (lat: number, lng: number) => void;
-  defaultLocation?: { lat: number; lng: number };
+  onLocationSelect: (latitude: number, longitude: number) => void;
+  mapCenter: { latitude: number; longitude: number };
+  selectedLocation: { latitude: number; longitude: number } | null;
+  disabled?: boolean;
 }
 
-function LocationMarker({ position, setPosition, onLocationSelect }: any) {
-  const map = useMap();
-  const markerRef = useRef<L.Marker>(null);
+const markerIcon = L.divIcon({
+  className: "checkout-map-marker",
+  html: '<span style="display:block;width:24px;height:24px;border:3px solid white;border-radius:9999px;background:#f4512a;box-shadow:0 2px 8px #0005"></span>',
+  iconSize: [24, 24],
+  iconAnchor: [12, 12],
+});
 
-  useMapEvents({
-    click(e) {
-      setPosition(e.latlng);
-      onLocationSelect(e.latlng.lat, e.latlng.lng);
-      map.flyTo(e.latlng, map.getZoom());
-    },
-  });
-
-  const eventHandlers = React.useMemo(
-    () => ({
-      dragend() {
-        const marker = markerRef.current;
-        if (marker != null) {
-          const latlng = marker.getLatLng();
-          setPosition(latlng);
-          onLocationSelect(latlng.lat, latlng.lng);
-        }
-      },
-    }),
-    [setPosition, onLocationSelect]
-  );
-
-  return position === null ? null : (
-    <Marker
-      draggable={true}
-      eventHandlers={eventHandlers}
-      position={position}
-      ref={markerRef}
-    />
-  );
-}
-
-export function LocationPicker({ onLocationSelect, defaultLocation }: LocationPickerProps) {
-  const [mounted, setMounted] = useState(false);
-  const defaultPos = defaultLocation || { lat: 31.8228, lng: 72.6865 }; // Default to Sillanwali
-  const [position, setPosition] = useState<L.LatLng | null>(
-    defaultLocation ? new L.LatLng(defaultLocation.lat, defaultLocation.lng) : null
-  );
-  
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const handleLocateMe = () => {
-    if ("geolocation" in navigator) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          setPosition(new L.LatLng(lat, lng));
-          onLocationSelect(lat, lng);
-        },
-        (err) => {
-          console.error("Error getting location:", err);
-          alert("Could not get your location. Please check your browser permissions.");
-        }
-      );
-    } else {
-      alert("Geolocation is not supported by your browser.");
-    }
-  };
-
-  if (!mounted) {
-    return <div className="h-[300px] w-full bg-muted flex items-center justify-center border border-border">Loading map...</div>;
-  }
-
-  return (
-    <div className="relative w-full border border-border flex flex-col gap-2">
-      <div className="flex justify-between items-center p-2 bg-muted/50 border-b border-border">
-        <span className="text-sm font-bold text-foreground">Select Delivery Location</span>
-        <Button variant="outline" size="sm" onClick={handleLocateMe} type="button" className="gap-2 h-8">
-          <LocateFixed className="w-4 h-4" /> Find My Location
-        </Button>
-      </div>
-      <div className="h-[300px] w-full z-0">
-        <MapContainer 
-          center={position || [defaultPos.lat, defaultPos.lng]} 
-          zoom={14} 
-          style={{ height: "100%", width: "100%" }}
-        >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-          <LocationMarker 
-            position={position} 
-            setPosition={setPosition} 
-            onLocationSelect={onLocationSelect} 
-          />
-          {/* Component to re-center map if geolocation is clicked */}
-          <RecenterMap position={position} />
-        </MapContainer>
-      </div>
-      {!position && (
-        <div className="text-xs text-destructive p-2 font-medium bg-destructive/10">
-          Please select a location on the map.
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RecenterMap({ position }: { position: L.LatLng | null }) {
-  const map = useMap();
-  useEffect(() => {
-    if (position) {
-      map.flyTo(position, map.getZoom());
-    }
-  }, [position, map]);
+function MapClickHandler({ onLocationSelect }: { onLocationSelect: (latitude: number, longitude: number) => void }) {
+  useMapEvents({ click: (event: LeafletMouseEvent) => onLocationSelect(event.latlng.lat, event.latlng.lng) });
   return null;
+}
+
+function RecenterMap({ location }: { location: { latitude: number; longitude: number } | null }) {
+  const map = useMap();
+  useEffect(() => {
+    if (location) map.setView([location.latitude, location.longitude], Math.max(map.getZoom(), 15));
+  }, [location, map]);
+  return null;
+}
+
+export function LocationPicker({ onLocationSelect, mapCenter, selectedLocation, disabled = false }: LocationPickerProps) {
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [isLocating, setIsLocating] = useState(false);
+  const center = useMemo<LatLngExpression>(() => [mapCenter.latitude, mapCenter.longitude], [mapCenter.latitude, mapCenter.longitude]);
+  const handleLocate = useCallback(() => {
+    if (!navigator.geolocation) {
+      setLocationError("Your browser does not support location. Tap the map to set your delivery pin.");
+      return;
+    }
+    setLocationError(null);
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        onLocationSelect(coords.latitude, coords.longitude);
+        setIsLocating(false);
+      },
+      (error) => {
+        setLocationError(error.code === error.PERMISSION_DENIED
+          ? "Location permission was denied. Tap the map to set your delivery pin."
+          : "Could not get your location. Tap the map to set your delivery pin.");
+        setIsLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 30_000 },
+    );
+  }, [onLocationSelect]);
+
+  return <section aria-label="Delivery map location" className="space-y-2">
+    <div className="flex items-center justify-between gap-3">
+      <p className="text-sm font-medium">Delivery pin <span className="font-normal text-muted-foreground">(optional)</span></p>
+      <Button type="button" variant="outline" size="sm" className="h-9 gap-2" onClick={handleLocate} disabled={disabled || isLocating}>
+        <LocateFixed className="size-4" aria-hidden="true" />{isLocating ? "Locating…" : "Use my location"}
+      </Button>
+    </div>
+    <div className="h-52 overflow-hidden rounded-lg border bg-muted sm:h-60">
+      <MapContainer center={center} zoom={13} scrollWheelZoom={false} className="h-full w-full" aria-label="Tap to choose your delivery location">
+        <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+        <MapClickHandler onLocationSelect={onLocationSelect} />
+        <RecenterMap location={selectedLocation} />
+        {selectedLocation ? <Marker
+          position={[selectedLocation.latitude, selectedLocation.longitude]}
+          icon={markerIcon}
+          draggable={!disabled}
+          eventHandlers={{ dragend(event) {
+            const position = event.target.getLatLng();
+            onLocationSelect(position.lat, position.lng);
+          } }}
+        /> : null}
+      </MapContainer>
+    </div>
+    <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><MapPin className="size-3.5 text-primary" aria-hidden="true" />Tap the map or use your current location for an exact delivery fee. You can continue without a pin.</p>
+    {locationError ? <p role="alert" className="text-sm text-destructive">{locationError}</p> : null}
+  </section>;
 }

@@ -57,7 +57,12 @@ export function RiderBoard() {
         const timeElapsed = order.createdAt ? formatDistanceToNow(new Date(order.createdAt)) : "Unknown time";
         
         // Generate Google Maps Deep Link (iOS/Android compatible)
-        const mapsLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.deliveryAddress || "")}`;
+        const deliveryLatitude = order.deliveryLatitude ?? order.latitude;
+        const deliveryLongitude = order.deliveryLongitude ?? order.longitude;
+        const mapQuery = deliveryLatitude !== null && deliveryLongitude !== null
+          ? `${deliveryLatitude},${deliveryLongitude}`
+          : order.deliveryAddress || "";
+        const mapsLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
 
         return (
           <div key={order.id} className="bg-zinc-900 border border-zinc-800 overflow-hidden shadow-md flex flex-col">

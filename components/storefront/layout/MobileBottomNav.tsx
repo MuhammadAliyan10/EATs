@@ -26,6 +26,7 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
   const basePath = `/${citySlug}`;
   const normalizedPath = pathname.replace(/\/+$/, "") || "/";
   const isCityHome = normalizedPath === basePath;
+  if (normalizedPath === `${basePath}/checkout`) return null;
   if (!isCityHome && isRestaurantStorefrontPath(normalizedPath, citySlug)) return null;
   const navItems: { name: string; icon: LucideIcon; href: string; isFeatured?: boolean }[] = [
     {
@@ -47,7 +48,7 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
     {
       name: "Deals",
       icon: Tags,
-      href: `${basePath}#deals`,
+      href: `${basePath}/deals`,
     },
     {
       name: "Track",
@@ -63,10 +64,7 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
     >
       {navItems.map((item) => {
         const Icon = item.icon;
-        const isHashDestination = item.href.includes("#");
-        const isActive = isHashDestination
-          ? normalizedPath === basePath && currentHash === item.href.slice(item.href.indexOf("#"))
-          : normalizedPath === item.href || (item.name === "Home" && normalizedPath === basePath && currentHash === "");
+        const isActive = normalizedPath === item.href || (item.name === "Home" && normalizedPath === basePath && currentHash === "");
 
         if (item.isFeatured) {
           return (

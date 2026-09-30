@@ -13,7 +13,7 @@ import {
 import { useCartStore } from "@/lib/store/cart-store";
 import { Minus, Plus, Trash2 } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { usePathname } from "next/navigation";
 import { isRestaurantStorefrontPath } from "@/lib/storefront/is-restaurant-storefront-path";
@@ -22,6 +22,7 @@ const subscribeToNothing = () => () => {};
 
 export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppressOnRestaurantRoute?: boolean }) {
   const pathname = usePathname();
+  const router = useRouter();
   const mounted = useSyncExternalStore(subscribeToNothing, () => true, () => false);
   const [hasOpenOverlay, setHasOpenOverlay] = useState(false);
   const items = useCartStore((state) => state.items);
@@ -35,6 +36,7 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
   const isRestaurantRoute = pathname.split("/").filter(Boolean).length === 2
     && isRestaurantStorefrontPath(pathname, pathname.split("/").filter(Boolean)[0] ?? "");
   const pathSegments = pathname.split("/").filter(Boolean);
+  const isCheckoutRoute = pathSegments.length === 2 && pathSegments[1] === "checkout";
   const isCityHomeRoute = pathSegments.length === 1 && !["admin", "super-admin", "partner"].includes(pathSegments[0] ?? "");
 
   useEffect(() => {
@@ -60,7 +62,7 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
     return () => observer.disconnect();
   }, []);
 
-  if (!mounted || (suppressOnRestaurantRoute && isRestaurantRoute)) return null;
+  if (!mounted || isCheckoutRoute || (suppressOnRestaurantRoute && isRestaurantRoute)) return null;
 
   const { itemCount, totalPrice } = getTotals();
 
@@ -176,12 +178,17 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
                 <span className="font-bold text-muted-foreground">Total</span>
                 <span className="font-black text-foreground">Rs. {totalPrice}</span>
               </div>
-              <Link href={`/${items[0]?.citySlug || 'city'}/checkout`} className="w-full">
-                <button className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-base font-bold text-white shadow-md transition-transform active:scale-[0.98]">
+              <button type="button" onClick={() => {
+                const city = items[0]?.citySlug;
+                if (!city) return;
+                const tableToken = new URLSearchParams(window.location.search).get("table");
+                const checkoutHref = `/${city}/checkout${tableToken ? `?table=${encodeURIComponent(tableToken)}` : ""}`;
+                setCartOpen(false);
+                router.push(checkoutHref);
+              }} className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-base font-bold text-white shadow-md transition-transform active:scale-[0.98]">
                   <IconBucket size={18} strokeWidth={2.5} />
                   Proceed to Checkout
-                </button>
-              </Link>
+              </button>
             </div>
           </SheetFooter>
         )}

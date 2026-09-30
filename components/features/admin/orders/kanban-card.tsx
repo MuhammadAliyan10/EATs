@@ -1070,7 +1070,7 @@ export const KanbanCard = React.memo(function KanbanCard({
           {order.deliveryNotes && (
             <div className="px-4 py-2 bg-amber-50 dark:bg-amber-900/20 border-b border-dashed border-amber-200 dark:border-amber-900">
               <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-amber-800 dark:text-amber-500 mb-0.5">
-                <FileText className="w-3 h-3" /> Special Instructions
+                <FileText className="w-3 h-3" /> Order Instructions
               </div>
               <div className="text-sm font-bold text-amber-950 dark:text-amber-100">
                 {order.deliveryNotes}
