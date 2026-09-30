@@ -5,10 +5,12 @@ import { MenuClient } from "@/components/storefront/menu/MenuClient";
 
 export default async function MenuPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ citySlug: string }>;
+  searchParams: Promise<{ search?: string }>;
 }) {
-  const { citySlug } = await params;
+  const [{ citySlug }, query] = await Promise.all([params, searchParams]);
 
   // Fetch active restaurants in this city with their items
   const cityRestaurants = await db.query.restaurants.findMany({
@@ -49,12 +51,12 @@ export default async function MenuPage({
         restaurantSlug: String(item.restaurant.slug),
         citySlug: String(item.restaurant.citySlug),
         isAvailable: Boolean(item.isAvailable ?? true),
-        variants: item.variants ? item.variants.map((v: any) => ({
+        variants: item.variants ? item.variants.map((v) => ({
           id: String(v.id),
           name: String(v.name),
           price: Number(v.price),
         })) : [],
-        addOns: item.addOns ? item.addOns.map((a: any) => ({
+        addOns: item.addOns ? item.addOns.map((a) => ({
           id: String(a.id),
           name: String(a.name),
           price: Number(a.price),
@@ -72,6 +74,7 @@ export default async function MenuPage({
       <MenuClient 
         citySlug={citySlug} 
         initialData={groupedMenu} 
+        initialQuery={query.search ?? ""}
       />
     </div>
   );

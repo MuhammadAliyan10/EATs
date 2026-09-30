@@ -1,9 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, LayoutGrid, Flame, Map, Store } from "lucide-react";
+import { Home, Utensils, Tags, ClipboardCheck, Store } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { isRestaurantStorefrontPath } from "@/lib/storefront/is-restaurant-storefront-path";
 
@@ -11,13 +12,22 @@ interface MobileBottomNavProps {
   citySlug: string;
 }
 
+function subscribeToHashChange(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+const getHashSnapshot = () => window.location.hash;
+const getServerHashSnapshot = () => "";
+
 export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
   const pathname = usePathname();
-  if (isRestaurantStorefrontPath(pathname, citySlug)) return null;
-  
+  const currentHash = useSyncExternalStore(subscribeToHashChange, getHashSnapshot, getServerHashSnapshot);
   const basePath = `/${citySlug}`;
-
-  const navItems = [
+  const normalizedPath = pathname.replace(/\/+$/, "") || "/";
+  const isCityHome = normalizedPath === basePath;
+  if (!isCityHome && isRestaurantStorefrontPath(normalizedPath, citySlug)) return null;
+  const navItems: { name: string; icon: LucideIcon; href: string; isFeatured?: boolean }[] = [
     {
       name: "Home",
       icon: Home,
@@ -25,54 +35,52 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
     },
     {
       name: "Menu",
-      icon: LayoutGrid,
+      icon: Utensils,
       href: `${basePath}/menu`,
     },
     {
+      name: "Restaurant",
+      icon: Store,
+      href: `${basePath}#restaurants`,
+      isFeatured: true,
+    },
+    {
       name: "Deals",
-      icon: Flame,
-      href: `${basePath}/deals`,
-      isElevated: true,
+      icon: Tags,
+      href: `${basePath}#deals`,
     },
     {
       name: "Track",
-      icon: Map,
+      icon: ClipboardCheck,
       href: `${basePath}/track`,
-    },
-    {
-      name: "Restaurants",
-      icon: Store,
-      href: `${basePath}/restaurants`,
     },
   ];
 
   return (
     <nav
-      className="fixed inset-x-0 bottom-0 z-[100] flex h-[calc(4rem+env(safe-area-inset-bottom))] items-center justify-around border-t border-border/50 bg-background/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg lg:hidden"
-      style={{ position: "fixed", insetInline: 0, bottom: 0, zIndex: 100 }}
+      className="fixed inset-x-0 bottom-0 z-40 grid h-[calc(4.5rem+env(safe-area-inset-bottom))] grid-cols-5 items-stretch border-t border-border/70 bg-background/95 px-2 pb-[env(safe-area-inset-bottom)] pt-1 shadow-[0_-8px_24px_-20px_rgba(15,23,42,0.45)] backdrop-blur-xl lg:hidden"
+      aria-label="Main navigation"
     >
       {navItems.map((item) => {
         const Icon = item.icon;
-        const isActive = pathname === item.href;
+        const isHashDestination = item.href.includes("#");
+        const isActive = isHashDestination
+          ? normalizedPath === basePath && currentHash === item.href.slice(item.href.indexOf("#"))
+          : normalizedPath === item.href || (item.name === "Home" && normalizedPath === basePath && currentHash === "");
 
-        if (item.isElevated) {
+        if (item.isFeatured) {
           return (
-            <div key={item.name} className="relative flex items-center justify-center h-full w-16">
-              <Link
-                href={item.href}
-                className="absolute -top-5 flex flex-col items-center justify-center outline-none group"
-              >
-                <div className="h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg shadow-primary/40 flex items-center justify-center active:scale-95 transition-transform hover:-translate-y-1">
-                  <Icon className="w-6 h-6" />
-                </div>
-                <span className={cn(
-                  "text-[10px] leading-none mt-1.5 transition-colors font-medium",
-                  isActive ? "text-primary font-bold" : "text-muted-foreground group-hover:text-foreground"
-                )}>
-                  {item.name}
-                </span>
-              </Link>
-            </div>
+            <Link
+              key={item.name}
+              href={item.href}
+              aria-current={isActive ? "page" : undefined}
+              className="flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center text-primary outline-none transition-transform active:scale-95 focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <span className="flex size-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-md shadow-primary/25 ring-1 ring-primary/20">
+                <Icon className="size-6" aria-hidden="true" />
+              </span>
+              <span className="max-w-full truncate text-[10px] font-semibold leading-3">{item.name}</span>
+            </Link>
           );
         }
 
@@ -80,15 +88,14 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
           <Link
             key={item.name}
             href={item.href}
+            aria-current={isActive ? "page" : undefined}
             className={cn(
-              "flex flex-col items-center justify-center w-16 h-full gap-1 outline-none transition-colors",
-              isActive ? "text-primary font-bold" : "text-muted-foreground font-medium hover:text-foreground"
+              "flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary",
+              isActive ? "bg-primary/5 text-primary" : "text-muted-foreground hover:text-primary",
             )}
           >
-            <div className="relative">
-              <Icon className="w-5 h-5" />
-            </div>
-            <span className="text-[10px] leading-none">{item.name}</span>
+            <Icon className={cn("size-5 shrink-0", isActive && "stroke-[2.25px]")} aria-hidden="true" />
+            <span className={cn("max-w-full truncate text-[10px] leading-3", isActive ? "font-semibold" : "font-medium")}>{item.name}</span>
           </Link>
         );
       })}

@@ -28,10 +28,11 @@ interface CategoryGroup {
 interface MenuClientProps {
   citySlug: string;
   initialData: CategoryGroup[];
+  initialQuery?: string;
 }
 
-export function MenuClient({ citySlug, initialData }: MenuClientProps) {
-  const [searchQuery, setSearchQuery] = useState("");
+export function MenuClient({ citySlug, initialData, initialQuery = "" }: MenuClientProps) {
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
   const [activeCategory, setActiveCategory] = useState<string>("");
 
@@ -132,7 +133,7 @@ export function MenuClient({ citySlug, initialData }: MenuClientProps) {
         item.restaurantName.toLowerCase().includes(searchQuery.toLowerCase()) ||
         item.description.toLowerCase().includes(searchQuery.toLowerCase())
       );
-  }, [initialData, searchQuery]);
+  }, [allItems, searchQuery]);
 
   return (
     <>

@@ -17,7 +17,7 @@ export default async function CityLayout({
   return (
     <div className="flex flex-1 flex-col">
       <CityNavbar citySlug={citySlug} />
-      <main className="flex-1 flex flex-col">
+      <main className="flex flex-col">
         {children}
       </main>
       <MobileBottomNav citySlug={citySlug} />

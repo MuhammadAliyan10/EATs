@@ -5,20 +5,23 @@ import { StorefrontProductCard } from "@/components/storefront/StorefrontProduct
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/utils";
 import type { CityHomeCategory, CityHomeData, CityHomeDeal, CityHomeProduct, CityHomeRestaurant } from "@/lib/storefront/city-home-data";
+import { HomeWelcomeHeader } from "@/components/storefront/home/HomeWelcomeHeader";
 
 function DiscoveryRail({
   title,
   subtitle,
   seeAllHref,
+  id,
   children,
 }: {
   title: string;
   subtitle?: string;
   seeAllHref?: string;
+  id?: string;
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-3" aria-label={title}>
+    <section id={id} className="space-y-3 scroll-mt-20" aria-label={title}>
       <header className="flex min-h-10 items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-bold tracking-tight text-zinc-950 sm:text-xl">{title}</h2>
@@ -138,14 +141,15 @@ export function CityHomeDiscovery({ data, citySlug }: { data: CityHomeData; city
   const distinctTrending = data.trending.filter((product) => !popularIds.has(product.item.id));
   return (
     <div className="w-full">
+      <HomeWelcomeHeader citySlug={citySlug} />
       <CityHomeHero hero={data.hero} />
-      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-7 px-4 pb-[calc(88px+3.5rem+env(safe-area-inset-bottom))] pt-4 sm:gap-9 sm:px-6 sm:pb-10 lg:gap-10 lg:px-8">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-7 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4 sm:gap-9 sm:px-6 sm:pb-10 lg:gap-10 lg:px-8">
         <QuickCategoryRail categories={data.categories} citySlug={citySlug} />
         <ProductDiscoveryRail title="Popular near you" subtitle="Most ordered in the last 30 days" products={data.popular} citySlug={citySlug} />
         <ProductDiscoveryRail title="Trending this week" subtitle="Most ordered in the last 7 days" products={distinctTrending} citySlug={citySlug} />
         <ProductDiscoveryRail title="Featured picks" subtitle="Highlighted by restaurants" products={data.featured} citySlug={citySlug} />
-        {data.deals.length ? <DiscoveryRail title="Today’s deals" subtitle="Real offers available from local restaurants">{data.deals.map((deal) => <DealCard key={deal.id} deal={deal} />)}</DiscoveryRail> : null}
-        {data.restaurants.length ? <DiscoveryRail title="Restaurants near you" subtitle="Explore active restaurants in your city">{data.restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</DiscoveryRail> : null}
+        {data.deals.length ? <DiscoveryRail id="deals" title="Today’s deals" subtitle="Real offers available from local restaurants">{data.deals.map((deal) => <DealCard key={deal.id} deal={deal} />)}</DiscoveryRail> : null}
+        {data.restaurants.length ? <DiscoveryRail id="restaurants" title="Restaurants near you" subtitle="Explore active restaurants in your city">{data.restaurants.map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}</DiscoveryRail> : null}
       </div>
     </div>
   );
