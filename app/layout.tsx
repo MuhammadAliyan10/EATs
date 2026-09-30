@@ -90,10 +90,11 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: [
-      { url: "/favicon.ico", sizes: "any" },
-      { url: "/icon.png", type: "image/png" },
+      { url: "/favicon/favicon.ico", sizes: "any" },
+      { url: "/favicon/icon0.svg", type: "image/svg+xml", sizes: "any" },
+      { url: "/favicon/icon1.png", type: "image/png", sizes: "96x96" },
     ],
-    apple: "/apple-icon.png",
+    apple: "/favicon/apple-icon.png",
   },
   manifest: "/site.webmanifest",
   category: "food",
