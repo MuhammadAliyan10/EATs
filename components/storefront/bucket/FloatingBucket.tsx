@@ -68,8 +68,8 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
     <Sheet open={isCartOpen} onOpenChange={setCartOpen}>
       <SheetTrigger asChild>
         {itemCount > 0 && !hasOpenOverlay && !isCityHomeRoute ? (
-          <button className={`fixed ${isRestaurantRoute ? "bottom-4" : "bottom-[88px]"} right-4 z-[60] bg-primary text-primary-foreground w-14 h-14 rounded-full shadow-[0_4px_20px_rgb(0,0,0,0.2)] hover:scale-105 active:scale-95 transition-all flex items-center justify-center`} aria-label={`Open cart with ${itemCount} ${itemCount === 1 ? "item" : "items"}`}>
-            <IconBucket size={24} strokeWidth={2.2} />
+          <button className={`fixed ${isRestaurantRoute ? "bottom-4" : "bottom-[88px]"} right-4 z-[60] bg-primary text-white w-14 h-14 rounded-full shadow-[0_4px_20px_rgb(0,0,0,0.2)] hover:scale-105 active:scale-95 transition-all flex items-center justify-center`} aria-label={`Open cart with ${itemCount} ${itemCount === 1 ? "item" : "items"}`}>
+            <IconBucket size={24} strokeWidth={2.2} className="text-white" />
             <span className="absolute -top-1 -right-1 bg-white text-primary text-[10px] font-black min-w-[20px] h-[20px] flex items-center justify-center rounded-full shadow-sm border border-primary">
               {itemCount}
             </span>
@@ -111,9 +111,9 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
                   
                   {/* Item Details */}
                   <div className="flex flex-col flex-1">
-                    <div className="flex justify-between items-start gap-2">
-                      <div>
-                        <h4 className="font-bold text-foreground text-sm leading-tight">{item.name}</h4>
+                    <div className="flex min-w-0 items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <h4 className="truncate font-bold text-foreground text-sm leading-tight">{item.name}</h4>
                         {item.variantName && (
                           <p className="text-xs font-semibold text-primary mt-1">{item.variantName}</p>
                         )}
@@ -134,19 +134,23 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
 
                     <div className="flex items-center justify-between mt-auto pt-2">
                       {/* Quantity Controls */}
-                      <div className="flex items-center bg-muted rounded-full p-0.5 shadow-sm border border-border/40">
+                      <div className="inline-flex h-9 items-center gap-1 rounded-full border border-primary/20 bg-primary/5 p-1">
                         <button 
+                          type="button"
+                          aria-label={`Remove one ${item.name}`}
                           onClick={() => updateQuantity(item.cartItemId, item.quantity - 1)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary shadow-sm transition-transform active:scale-95"
+                          className="flex size-7 items-center justify-center rounded-full bg-background text-primary shadow-sm transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                         >
-                          <Minus className="h-3 w-3" />
+                          <Minus className="size-3.5" aria-hidden="true" />
                         </button>
-                        <span className="w-8 text-center font-bold text-xs">{item.quantity}</span>
+                        <span aria-live="polite" aria-atomic="true" className="min-w-7 text-center text-sm font-bold tabular-nums">{item.quantity}</span>
                         <button 
+                          type="button"
+                          aria-label={`Add one ${item.name}`}
                           onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary shadow-sm transition-transform active:scale-95"
+                          className="flex size-7 items-center justify-center rounded-full bg-primary text-white shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                         >
-                          <Plus className="h-3 w-3" />
+                          <Plus className="size-3.5" aria-hidden="true" />
                         </button>
                       </div>
 
@@ -173,8 +177,8 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
                 <span className="font-black text-foreground">Rs. {totalPrice}</span>
               </div>
               <Link href={`/${items[0]?.citySlug || 'city'}/checkout`} className="w-full">
-                <button className="w-full bg-primary text-primary-foreground font-black py-4 rounded-xl shadow-lg active:scale-[0.98] transition-transform text-lg flex items-center justify-center gap-2">
-                  <IconBucket size={22} strokeWidth={2.5} />
+                <button className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-base font-bold text-white shadow-md transition-transform active:scale-[0.98]">
+                  <IconBucket size={18} strokeWidth={2.5} />
                   Proceed to Checkout
                 </button>
               </Link>

@@ -1,11 +1,23 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
 import Image from "next/image";
-import { Minus, Plus, Utensils, X } from "lucide-react";
-import { Drawer, DrawerContent, DrawerTrigger } from "@/components/ui/drawer";
-import { useCartStore } from "@/lib/store/cart-store";
+import Link from "next/link";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Minus, Plus, Star, Utensils } from "lucide-react";
+import { useState } from "react";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Drawer, DrawerContent, DrawerDescription, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
+import { getCityMenuCustomization, getCityMenuReviews } from "@/server/actions/city-menu";
+import type { CityMenuCustomization, CityMenuRecommendation } from "@/lib/storefront/city-menu-types";
+import { useCartStore, type CartItemInput } from "@/lib/store/cart-store";
 import { formatCurrency } from "@/lib/utils";
 
 export interface CustomizationProduct {
@@ -19,14 +31,13 @@ export interface CustomizationProduct {
   restaurantSlug: string;
   citySlug: string;
   categoryName?: string;
+  rating?: number | null;
+  reviewCount?: number;
   variants?: { id: string; name: string; price: number }[];
   addOns?: { id: string; name: string; price: number }[];
   suggestedDrinks?: { id: string; name: string; price: number; imageUrl?: string }[];
   recommendedItems?: { id: string; name: string; price: number; imageUrl?: string }[];
 }
-
-const EMPTY_VARIANTS: NonNullable<CustomizationProduct["variants"]> = [];
-const EMPTY_ADDONS: NonNullable<CustomizationProduct["addOns"]> = [];
 
 interface ItemCustomizationDrawerProps {
   product: CustomizationProduct;
@@ -34,376 +45,356 @@ interface ItemCustomizationDrawerProps {
   allowOrdering?: boolean;
 }
 
-export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true }: ItemCustomizationDrawerProps) {
-  const [isOpen, setIsOpen] = useState(false);
-  const addItem = useCartStore((state) => state.addItem);
+function detailInput(product: CustomizationProduct) {
+  return { itemId: product.id, citySlug: product.citySlug, restaurantSlug: product.restaurantSlug };
+}
 
+function ProductSkeleton() {
+  return <div className="space-y-5 p-4 sm:p-6">
+    <Skeleton className="aspect-[4/3] w-full rounded-xl" />
+    <div className="space-y-3"><Skeleton className="h-7 w-3/4" /><Skeleton className="h-4 w-1/2" /><Skeleton className="h-5 w-1/3" /><Skeleton className="h-16 w-full" /></div>
+    <Separator />
+    <Skeleton className="h-5 w-1/3" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" />
+  </div>;
+}
+
+function RecommendationRail({
+  title,
+  items,
+  onSelect,
+  isDrink = false,
+  selectedDrinks,
+  onDrinkQuantityChange,
+  onDrinkVariantChange,
+}: {
+  title: string;
+  items: CityMenuRecommendation[];
+  onSelect: (item: CityMenuRecommendation) => void;
+  isDrink?: boolean;
+  selectedDrinks?: Record<string, { quantity: number; variantId: string | null }>;
+  onDrinkQuantityChange?: (itemId: string, quantity: number) => void;
+  onDrinkVariantChange?: (itemId: string, variantId: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return <section aria-label={title} className="space-y-3">
+    <div className="flex items-center justify-between"><h2 className="text-base font-bold">{title}</h2><Badge variant="secondary">Optional</Badge></div>
+    <div className={isDrink ? "space-y-2" : "flex gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"}>
+      {items.map((item) => {
+        const hasRating = item.rating !== null && item.reviewCount > 0;
+        const rating = hasRating ? (item.rating ?? 0) : 0;
+        const ratingTone = rating >= 4 ? "bg-emerald-50 text-emerald-700" : rating >= 3 ? "bg-amber-50 text-amber-700" : rating > 0 ? "bg-orange-50 text-orange-700" : "bg-muted text-muted-foreground";
+        const selection = selectedDrinks?.[item.id] ?? { quantity: 0, variantId: null };
+        const selectedVariant = item.variants?.find((option) => option.id === selection.variantId);
+        const drinkPrice = selectedVariant?.price ?? item.price;
+        return isDrink ? <div key={item.id} className="flex w-full items-center gap-3 rounded-xl border bg-card p-2">
+          <span className={isDrink ? "relative block size-20 shrink-0 self-center overflow-hidden rounded-lg bg-muted" : "relative block aspect-[4/3] w-full bg-muted"}>
+            {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill sizes={isDrink ? "80px" : "160px"} className="object-cover" /> : <span className="flex size-full items-center justify-center text-muted-foreground"><Utensils className="size-6" aria-hidden="true" /></span>}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 py-1">
+            <span className="flex min-w-0 items-center justify-between gap-2"><span className="line-clamp-1 text-sm font-semibold leading-5">{item.name}</span><span className="flex shrink-0 items-center gap-1">
+              <Button type="button" variant="outline" size="icon" className="size-7 rounded-full" aria-label={`Remove one ${item.name}`} onClick={() => onDrinkQuantityChange?.(item.id, Math.max(0, selection.quantity - 1))} disabled={selection.quantity === 0}><Minus className="size-3.5" /></Button>
+              <span className="min-w-4 text-center text-xs font-semibold" aria-live="polite">{selection.quantity}</span>
+              <Button type="button" variant="outline" size="icon" className="size-7 rounded-full" aria-label={`Add one ${item.name}`} onClick={() => onDrinkQuantityChange?.(item.id, Math.min(99, selection.quantity + 1))} disabled={selection.quantity >= 99 || Boolean(item.variants?.length && !selectedVariant)}><Plus className="size-3.5" /></Button>
+            </span></span>
+            {item.variants && item.variants.length > 0 ? <span className="flex flex-wrap gap-1">{item.variants.map((option) => <Badge key={option.id} asChild variant={option.id === selection.variantId ? "default" : "secondary"} className="h-5 cursor-pointer rounded-md px-1.5 text-[10px] font-medium"><button type="button" aria-pressed={option.id === selection.variantId} onClick={() => onDrinkVariantChange?.(item.id, option.id)}>{option.name}</button></Badge>)}</span> : null}
+            <span className="mt-auto flex items-center justify-between gap-1 pt-1">
+              <span className={`inline-flex min-h-5 items-center gap-1 rounded-full px-1.5 text-[11px] font-semibold ${ratingTone}`} aria-label={hasRating ? `${rating.toFixed(1)} out of 5, ${item.reviewCount} reviews` : "No reviews yet, rating 0"}><Star className={`size-3 ${hasRating ? "fill-current" : ""}`} aria-hidden="true" />{rating.toFixed(1)}</span>
+              <span className="truncate text-right text-xs font-bold">{item.displayPriceFrom && !selectedVariant ? "From " : ""}{formatCurrency(drinkPrice)}</span>
+            </span>
+          </span>
+        </div> : <button key={item.id} type="button" onClick={() => onSelect(item)} className="w-36 shrink-0 overflow-hidden rounded-xl border bg-card text-left transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-40">
+          <span className="relative block aspect-[4/3] w-full bg-muted">
+            {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill sizes="160px" className="object-cover" /> : <span className="flex size-full items-center justify-center text-muted-foreground"><Utensils className="size-6" aria-hidden="true" /></span>}
+          </span>
+          <span className="flex min-w-0 flex-col p-2.5">
+            <span className="line-clamp-1 text-sm font-semibold leading-5">{item.name}</span>
+            <span className="mt-1 flex items-center justify-between gap-1">
+              <span className={`inline-flex min-h-5 items-center gap-1 rounded-full px-1.5 text-[11px] font-semibold ${ratingTone}`} aria-label={hasRating ? `${rating.toFixed(1)} out of 5, ${item.reviewCount} reviews` : "No reviews yet, rating 0"}><Star className={`size-3 ${hasRating ? "fill-current" : ""}`} aria-hidden="true" />{rating.toFixed(1)}</span>
+              <span className="truncate text-right text-xs font-bold">{formatCurrency(item.price)}</span>
+            </span>
+          </span>
+        </button>;
+      })}
+    </div>
+  </section>;
+}
+
+function ReviewSection({ product, details }: { product: CustomizationProduct; details: CityMenuCustomization }) {
+  const reviewsQuery = useInfiniteQuery({
+    queryKey: ["city-product-reviews-v1", product.restaurantId, product.id],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => getCityMenuReviews({ ...detailInput(product), page: pageParam }),
+    getNextPageParam: (lastPage, pages) => lastPage.hasMore ? pages.length : undefined,
+    initialData: { pages: [{ items: details.reviews, hasMore: details.hasMoreReviews }], pageParams: [0] },
+    staleTime: 60_000,
+  });
+  const reviewRows = reviewsQuery.data.pages.flatMap((page) => page.items);
+  return <section className="space-y-3" aria-labelledby="product-reviews-heading">
+    <div className="flex items-baseline justify-between gap-3"><h2 id="product-reviews-heading" className="text-base font-bold">Reviews</h2>{details.rating !== null && details.reviewCount > 0 ? <span className="text-sm text-muted-foreground">{details.rating.toFixed(1)} average · {details.reviewCount} {details.reviewCount === 1 ? "review" : "reviews"}</span> : null}</div>
+    {details.reviewCount === 0 ? <p className="text-sm text-muted-foreground">No reviews yet.</p> : reviewRows.length === 0 ? <p className="text-sm text-muted-foreground">Reviews are temporarily unavailable.</p> : <ul className="divide-y rounded-xl border">
+      {reviewRows.map((review) => <li key={review.id} className="space-y-2 p-3">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm font-semibold">{review.customerName}</span>
+          <span className="flex items-center gap-1 text-xs font-medium"><Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />{review.rating}/5</span>
+        </div>
+        {review.comment ? <p className="whitespace-pre-wrap text-sm leading-5 text-muted-foreground">{review.comment}</p> : null}
+        {review.createdAt ? <time className="block text-xs text-muted-foreground" dateTime={review.createdAt}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(review.createdAt))}</time> : null}
+      </li>)}
+    </ul>}
+    {reviewsQuery.hasNextPage ? <Button type="button" variant="link" className="h-auto px-0" disabled={reviewsQuery.isFetchingNextPage} onClick={() => void reviewsQuery.fetchNextPage()}>{reviewsQuery.isFetchingNextPage ? "Loading reviews…" : reviewsQuery.data.pages.length === 1 ? "View all reviews" : "View more reviews"}</Button> : null}
+    {reviewsQuery.isFetchNextPageError ? <Button type="button" variant="outline" size="sm" onClick={() => void reviewsQuery.fetchNextPage()}>Retry reviews</Button> : null}
+  </section>;
+}
+
+function ProductExperienceContent({
+  product,
+  allowOrdering,
+  onClose,
+  onSelectProduct,
+}: {
+  product: CustomizationProduct;
+  allowOrdering: boolean;
+  onClose: () => void;
+  onSelectProduct: (product: CustomizationProduct) => void;
+}) {
+  const detailsQuery = useQuery({
+    queryKey: ["city-product-detail-v1", product.restaurantId, product.citySlug, product.restaurantSlug, product.id],
+    queryFn: () => getCityMenuCustomization(detailInput(product)),
+    staleTime: 30_000,
+    gcTime: 5 * 60_000,
+  });
+  const details = detailsQuery.data;
+  const variants = details?.variants ?? [];
+  const addOns = details?.addOns ?? [];
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>([]);
   const [quantity, setQuantity] = useState(1);
-  const hasVariants = product.variants && product.variants.length > 0;
-  const defaultVariant = hasVariants ? product.variants![0].id : "";
-  const [selectedVariant, setSelectedVariant] = useState<string>(defaultVariant);
-  const [selectedAddons, setSelectedAddons] = useState<string[]>([]);
-  const [crossSellQuantities, setCrossSellQuantities] = useState<Record<string, number>>({});
-  const [specialInstructions, setSpecialInstructions] = useState("");
+  const [selectedDrinks, setSelectedDrinks] = useState<Record<string, { quantity: number; variantId: string | null }>>({});
+  const [instructions, setInstructions] = useState("");
+  const [pendingCartItem, setPendingCartItem] = useState<CartItemInput | null>(null);
+  const [replaceCartOpen, setReplaceCartOpen] = useState(false);
+  const addItem = useCartStore((state) => state.addItem);
+  const replaceCartForRestaurant = useCartStore((state) => state.replaceCartForRestaurant);
+  const variant = variants.find((entry) => entry.id === selectedVariantId) ?? null;
+  const requiresVariantSelection = variants.length > 0;
+  const missingRequiredSelection = requiresVariantSelection && !variant;
+  const selectedAddOns = addOns.filter((addOn) => selectedAddOnIds.includes(addOn.id));
+  const unitPrice = (variant?.price ?? details?.price ?? product.price) + selectedAddOns.reduce((total, addOn) => total + addOn.price, 0);
+  const selectedDrinkItems = details?.drinks.filter((drink) => (selectedDrinks[drink.id]?.quantity ?? 0) > 0) ?? [];
+  const missingDrinkVariant = selectedDrinkItems.some((drink) => drink.variants?.length && !drink.variants.some((option) => option.id === selectedDrinks[drink.id]?.variantId));
+  const drinksSubtotal = selectedDrinkItems.reduce((total, drink) => {
+    const selection = selectedDrinks[drink.id];
+    const selectedDrinkVariant = drink.variants?.find((option) => option.id === selection?.variantId);
+    return total + (selectedDrinkVariant?.price ?? drink.price) * (selection?.quantity ?? 0);
+  }, 0);
+  const subtotal = unitPrice * quantity + drinksSubtotal;
 
-  const variants = product.variants ?? EMPTY_VARIANTS;
-  const addons = product.addOns ?? EMPTY_ADDONS;
-
-  const suggestedDrinks = product.suggestedDrinks || [];
-  const recommendedItems = product.recommendedItems || [];
-
-  const handleCrossSellQuantity = (name: string, delta: number) => {
-    setCrossSellQuantities((prev) => {
-      const current = prev[name] || 0;
-      const next = Math.max(0, current + delta);
-      if (next === 0) {
-        const rest = { ...prev };
-        delete rest[name];
-        return rest;
-      }
-      return { ...prev, [name]: next };
-    });
-  };
-
-  const handleAddonToggle = (addonId: string) => {
-    setSelectedAddons((prev) => 
-      prev.includes(addonId)
-        ? prev.filter((id) => id !== addonId)
-        : [...prev, addonId]
-    );
-  };
-
-  const calculatedPrice = useMemo(() => {
-    const base = variants.length
-      ? variants.find((variant) => variant.id === selectedVariant)?.price ?? product.price
-      : product.price;
-    
-    const addonsPrice = addons
-      .filter((a) => selectedAddons.includes(a.id))
-      .reduce((sum, addon) => sum + addon.price, 0);
-    return (base + addonsPrice) * quantity;
-  }, [product.price, selectedVariant, selectedAddons, quantity, variants, addons]);
-
-  const handleAddToCart = () => {
-    const result = addItem({
-      menuItemId: product.id,
-      restaurantId: product.restaurantId,
-      restaurantName: product.restaurantName,
-      restaurantSlug: product.restaurantSlug,
-      citySlug: product.citySlug,
-      name: hasVariants ? `${product.name} (${variants.find((variant) => variant.id === selectedVariant)?.name ?? ""})` : product.name,
-      variantId: selectedVariant || undefined,
-      variantName: variants.find((variant) => variant.id === selectedVariant)?.name,
-      addOns: addons.filter((addon) => selectedAddons.includes(addon.id)).map((addon) => ({ id: addon.id, name: addon.name, price: addon.price })),
-      unitPrice: calculatedPrice / quantity, // Store the unit price of this specific customized combination
-      quantity: quantity,
-      imageUrl: product.imageUrl,
-      specialInstructions: specialInstructions.trim() || undefined,
-    });
-    if (!reportCartAddResult(result, `${quantity}x ${product.name} added to bucket`)) return;
-
-    for (const suggestedItem of [...suggestedDrinks, ...recommendedItems]) {
-      const suggestedQuantity = crossSellQuantities[suggestedItem.name] ?? 0;
-      if (suggestedQuantity < 1) continue;
-      const crossSellResult = addItem({
-        menuItemId: suggestedItem.id,
-        restaurantId: product.restaurantId,
-        restaurantName: product.restaurantName,
-        restaurantSlug: product.restaurantSlug,
-        citySlug: product.citySlug,
-        name: suggestedItem.name,
-        quantity: suggestedQuantity,
-        unitPrice: suggestedItem.price,
-        imageUrl: suggestedItem.imageUrl,
+  const addSelectedDrinks = () => {
+    if (!details) return;
+    for (const drink of selectedDrinkItems) {
+      const selection = selectedDrinks[drink.id];
+      const drinkVariant = drink.variants?.find((option) => option.id === selection?.variantId);
+      addItem({
+        menuItemId: drink.id,
+        restaurantId: details.restaurantId,
+        restaurantName: details.restaurantName,
+        restaurantSlug: details.restaurantSlug,
+        citySlug: details.citySlug,
+        name: drink.name,
+        variantId: drinkVariant?.id,
+        variantName: drinkVariant?.name,
+        quantity: selection?.quantity ?? 0,
+        unitPrice: drinkVariant?.price ?? drink.price,
+        imageUrl: drink.imageUrl,
       });
-      if (crossSellResult.status === "invalid_item") reportCartAddResult(crossSellResult, "");
     }
-    setIsOpen(false);
-    
-    // Reset state for next open
-    setTimeout(() => {
-      setQuantity(1);
-      setSelectedVariant(defaultVariant);
-      setSelectedAddons([]);
-      setCrossSellQuantities({});
-      setSpecialInstructions("");
-    }, 300);
   };
 
-  return (
-    <Drawer open={isOpen} onOpenChange={setIsOpen}>
-      <DrawerTrigger asChild>{trigger}</DrawerTrigger>
-      <DrawerContent className="h-[90vh] flex flex-col rounded-t-2xl focus:outline-none bg-background">
-        
-        {/* Hidden close button to trap focus if needed by Radix, but typically Vaul handles it */}
-        <div className="flex-1 overflow-y-auto scrollbar-hide">
-          {/* Hero Section */}
-          <div className="relative w-full aspect-video bg-muted shrink-0">
-            {product.imageUrl ? (
-              <Image src={product.imageUrl} alt={product.name} fill className="object-cover" />
-            ) : (
-              <div className="flex h-full items-center justify-center text-muted-foreground" aria-hidden="true">
-                <Utensils className="h-8 w-8" />
-              </div>
-            )}
-            <button 
-              onClick={() => setIsOpen(false)}
-              className="absolute top-4 right-4 h-8 w-8 bg-black/50 text-white rounded-full flex items-center justify-center backdrop-blur-md active:scale-95 transition-transform"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
+  const switchTo = (item: CityMenuRecommendation) => onSelectProduct({
+    id: item.id,
+    name: item.name,
+    description: "",
+    price: item.price,
+    imageUrl: item.imageUrl ?? "",
+    restaurantName: product.restaurantName,
+    restaurantId: product.restaurantId,
+    restaurantSlug: product.restaurantSlug,
+    citySlug: product.citySlug,
+    categoryName: item.categoryName,
+    rating: item.rating,
+    reviewCount: item.reviewCount,
+  });
 
-          {/* Header */}
-          <div className="px-4 mt-5 mb-6">
-            <h2 className="text-2xl font-black tracking-tight text-foreground leading-tight">
-              {product.name}
-            </h2>
-            {product.description && (
-              <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
-                {product.description}
-              </p>
-            )}
-            <p className="text-lg font-bold text-foreground mt-2">
-              {formatCurrency(product.price)}
-            </p>
-          </div>
+  const createCartInput = (): CartItemInput | null => {
+    if (!details || (variants.length > 0 && !variant)) return null;
+    return {
+      menuItemId: details.id,
+      restaurantId: details.restaurantId,
+      restaurantName: details.restaurantName,
+      restaurantSlug: details.restaurantSlug,
+      citySlug: details.citySlug,
+      name: details.name,
+      variantId: variant?.id,
+      variantName: variant?.name,
+      addOns: selectedAddOns.length ? selectedAddOns : undefined,
+      unitPrice,
+      quantity,
+      imageUrl: details.imageUrl || null,
+      specialInstructions: instructions.trim() || undefined,
+    };
+  };
 
-          {/* Section 1: Variants */}
-          {variants.length > 0 && (
-            <div className="mb-6">
-              <div className="bg-muted px-4 py-2 mb-3">
-                <h3 className="font-bold text-sm text-foreground">Choose Size / Variant</h3>
-                <p className="text-[11px] text-muted-foreground uppercase font-semibold">Required</p>
-              </div>
-              <div className="px-4 flex flex-col gap-0">
-                {variants.map((v) => (
-                  <label key={v.id} className="flex items-center justify-between py-3 border-b border-border/40 last:border-0 cursor-pointer active:bg-muted/30 -mx-4 px-4 transition-colors">
-                    <div className="flex items-center gap-3">
-                      <div className="relative flex items-center justify-center w-5 h-5 rounded-full border-2 border-primary">
-                        {selectedVariant === v.id && <div className="w-2.5 h-2.5 bg-primary rounded-full" />}
-                        <input 
-                          type="radio" 
-                          name="variant" 
-                          value={v.id}
-                          checked={selectedVariant === v.id}
-                          onChange={(e) => setSelectedVariant(e.target.value)}
-                          className="sr-only" 
-                        />
-                      </div>
-                      <span className="font-medium text-sm text-foreground">{v.name}</span>
-                    </div>
-                    {v.price > 0 && (
-                      <span className="text-sm text-muted-foreground font-medium">{formatCurrency(v.price)}</span>
-                    )}
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
+  const handleAdd = () => {
+    if (missingDrinkVariant) return;
+    const item = createCartInput();
+    if (!item || !allowOrdering) return;
+    const result = addItem(item);
+    if (result.status === "different_restaurant_confirmation_required") {
+      setPendingCartItem(item);
+      setReplaceCartOpen(true);
+      return;
+    }
+    addSelectedDrinks();
+    const drinkCount = selectedDrinkItems.reduce((total, drink) => total + (selectedDrinks[drink.id]?.quantity ?? 0), 0);
+    if (reportCartAddResult(result, `${quantity} × ${details?.name ?? product.name}${drinkCount > 0 ? ` and ${drinkCount} drink${drinkCount === 1 ? "" : "s"}` : ""} added to bucket`)) onClose();
+  };
 
-          {/* Section 2: Add-Ons */}
-          {addons.length > 0 && (
-            <div className="mb-6">
-              <div className="bg-muted px-4 py-2 mb-3 flex items-center justify-between">
-                <div>
-                  <h3 className="font-bold text-sm text-foreground">Add Extras</h3>
-                  <p className="text-[11px] text-muted-foreground uppercase font-semibold">Optional</p>
-                </div>
-              </div>
-              <div className="px-4 flex flex-col gap-0">
-                {addons.map((a) => (
-                  <label key={a.id} className="flex items-center justify-between py-3 border-b border-border/40 last:border-0 cursor-pointer active:bg-muted/30 -mx-4 px-4 transition-colors">
-                    <div className="flex items-center gap-3">
-                      <div className={`flex items-center justify-center w-5 h-5 rounded border ${selectedAddons.includes(a.id) ? 'bg-primary border-primary' : 'border-zinc-300'}`}>
-                        {selectedAddons.includes(a.id) && (
-                          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M10 3L4.5 8.5L2 6" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                          </svg>
-                        )}
-                        <input 
-                          type="checkbox" 
-                          checked={selectedAddons.includes(a.id)}
-                          onChange={() => handleAddonToggle(a.id)}
-                          className="sr-only" 
-                        />
-                      </div>
-                      <span className="font-medium text-sm text-foreground">{a.name}</span>
-                    </div>
-                    <span className="text-sm text-muted-foreground font-medium">+ {formatCurrency(a.price)}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
+  const confirmCartReplacement = () => {
+    if (!pendingCartItem) return;
+    const result = replaceCartForRestaurant(pendingCartItem);
+    setPendingCartItem(null);
+    setReplaceCartOpen(false);
+    addSelectedDrinks();
+    const drinkCount = selectedDrinkItems.reduce((total, drink) => total + (selectedDrinks[drink.id]?.quantity ?? 0), 0);
+    if (reportCartAddResult(result, `${pendingCartItem.quantity} × ${pendingCartItem.name}${drinkCount > 0 ? ` and ${drinkCount} drink${drinkCount === 1 ? "" : "s"}` : ""} added to bucket`)) onClose();
+  };
 
-          {/* Section 3: Special Instructions */}
-          <div className="mb-2">
-            <div className="bg-muted px-4 py-2 mb-3">
-              <h3 className="font-bold text-sm text-foreground">Special Instructions</h3>
-              <p className="text-[11px] text-muted-foreground uppercase font-semibold">Optional</p>
-            </div>
-            <div className="px-4">
-              <textarea
-                value={specialInstructions}
-                onChange={(e) => setSpecialInstructions(e.target.value)}
-                placeholder="E.g. No mayo, extra spicy..."
-                className="w-full rounded-xl border border-border/50 bg-white p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 resize-none h-24 shadow-sm"
-              />
-            </div>
-          </div>
+  const pageTitle = details?.name ?? product.name;
 
-          {/* Section 4: Drinks */}
-          {product.categoryName !== 'Drinks' && suggestedDrinks.length > 0 && (
-            <div>
-              <h3 className="text-sm font-bold text-foreground px-4 mt-6 mb-1">Add a Refreshing Drink</h3>
-              <div className="flex overflow-x-auto gap-3 pb-4 snap-x snap-mandatory pt-2 px-4 scrollbar-hide">
-                {suggestedDrinks.map((drink) => {
-                  const qty = crossSellQuantities[drink.name] || 0;
-                  const isSelected = qty > 0;
-                  return (
-                    <div 
-                      key={drink.id}
-                      className={`w-[110px] shrink-0 snap-start flex flex-col items-center gap-2 p-2 rounded-xl border ${isSelected ? 'border-primary bg-primary/5' : 'border-border/50 bg-card'} relative transition-all`}
-                    >
-                      <div 
-                        onClick={() => qty === 0 && handleCrossSellQuantity(drink.name, 1)}
-                        className={`relative w-12 h-12 rounded-md overflow-hidden bg-muted ${qty === 0 ? 'cursor-pointer active:scale-95' : ''}`}
-                      >
-                         {drink.imageUrl ? (
-                           <Image src={drink.imageUrl} alt={drink.name} fill className="object-cover" />
-                         ) : (
-                           <div className="w-full h-full bg-muted" />
-                         )}
-                      </div>
-                      <div className="flex flex-col items-center justify-center mt-1 w-full flex-grow">
-                        <span className="text-[11px] font-semibold text-center leading-tight mb-1">{drink.name}</span>
-                        <span className="text-[10px] text-muted-foreground">+ {formatCurrency(drink.price)}</span>
-                      </div>
-                      
-                      {/* Counter */}
-                      {isSelected ? (
-                        <div className="flex items-center justify-between w-full bg-white rounded-full border border-primary/20 shadow-sm mt-auto">
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); handleCrossSellQuantity(drink.name, -1); }}
-                            className="w-7 h-7 flex items-center justify-center text-primary active:scale-90 transition-transform"
-                          >
-                            <Minus className="w-3 h-3" />
-                          </button>
-                          <span className="text-xs font-bold w-4 text-center">{qty}</span>
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); handleCrossSellQuantity(drink.name, 1); }}
-                            className="w-7 h-7 flex items-center justify-center text-primary active:scale-90 transition-transform"
-                          >
-                            <Plus className="w-3 h-3" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button 
-                          onClick={() => handleCrossSellQuantity(drink.name, 1)}
-                          className="w-full py-1.5 mt-auto text-[10px] font-bold text-primary bg-primary/10 rounded-full hover:bg-primary/20 transition-colors"
-                        >
-                          Add
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+  return <>
+    <header className="relative z-20 flex min-h-12 shrink-0 items-center justify-between border-b bg-background px-3 sm:px-5">
+      <Button type="button" variant="ghost" size="icon" className="size-9 rounded-full text-foreground hover:bg-muted" onClick={onClose} aria-label="Close product details"><ArrowLeft className="size-5" /></Button>
+      <span className="max-w-[65%] truncate text-sm font-medium text-foreground">{product.restaurantName}</span>
+      <DrawerTitle className="sr-only">{pageTitle}</DrawerTitle>
+      <DrawerDescription className="sr-only">View product details, choose options, and add this item to your bucket.</DrawerDescription>
+    </header>
 
-          {/* Section 5: Perfect Matches */}
-          {recommendedItems.length > 0 && (
-            <div className="pb-8">
-              <h3 className="text-sm font-bold text-foreground px-4 mt-6 mb-1">Perfect Matches</h3>
-              <div className="flex overflow-x-auto gap-4 pb-4 snap-x snap-mandatory pt-2 px-4 scrollbar-hide">
-                {recommendedItems.map((item) => {
-                  const qty = crossSellQuantities[item.name] || 0;
-                  const isSelected = qty > 0;
-                  return (
-                    <div 
-                      key={item.id}
-                      className={`w-[180px] shrink-0 snap-start flex flex-col gap-2 p-3 rounded-2xl border ${isSelected ? 'border-primary bg-primary/5' : 'border-border/50 bg-card shadow-sm'} relative transition-all`}
-                    >
-                      <div 
-                        onClick={() => qty === 0 && handleCrossSellQuantity(item.name, 1)}
-                        className={`relative w-full h-28 rounded-xl overflow-hidden bg-muted ${qty === 0 ? 'cursor-pointer active:scale-95 transition-transform' : ''}`}
-                      >
-                         {item.imageUrl ? (
-                           <Image src={item.imageUrl} alt={item.name} fill className="object-cover" />
-                         ) : (
-                           <div className="w-full h-full bg-muted" />
-                         )}
-                      </div>
-                      
-                      <div className="flex flex-col gap-0.5 flex-grow">
-                        <span className="text-sm font-bold line-clamp-2 leading-tight">{item.name}</span>
-                        <span className="text-xs text-primary font-semibold mt-auto">+ {formatCurrency(item.price)}</span>
-                      </div>
-
-                      {/* Counter */}
-                      {isSelected ? (
-                        <div className="flex items-center justify-between w-full bg-white rounded-full border border-primary/20 shadow-sm mt-1">
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); handleCrossSellQuantity(item.name, -1); }}
-                            className="w-8 h-8 flex items-center justify-center text-primary active:scale-90 transition-transform"
-                          >
-                            <Minus className="w-4 h-4" />
-                          </button>
-                          <span className="text-sm font-bold w-6 text-center">{qty}</span>
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); handleCrossSellQuantity(item.name, 1); }}
-                            className="w-8 h-8 flex items-center justify-center text-primary active:scale-90 transition-transform"
-                          >
-                            <Plus className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button 
-                          onClick={() => handleCrossSellQuantity(item.name, 1)}
-                          className="w-full py-2 mt-1 text-xs font-bold text-primary bg-primary/10 rounded-full hover:bg-primary/20 transition-colors"
-                        >
-                          Add
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      {detailsQuery.isPending ? <ProductSkeleton /> : detailsQuery.isError ? <div className="px-5 py-16 text-center" role="alert"><h2 className="font-semibold">Couldn’t load this product.</h2><p className="mt-1 text-sm text-muted-foreground">Check your connection and try again.</p><Button className="mt-4" variant="outline" onClick={() => void detailsQuery.refetch()}>Retry</Button></div> : !details ? <div className="px-5 py-16 text-center"><h2 className="font-semibold">This item is no longer available.</h2><p className="mt-1 text-sm text-muted-foreground">It may have been removed or is currently unavailable.</p></div> : <article className="mx-auto max-w-3xl space-y-6 px-4 pb-4 pt-0 sm:px-6 sm:pb-6 sm:pt-0">
+        <div className="relative -mx-4 mt-0 aspect-[4/3] w-[calc(100%+2rem)] overflow-hidden rounded-none bg-muted sm:-mx-6 sm:mt-0 sm:w-[calc(100%+3rem)] sm:aspect-[16/9]">
+          {details.imageUrl ? <Image src={details.imageUrl} alt={details.name} fill priority sizes="(max-width: 768px) 100vw, 768px" className="object-cover" /> : <div className="flex size-full items-center justify-center text-muted-foreground" aria-hidden="true"><Utensils className="size-12" /></div>}
         </div>
 
-        {/* Keep the details surface useful when ordering is unavailable or this is a digital menu. */}
-        {allowOrdering ? <div className="shrink-0 bg-background border-t border-border/50 p-4 pb-safe flex items-center justify-between shadow-[0_-10px_40px_-15px_rgba(0,0,0,0.1)] z-10 gap-4">
-          
-          {/* Quantity Selector */}
-          <div className="flex items-center bg-muted rounded-full p-1 shrink-0 shadow-sm border border-border/40">
-            <button 
-              onClick={() => setQuantity(Math.max(1, quantity - 1))}
-              className="h-10 w-10 flex items-center justify-center rounded-full bg-white shadow-sm active:scale-95 transition-transform text-zinc-600"
-            >
-              <Minus className="h-4 w-4" />
-            </button>
-            <span className="w-10 text-center font-bold text-sm">{quantity}</span>
-            <button 
-              onClick={() => setQuantity(quantity + 1)}
-              className="h-10 w-10 flex items-center justify-center rounded-full bg-white shadow-sm active:scale-95 transition-transform text-zinc-600"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
+        <section className="space-y-2" aria-label="Product information">
+          <h1 className="text-2xl font-bold leading-tight tracking-tight sm:text-3xl">{details.name}</h1>
+          <Link href={`/${details.citySlug}/${details.restaurantSlug}`} className="inline-block text-sm font-medium text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-primary">{details.restaurantName}</Link>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
+            {details.rating !== null && details.reviewCount > 0 ? <a href="#product-reviews-heading" className="inline-flex items-center gap-1.5 text-sm font-semibold"><Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{details.rating.toFixed(1)}<span className="font-normal text-muted-foreground">· {details.reviewCount} {details.reviewCount === 1 ? "review" : "reviews"}</span></a> : <span className="text-sm text-muted-foreground">No reviews yet</span>}
+            <span className="text-lg font-bold">{variant ? formatCurrency(variant.price) : details.variants.length ? formatCurrency(Math.min(...details.variants.map((option) => option.price))) : formatCurrency(details.price)}</span>
           </div>
+          {details.description ? <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{details.description}</p> : null}
+        </section>
 
-          {/* Add to Cart Button */}
-          <button
-            onClick={handleAddToCart}
-            className="flex-1 bg-primary text-primary-foreground font-black text-sm h-12 rounded-full shadow-md active:scale-[0.98] transition-transform flex items-center justify-center"
-          >
-            Add to Cart - {formatCurrency(calculatedPrice)}
-          </button>
-        </div> : null}
-      </DrawerContent>
-    </Drawer>
-  );
+        <Separator />
+
+        {variants.length > 0 ? <section className="space-y-3" aria-labelledby="product-variants-heading">
+          <div className="flex items-center justify-between gap-3"><h2 id="product-variants-heading" className="text-base font-bold">Choose an option</h2><Badge>Required</Badge></div>
+          <RadioGroup value={variant?.id ?? ""} onValueChange={setSelectedVariantId} aria-labelledby="product-variants-heading" className="gap-2">
+            {variants.map((option) => <label key={option.id} htmlFor={`variant-${product.id}-${option.id}`} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
+              <span className="flex min-w-0 items-center gap-3"><RadioGroupItem id={`variant-${product.id}-${option.id}`} value={option.id} /><span className="truncate text-sm font-medium">{option.name}</span></span>
+              <span className="shrink-0 text-sm font-semibold">{formatCurrency(option.price)}</span>
+            </label>)}
+          </RadioGroup>
+        </section> : null}
+
+        {addOns.length > 0 ? <section className="space-y-3" aria-labelledby="product-addons-heading">
+          <div className="flex items-center justify-between gap-3"><h2 id="product-addons-heading" className="text-base font-bold">Add extras</h2><Badge variant="secondary">Optional</Badge></div>
+          <div className="divide-y rounded-xl border px-3">
+            {addOns.map((addOn) => <label key={addOn.id} htmlFor={`addon-${product.id}-${addOn.id}`} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2.5">
+              <span className="flex min-w-0 items-center gap-3"><Checkbox id={`addon-${product.id}-${addOn.id}`} checked={selectedAddOnIds.includes(addOn.id)} onCheckedChange={(checked) => setSelectedAddOnIds((current) => checked ? [...current, addOn.id] : current.filter((id) => id !== addOn.id))} /><span className="truncate text-sm font-medium">{addOn.name}</span></span>
+              <span className="shrink-0 text-sm text-muted-foreground">+ {formatCurrency(addOn.price)}</span>
+            </label>)}
+          </div>
+        </section> : null}
+
+        {allowOrdering ? <section className="space-y-2" aria-labelledby="product-instructions-heading">
+          <div className="flex items-center justify-between gap-3"><h2 id="product-instructions-heading" className="text-base font-bold">Special instructions</h2><Badge variant="secondary">Optional</Badge></div>
+          <Textarea value={instructions} onChange={(event) => setInstructions(event.target.value.slice(0, 500))} maxLength={500} rows={2} placeholder="e.g. No onions" aria-label="Special instructions for the kitchen" className="min-h-20 resize-y rounded-xl px-3 py-2 text-sm" />
+          <p className="text-right text-xs text-muted-foreground">{instructions.length}/500</p>
+        </section> : null}
+
+        {details.drinks.length > 0 ? <><Separator /><RecommendationRail
+          title="Add a drink"
+          items={details.drinks}
+          onSelect={switchTo}
+          isDrink
+          selectedDrinks={selectedDrinks}
+          onDrinkQuantityChange={(itemId, nextQuantity) => setSelectedDrinks((current) => ({ ...current, [itemId]: { quantity: nextQuantity, variantId: current[itemId]?.variantId ?? null } }))}
+          onDrinkVariantChange={(itemId, variantId) => setSelectedDrinks((current) => ({ ...current, [itemId]: { quantity: current[itemId]?.quantity ?? 0, variantId } }))}
+        /></> : null}
+        {details.recommendations.length > 0 ? <><Separator /><RecommendationRail title={`More from ${details.restaurantName}`} items={details.recommendations} onSelect={switchTo} /></> : null}
+        <Separator />
+        <ReviewSection product={product} details={details} />
+        <div className="h-2" />
+      </article>}
+    </div>
+
+    {allowOrdering ? <footer className="sticky bottom-0 z-30 mt-auto shrink-0 border-t bg-background px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-[0_-8px_24px_-18px_rgba(0,0,0,0.35)] sm:px-6">
+      <div className="mx-auto flex max-w-3xl items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-1 rounded-full border p-1">
+          <Button type="button" variant="ghost" size="icon" className="size-9 rounded-full" onClick={() => setQuantity((current) => Math.max(1, current - 1))} disabled={quantity <= 1} aria-label="Decrease quantity"><Minus className="size-4" /></Button>
+          <span aria-live="polite" aria-atomic="true" className="min-w-6 text-center text-sm font-semibold">{quantity}</span>
+          <Button type="button" variant="ghost" size="icon" className="size-9 rounded-full" onClick={() => setQuantity((current) => Math.min(99, current + 1))} disabled={quantity >= 99} aria-label="Increase quantity"><Plus className="size-4" /></Button>
+        </div>
+        <div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">{missingRequiredSelection || missingDrinkVariant ? "Required choice" : "Subtotal"}</p><p aria-live="polite" aria-atomic="true" className="truncate text-lg font-bold">{missingRequiredSelection ? "Select an option" : missingDrinkVariant ? "Choose drink size" : formatCurrency(subtotal)}</p></div>
+        <Button type="button" className="min-h-12 min-w-32 rounded-full px-4 text-sm font-semibold sm:min-w-40 sm:px-5" onClick={handleAdd} disabled={!details || detailsQuery.isPending || detailsQuery.isError || !allowOrdering || missingRequiredSelection || missingDrinkVariant}>
+          {detailsQuery.isPending ? "Loading item…" : missingRequiredSelection || missingDrinkVariant ? "Choose an option" : "Add to bucket"}
+        </Button>
+      </div>
+    </footer> : null}
+
+    <AlertDialog open={replaceCartOpen} onOpenChange={setReplaceCartOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Replace your current bucket?</AlertDialogTitle>
+          <AlertDialogDescription>Your bucket contains items from another restaurant. Replacing it will remove those items and add this product from {product.restaurantName}.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel onClick={() => setPendingCartItem(null)}>Keep current bucket</AlertDialogCancel>
+          <AlertDialogAction onClick={confirmCartReplacement}>Replace bucket</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>;
+}
+
+export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true }: ItemCustomizationDrawerProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeProduct, setActiveProduct] = useState(product);
+  const [session, setSession] = useState(0);
+
+  const handleOpenChange = (open: boolean) => {
+    setIsOpen(open);
+    if (open) setActiveProduct(product);
+    else {
+      setActiveProduct(product);
+      setSession((current) => current + 1);
+    }
+  };
+
+  return <Drawer open={isOpen} onOpenChange={handleOpenChange} shouldScaleBackground={false}>
+    <DrawerTrigger asChild>{trigger}</DrawerTrigger>
+    {isOpen ? <DrawerContent
+      style={{ top: "10dvh", right: 0, bottom: 0, left: 0, height: "90dvh", maxHeight: "90dvh", minHeight: "90dvh", marginTop: 0 }}
+      className="w-full max-w-none overflow-hidden rounded-t-2xl border-x border-t p-0 text-sm focus:outline-none [&>div:first-child]:hidden"
+    >
+      <ProductExperienceContent
+        key={`${activeProduct.id}-${session}`}
+        product={activeProduct}
+        allowOrdering={allowOrdering}
+        onClose={() => setIsOpen(false)}
+        onSelectProduct={setActiveProduct}
+      />
+    </DrawerContent> : null}
+  </Drawer>;
 }

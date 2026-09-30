@@ -432,6 +432,18 @@
   background-color: var(--muted-foreground);
 }
 
+/* Keep horizontal carousels and overflow rows scrollable without showing a bar. */
+:where(.overflow-x-auto, .overflow-x-scroll) {
+  -ms-overflow-style: none !important;
+  scrollbar-width: none !important;
+}
+
+:where(.overflow-x-auto, .overflow-x-scroll)::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
 /* ─────────────────────────────────────────────────────────────
    HIDE NUMBER INPUT SPINNERS
    ───────────────────────────────────────────────────────────── */

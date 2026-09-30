@@ -1,294 +1,297 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
-import { Search, ChevronDown, ChevronUp } from "lucide-react";
-import { ProductCard } from "@/components/storefront/feed/ProductCard";
+import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useDebounce } from "use-debounce";
+import { Search, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { SmartSearchPanel, getSessionMenuCoordinates } from "@/components/storefront/menu/SmartSearchPanel";
+import { StorefrontProductCard } from "@/components/storefront/StorefrontProductCard";
+import { getCityMenuPage } from "@/server/actions/city-menu";
+import type { CityMenuFilters, CityMenuPageResult, CityMenuSmartFilters, CityMenuSmartOptions, CityMenuTag } from "@/lib/storefront/city-menu-types";
+import { CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
 
-interface MenuItem {
-  id: string;
-  name: string;
-  description: string;
-  basePrice: number;
-  imageUrl: string;
-  restaurantName: string;
-  restaurantId: string;
-  restaurantSlug: string;
-  citySlug: string;
-  isAvailable: boolean;
-  variants?: { id: string; name: string; price: number }[];
-  addOns?: { id: string; name: string; price: number }[];
-}
-
-interface CategoryGroup {
-  categoryId: string;
-  categoryName: string;
-  items: MenuItem[];
-}
+type FilterState = Omit<CityMenuFilters, "cursor" | "limit">;
 
 interface MenuClientProps {
   citySlug: string;
-  initialData: CategoryGroup[];
-  initialQuery?: string;
+  initialFilters: FilterState & { limit: number; cursor: null };
+  initialPage: CityMenuPageResult;
+  tags: CityMenuTag[];
+  smartOptions: CityMenuSmartOptions;
 }
 
-export function MenuClient({ citySlug, initialData, initialQuery = "" }: MenuClientProps) {
-  const [searchQuery, setSearchQuery] = useState(initialQuery);
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
-  const [activeCategory, setActiveCategory] = useState<string>("");
+function readUrlState(citySlug: string): FilterState {
+  const params = new URLSearchParams(window.location.search);
+  const selectedSort = params.get("sort");
+  const services = params.getAll("service");
+  return {
+    citySlug,
+    search: params.get("q") ?? "",
+    tags: params.getAll("tag").slice(0, 8),
+    smartFilters: {
+      product: {
+        spicy: params.get("spicy") === "1",
+        sweet: params.get("sweet") === "1",
+        vegetarian: params.get("vegetarian") === "1",
+        drinks: params.get("drinks") === "1",
+        featured: params.get("featured") === "1",
+        popular: params.get("popular") === "1",
+        isNew: params.get("new") === "1",
+      },
+      fulfillment: {
+        delivery: services.includes("delivery") || params.get("delivery") === "1",
+        pickup: services.includes("pickup") || params.get("pickup") === "1",
+        dineIn: services.includes("dine-in") || params.get("dineIn") === "1",
+      },
+      availability: { openNow: params.get("open") === "1" },
+      location: { nearMe: params.get("near") === "1" },
+    },
+    sort: selectedSort === "top-rated" ? "top-rated" : "recommended",
+  };
+}
+
+function writeUrlState(filters: FilterState, mode: "push" | "replace") {
+  const url = new URL(window.location.href);
+  const params = url.searchParams;
+  if (filters.search.trim()) params.set("q", filters.search.trim());
+  else params.delete("q");
+  params.delete("tag");
+  for (const tag of filters.tags) params.append("tag", tag);
+  if (filters.sort === "recommended") params.delete("sort");
+  else params.set("sort", filters.sort);
+
+  const productParams = [
+    ["spicy", "spicy"], ["sweet", "sweet"], ["vegetarian", "vegetarian"], ["drinks", "drinks"],
+    ["featured", "featured"], ["popular", "popular"], ["isNew", "new"],
+  ] as const satisfies readonly (readonly [keyof CityMenuSmartFilters["product"], string])[];
+  for (const [key, param] of productParams) {
+    if (filters.smartFilters.product[key]) params.set(param, "1");
+    else params.delete(param);
+  }
+  params.delete("service");
+  params.delete("delivery");
+  params.delete("pickup");
+  params.delete("dineIn");
+  if (filters.smartFilters.fulfillment.delivery) params.append("service", "delivery");
+  if (filters.smartFilters.fulfillment.pickup) params.append("service", "pickup");
+  if (filters.smartFilters.fulfillment.dineIn) params.append("service", "dine-in");
+  if (filters.smartFilters.availability.openNow) params.set("open", "1");
+  else params.delete("open");
+  if (filters.smartFilters.location.nearMe) params.set("near", "1");
+  else params.delete("near");
+  // Exact coordinates are intentionally session-only and never written to the shareable URL.
+  params.delete("lat");
+  params.delete("lng");
+
+  const next = `${url.pathname}${params.size > 0 ? `?${params.toString()}` : ""}`;
+  if (mode === "push") window.history.pushState(null, "", next);
+  else window.history.replaceState(null, "", next);
+}
+
+function ProductSkeleton() {
+  return <div className="overflow-hidden rounded-xl border border-border/70 bg-card">
+    <Skeleton className="aspect-[4/3] w-full rounded-none" />
+    <div className="space-y-2 p-3"><Skeleton className="h-4 w-4/5" /><Skeleton className="h-3 w-3/5" /><Skeleton className="h-4 w-2/5" /></div>
+  </div>;
+}
+
+function smartFilterCount(filters: CityMenuSmartFilters, sort: FilterState["sort"]): number {
+  return Object.values(filters.product).filter(Boolean).length
+    + Object.values(filters.fulfillment).filter(Boolean).length
+    + Number(filters.availability.openNow)
+    + Number(filters.location.nearMe)
+    + Number(sort === "top-rated");
+}
+
+export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartOptions }: MenuClientProps) {
+  const [filters, setFilters] = useState<FilterState>(() => ({
+    citySlug,
+    search: initialFilters.search,
+    tags: initialFilters.tags,
+    smartFilters: initialFilters.smartFilters,
+    sort: initialFilters.sort,
+  }));
+  const [search, setSearch] = useState(initialFilters.search);
+  const [debouncedSearch] = useDebounce(search, 300);
+  const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
+  const querySearch = debouncedSearch.trim().length >= 2 ? debouncedSearch.trim() : "";
+  const activeSmartFilters: CityMenuSmartFilters = {
+    ...filters.smartFilters,
+    location: filters.smartFilters.location.nearMe && coordinates
+      ? { nearMe: true, ...coordinates }
+      : filters.smartFilters.location,
+  };
+  const activeState: FilterState = { ...filters, search: querySearch, smartFilters: activeSmartFilters };
+  const queryKey = [
+    "city-menu-v2", citySlug, querySearch, [...filters.tags].sort().join(","), filters.sort,
+    activeSmartFilters.product.spicy, activeSmartFilters.product.sweet, activeSmartFilters.product.vegetarian,
+    activeSmartFilters.product.drinks, activeSmartFilters.product.featured, activeSmartFilters.product.popular,
+    activeSmartFilters.product.isNew, activeSmartFilters.fulfillment.delivery, activeSmartFilters.fulfillment.pickup,
+    activeSmartFilters.fulfillment.dineIn, activeSmartFilters.availability.openNow, activeSmartFilters.location.nearMe,
+    activeSmartFilters.location.nearMe ? activeSmartFilters.location.latitude ?? null : null,
+    activeSmartFilters.location.nearMe ? activeSmartFilters.location.longitude ?? null : null,
+  ] as const;
+  const initialKeyMatches = querySearch === initialFilters.search
+    && filters.tags.slice().sort().join(",") === initialFilters.tags.slice().sort().join(",")
+    && filters.sort === initialFilters.sort
+    && JSON.stringify(filters.smartFilters) === JSON.stringify(initialFilters.smartFilters);
+
+  const query = useInfiniteQuery({
+    queryKey,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => getCityMenuPage({ ...activeState, cursor: pageParam, limit: CITY_MENU_PAGE_SIZE }),
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    initialData: initialKeyMatches ? { pages: [initialPage], pageParams: [null] } : undefined,
+    staleTime: 30_000,
+  });
 
   useEffect(() => {
-    if (searchQuery) return;
+    const storedCoordinates = getSessionMenuCoordinates(citySlug);
+    if (storedCoordinates) {
+      startTransition(() => setCoordinates(storedCoordinates));
+    } else if (initialFilters.smartFilters.location.nearMe) {
+      startTransition(() => setFilters((current) => ({
+        ...current,
+        smartFilters: { ...current.smartFilters, location: { nearMe: false } },
+      })));
+      writeUrlState({
+        citySlug,
+        search: initialFilters.search,
+        tags: initialFilters.tags,
+        smartFilters: { ...initialFilters.smartFilters, location: { nearMe: false } },
+        sort: initialFilters.sort,
+      }, "replace");
+    }
+  }, [citySlug, initialFilters]);
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        // Find the visible section with the highest intersection ratio
-        const visibleEntries = entries.filter(e => e.isIntersecting);
-        if (visibleEntries.length > 0) {
-          // Sort by intersection ratio or simply pick the first one visible
-          const activeEntry = visibleEntries.reduce((prev, current) => 
-            (prev.intersectionRatio > current.intersectionRatio) ? prev : current
-          );
-          setActiveCategory(activeEntry.target.id);
-        }
-      },
-      {
-        rootMargin: "-20% 0px -60% 0px", // Triggers when section is roughly in the top part of viewport
-        threshold: [0, 0.25, 0.5, 0.75, 1],
-      }
-    );
-
-    const sections = document.querySelectorAll("section[id]");
-    sections.forEach((section) => observer.observe(section));
-
-    return () => {
-      sections.forEach((section) => observer.unobserve(section));
+  useEffect(() => {
+    const onPopState = () => {
+      const next = readUrlState(citySlug);
+      const storedCoordinates = getSessionMenuCoordinates(citySlug);
+      setCoordinates(storedCoordinates);
+      if (next.smartFilters.location.nearMe && storedCoordinates) next.smartFilters.location = { nearMe: true, ...storedCoordinates };
+      else if (next.smartFilters.location.nearMe) next.smartFilters.location = { nearMe: false };
+      setFilters(next);
+      setSearch(next.search);
     };
-  }, [searchQuery, initialData]);
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [citySlug]);
 
-  const toggleCategory = (categoryId: string) => {
-    setExpandedCategories((prev) => {
-      const next = new Set(prev);
-      if (next.has(categoryId)) {
-        next.delete(categoryId);
-      } else {
-        next.add(categoryId);
-      }
-      return next;
+  useEffect(() => {
+    if (search !== debouncedSearch) return;
+    writeUrlState({ ...filters, search }, "replace");
+  }, [debouncedSearch, filters, search]);
+
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    return (query.data?.pages ?? []).flatMap((page) => page.items).filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
     });
+  }, [query.data]);
+
+  const patchFilters = useCallback((patch: Partial<FilterState>, historyMode: "push" | "replace" = "push") => {
+    const next = { ...filters, ...patch };
+    writeUrlState({ ...next, search }, historyMode);
+    setFilters(next);
+  }, [filters, search]);
+
+  const toggleTag = (value: string) => {
+    const next = filters.tags.includes(value) ? filters.tags.filter((tag) => tag !== value) : [...filters.tags, value].slice(-8);
+    patchFilters({ tags: next });
   };
 
-  const allItems = useMemo(() => initialData.flatMap((group) => group.items), [initialData]);
-
-  const drinksCategory = useMemo(() => 
-    initialData.find((group) => group.categoryName.toLowerCase().includes("drink") || group.categoryName.toLowerCase().includes("beverage"))?.items || [],
-  [initialData]);
-
-  const getCrossSells = (item: MenuItem) => {
-    // Suggested Drinks: items from drinks category from the same restaurant
-    const suggestedDrinks = drinksCategory
-      .filter((drink) => drink.restaurantSlug === item.restaurantSlug && drink.id !== item.id)
-      .flatMap((drink) => {
-        if (drink.variants && drink.variants.length > 0) {
-          return drink.variants.map((v) => ({
-            id: `${drink.id}-${v.id}`,
-            name: `${drink.name} (${v.name})`,
-            price: drink.basePrice + v.price,
-            imageUrl: drink.imageUrl,
-          }));
-        }
-        return [{
-          id: drink.id,
-          name: drink.name,
-          price: drink.basePrice,
-          imageUrl: drink.imageUrl,
-        }];
-      });
-
-    // Recommended Items: items from the same restaurant, excluding current item and drinks, max 5
-    const recommendedItems = allItems
-      .filter((rec) => 
-        rec.restaurantSlug === item.restaurantSlug && 
-        rec.id !== item.id && 
-        !drinksCategory.some(d => d.id === rec.id)
-      )
-      .slice(0, 5)
-      .map((rec) => ({
-        id: rec.id,
-        name: rec.name,
-        price: rec.basePrice,
-        imageUrl: rec.imageUrl,
-      }));
-
-    // Find the category this item belongs to
-    const categoryName = initialData.find((group) => group.items.some(i => i.id === item.id))?.categoryName;
-
-    return { suggestedDrinks, recommendedItems, categoryName };
+  const clearAll = () => {
+    setSearch("");
+    patchFilters({ search: "", tags: [], smartFilters: {
+      product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },
+      fulfillment: { delivery: false, pickup: false, dineIn: false },
+      availability: { openNow: false },
+      location: { nearMe: false },
+    }, sort: "recommended" });
   };
 
-  const searchResults = useMemo(() => {
-    if (!searchQuery) return [];
-    return allItems
-      .filter((item) =>
-        item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.restaurantName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        item.description.toLowerCase().includes(searchQuery.toLowerCase())
-      );
-  }, [allItems, searchQuery]);
+  const applySmartFilters = (smartFilters: CityMenuSmartFilters, sort = filters.sort) => {
+    const location = smartFilters.location.nearMe && (smartFilters.location.latitude !== undefined && smartFilters.location.longitude !== undefined)
+      ? smartFilters.location
+      : { nearMe: false };
+    const nextSmartFilters = { ...smartFilters, location };
+    setCoordinates(location.nearMe && location.latitude !== undefined && location.longitude !== undefined
+      ? { latitude: location.latitude, longitude: location.longitude }
+      : null);
+    patchFilters({ smartFilters: nextSmartFilters, sort });
+  };
+
+  const isDebouncing = search !== debouncedSearch;
+  const activeCount = smartFilterCount(filters.smartFilters, filters.sort);
+  const anyFilterActive = filters.tags.length > 0 || activeCount > 0;
+  const oneCharacterSearch = search.trim().length === 1;
+  const showInitialSkeleton = isDebouncing || (query.isPending && items.length === 0);
 
   return (
-    <>
-      {/* Search Bar - Sticky */}
-      <div className="sticky top-14 md:top-16 z-40 bg-background/95 backdrop-blur-md py-4">
-        <div className="px-4 w-full max-w-7xl mx-auto relative">
-          <Search className="absolute left-7 top-1/2 -translate-y-1/2 text-muted-foreground w-5 h-5" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search for food, restaurants..."
-            className="w-full h-12 pl-12 pr-4 rounded-full border border-border/50 bg-muted focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all text-sm font-medium"
-          />
+    <div className="mx-auto w-full max-w-7xl px-3 pb-28 pt-5 sm:px-5 md:pt-8">
+      <div className="mb-4 flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Menu</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Explore food from restaurants in your city.</p>
+        </div>
+        <SmartSearchPanel citySlug={citySlug} activeFilters={filters.smartFilters} activeSort={filters.sort} options={smartOptions} activeCount={activeCount} onApply={applySmartFilters} />
+      </div>
+
+      <div className="sticky top-14 z-30 -mx-3 border-y border-border/60 bg-background/95 px-3 py-3 backdrop-blur-md sm:top-16 sm:-mx-5 sm:px-5">
+        <div className="flex items-center gap-2">
+          <label className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search food or restaurants" aria-label="Search food, restaurants, or cuisine" className="h-10 rounded-full border-border/70 bg-muted/50 pl-9 pr-9 text-sm" />
+            {search ? <button type="button" aria-label="Clear search" onClick={() => setSearch("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"><X className="size-4" /></button> : null}
+          </label>
         </div>
 
-        {/* Categories Navigation */}
-        {!searchQuery && (
-          <div className="px-4 w-full max-w-7xl mx-auto mt-4">
-            <div className="flex overflow-x-auto gap-2 pb-1 scrollbar-hide">
-              {initialData.map((group) => {
-                const isActive = activeCategory === group.categoryId;
-                return (
-                  <button
-                    key={group.categoryId}
-                    onClick={() => {
-                      const el = document.getElementById(group.categoryId);
-                      if (el) {
-                        el.scrollIntoView({ behavior: "smooth" });
-                      }
-                    }}
-                    className={`whitespace-nowrap px-4 py-2 text-xs font-bold rounded-full transition-all active:scale-95 ${
-                      isActive
-                        ? "bg-primary text-primary-foreground shadow-sm"
-                        : "bg-muted text-foreground hover:bg-muted/80"
-                    }`}
-                  >
-                    {group.categoryName}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Menu categories">
+          <button type="button" onClick={() => patchFilters({ tags: [] })} aria-pressed={filters.tags.length === 0} className={`shrink-0 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${filters.tags.length === 0 ? "border-primary bg-primary text-white" : "border-border bg-background text-foreground hover:bg-muted"}`}>All</button>
+          {tags.slice(0, 6).map((tag) => <button key={tag.value} type="button" onClick={() => toggleTag(tag.value)} aria-pressed={filters.tags.includes(tag.value)} className={`shrink-0 rounded-full border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${filters.tags.includes(tag.value) ? "border-primary bg-primary text-white" : "border-border bg-background text-foreground hover:bg-muted"}`}>{tag.label}</button>)}
+        </div>
+        {activeCount > 0 ? <div className="mt-2 flex items-center gap-2" aria-live="polite"><Badge variant="secondary" className="rounded-full">Smart Search · {activeCount}</Badge><Button type="button" variant="link" size="sm" className="h-auto px-0 text-primary" onClick={() => applySmartFilters({ product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false }, fulfillment: { delivery: false, pickup: false, dineIn: false }, availability: { openNow: false }, location: { nearMe: false } }, "recommended")}>Clear</Button></div> : null}
       </div>
 
-      <div className="max-w-7xl mx-auto pb-28 px-4">
-        {searchQuery ? (
-          /* Search Results */
-          <div className="pt-6">
-            <h2 className="text-xl font-bold tracking-tight mb-6 text-foreground">
-              Search Results
-            </h2>
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-              {searchResults.map((item) => {
-                const { suggestedDrinks, recommendedItems, categoryName } = getCrossSells(item);
-                return (
-                  <div key={item.id} className="h-full">
-                    <ProductCard
-                      id={item.id}
-                      name={item.name}
-                      description={item.description}
-                      price={item.basePrice}
-                      imageUrl={item.imageUrl}
-                      restaurantName={item.restaurantName}
-                      restaurantId={item.restaurantId}
-                      restaurantSlug={item.restaurantSlug}
-                      citySlug={item.citySlug}
-                      restaurantLink={`/${citySlug}/${item.restaurantSlug}`}
-                      isAvailable={item.isAvailable}
-                      variants={item.variants}
-                      addOns={item.addOns}
-                      categoryName={categoryName}
-                      suggestedDrinks={suggestedDrinks}
-                      recommendedItems={recommendedItems}
-                    />
-                  </div>
-                );
-              })}
-              {searchResults.length === 0 && (
-                <div className="col-span-2 md:col-span-3 lg:col-span-4 py-12 flex flex-col items-center justify-center text-center">
-                  <Search className="w-10 h-10 text-muted-foreground mb-3 opacity-20" />
-                  <h3 className="font-bold text-lg text-zinc-900">No items found</h3>
-                  <p className="text-sm text-muted-foreground">
-                    Try adjusting your search query.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          /* Capped Preview Feed */
-          <div>
-            {initialData.map((group) => {
-              const isExpanded = expandedCategories.has(group.categoryId);
-              const hasMore = group.items.length > 4;
-              const itemsToShow = isExpanded ? group.items : group.items.slice(0, 4);
-
-              return (
-                <section id={group.categoryId} key={group.categoryId} className="my-8 scroll-mt-48">
-                  <h2 className="text-2xl font-black tracking-tight mb-5 text-foreground">
-                    {group.categoryName}
-                  </h2>
-                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-                    {itemsToShow.map((item) => {
-                      const { suggestedDrinks, recommendedItems, categoryName } = getCrossSells(item);
-                      return (
-                        <div key={item.id} className="h-full">
-                          <ProductCard
-                            id={item.id}
-                            name={item.name}
-                            description={item.description}
-                            price={item.basePrice}
-                            imageUrl={item.imageUrl}
-                            restaurantName={item.restaurantName}
-                            restaurantId={item.restaurantId}
-                            restaurantSlug={item.restaurantSlug}
-                            citySlug={item.citySlug}
-                            restaurantLink={`/${citySlug}/${item.restaurantSlug}`}
-                            isAvailable={item.isAvailable}
-                            variants={item.variants}
-                            addOns={item.addOns}
-                            categoryName={categoryName}
-                            suggestedDrinks={suggestedDrinks}
-                            recommendedItems={recommendedItems}
-                          />
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {hasMore && (
-                    <div className="mt-4">
-                      <button
-                        onClick={() => toggleCategory(group.categoryId)}
-                        className="w-full py-3 px-4 rounded-xl font-bold text-sm bg-muted text-foreground hover:bg-muted/80 transition-colors flex items-center justify-center gap-2 active:scale-[0.98]"
-                      >
-                        {isExpanded ? (
-                          <>
-                            Collapse <ChevronUp className="w-4 h-4" />
-                          </>
-                        ) : (
-                          <>
-                            View all {group.items.length} {group.categoryName} <ChevronDown className="w-4 h-4" />
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </div>
-        )}
+      <div className="flex min-h-9 items-center justify-between gap-3 py-3" aria-live="polite" aria-atomic="true">
+        <p className="text-xs text-muted-foreground sm:text-sm">
+          {oneCharacterSearch ? "Type one more character to search." : isDebouncing ? "Searching…" : query.isFetching && items.length === 0 ? "Updating items…" : `${items.length}${query.hasNextPage ? "+" : ""} items`}
+        </p>
+        {(search || anyFilterActive) ? <Button type="button" variant="link" size="sm" className="h-auto px-0 text-primary" onClick={clearAll}>Clear all</Button> : null}
       </div>
-    </>
+
+      {showInitialSkeleton ? <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4" aria-busy="true" aria-label="Loading menu items">{Array.from({ length: CITY_MENU_PAGE_SIZE }, (_, index) => <ProductSkeleton key={index} />)}</div> : query.isError && items.length === 0 ? (
+        <div className="rounded-2xl border border-border px-5 py-10 text-center" role="alert">
+          <h2 className="font-semibold">Menu items couldn’t be loaded.</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Please check your connection and try again.</p>
+          <Button type="button" variant="outline" className="mt-4 rounded-full" onClick={() => void query.refetch()}>Retry</Button>
+        </div>
+      ) : items.length > 0 ? (
+        <div className="grid grid-cols-2 items-start gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4" aria-busy={query.isFetching}>
+          {items.map((item) => <StorefrontProductCard key={item.id} item={item} restaurant={{ restaurantId: item.restaurantId, restaurantName: item.restaurantName, restaurantSlug: item.restaurantSlug, citySlug: item.citySlug }} categoryName={item.categoryName} variant="catalog" canOrder={item.canOrder} />)}
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-border px-5 py-12 text-center" role="status">
+          <Search className="mx-auto size-8 text-muted-foreground/60" aria-hidden="true" />
+          <h2 className="mt-3 text-base font-semibold">{search.trim().length >= 2 ? `No menu items found for “${search.trim()}”.` : activeCount > 0 ? "No items match your preferences." : "No items match these filters."}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Try adjusting Smart Search or clearing your search and filters.</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2"><SmartSearchPanel citySlug={citySlug} activeFilters={filters.smartFilters} activeSort={filters.sort} options={smartOptions} activeCount={activeCount} onApply={applySmartFilters} /><Button type="button" variant="outline" className="rounded-full" onClick={clearAll}>Clear search and filters</Button></div>
+        </div>
+      )}
+
+      {query.isFetchNextPageError ? <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-sm" role="alert"><span className="text-muted-foreground">Couldn’t load more items.</span><Button type="button" variant="outline" className="rounded-full" onClick={() => void query.fetchNextPage()}>Retry</Button></div> : null}
+      {query.hasNextPage && !query.isFetchNextPageError ? <div className="mt-7 flex justify-center">
+        <Button type="button" variant="outline" className="min-w-40 rounded-full" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}>
+          {query.isFetchingNextPage ? "Loading…" : "Load more"}
+        </Button>
+      </div> : null}
+    </div>
   );
 }

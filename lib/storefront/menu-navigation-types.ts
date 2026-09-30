@@ -9,8 +9,8 @@ export interface StorefrontMenuNavigationItem {
   isAvailable: boolean;
   rating: number | null;
   reviewCount: number;
-  variants: { id: string; name: string; price: number }[];
-  addOns: { id: string; name: string; price: number }[];
+  variants?: { id: string; name: string; price: number }[];
+  addOns?: { id: string; name: string; price: number }[];
 }
 
 export interface StorefrontMenuNavigationCategory {

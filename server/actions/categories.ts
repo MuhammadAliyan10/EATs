@@ -1,11 +1,17 @@
 "use server";
 
 import { db } from "@/database/db";
-import { categories, menuItems, dealSlots, deals } from "@/database/schema";
+import { categories, menuItems, dealSlots, deals, restaurants } from "@/database/schema";
 import { eq, asc, sql, and } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { categorySchema, type CategoryFormValues } from "@/lib/validations/category";
 import { requireManagerPermission } from "@/lib/auth/session";
+
+async function invalidatePublicMenu(restaurantId: string) {
+  updateTag(`public-menu-${restaurantId}`);
+  const [restaurant] = await db.select({ citySlug: restaurants.citySlug }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
+  if (restaurant) updateTag(`public-city-menu-${restaurant.citySlug}`);
+}
 
 export type CategoryWithItemCount = Pick<typeof categories.$inferSelect, "id" | "name" | "slug" | "description" | "sortOrder" | "isActive" | "createdAt"> & { itemCount: number };
 
@@ -77,7 +83,7 @@ export async function upsertCategory(data: CategoryFormValues, categoryId?: stri
 
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId}`);
+    await invalidatePublicMenu(session.restaurantId);
     return { success: true };
   } catch (error) {
     console.error("Error upserting category:", error);
@@ -95,7 +101,7 @@ export async function toggleCategoryStatus(categoryId: string, isActive: boolean
       
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId}`);
+    await invalidatePublicMenu(session.restaurantId);
     return { success: true };
   } catch (error) {
     console.error("Error toggling category status:", error);
@@ -130,7 +136,7 @@ export async function deleteCategory(categoryId: string) {
     
     revalidatePath("/admin/categories");
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId}`);
+    await invalidatePublicMenu(session.restaurantId);
     return { success: true };
   } catch (error) {
     console.error("Error deleting category:", error);

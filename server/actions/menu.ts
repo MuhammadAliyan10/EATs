@@ -2,7 +2,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { menuItems, itemVariants, itemAddOns, categories } from "@/database/schema";
+import { menuItems, itemVariants, itemAddOns, categories, restaurants } from "@/database/schema";
 import { eq, ilike, and, desc, sql, inArray } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
@@ -12,6 +12,12 @@ import { z } from "zod";
 
 const slugify = (text: string) =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
+
+async function invalidatePublicMenu(restaurantId: string) {
+  updateTag(`public-menu-${restaurantId}`);
+  const [restaurant] = await db.select({ citySlug: restaurants.citySlug }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
+  if (restaurant) updateTag(`public-city-menu-${restaurant.citySlug}`);
+}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 export interface MenuStats {
@@ -195,7 +201,7 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
     if (obsoleteImageUrl) deleteImageFromR2(obsoleteImageUrl).catch(console.error);
 
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId!}`);
+    await invalidatePublicMenu(session.restaurantId!);
     return { success: true };
   } catch (error) {
     console.error("Error upserting menu item:", error);
@@ -209,7 +215,7 @@ export async function toggleItemAvailability(itemId: string, isAvailable: boolea
   try {
     await db.update(menuItems).set({ isAvailable, updatedAt: new Date() }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId!}`);
+    await invalidatePublicMenu(session.restaurantId!);
     return { success: true };
   } catch (error) {
     console.error("toggleItemAvailability error:", error);
@@ -226,7 +232,7 @@ export async function bulkToggleCategoryAvailability(categoryId: string, isAvail
       .set({ isAvailable, updatedAt: new Date() })
       .where(and(eq(menuItems.categoryId, categoryId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId!}`);
+    await invalidatePublicMenu(session.restaurantId!);
     return { success: true };
   } catch (error) {
     console.error("Bulk toggle error:", error);
@@ -249,13 +255,13 @@ export async function deleteMenuItem(itemId: string) {
     }
 
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId!}`);
+    await invalidatePublicMenu(session.restaurantId!);
     return { success: true };
   } catch {
     try {
       await db.update(menuItems).set({ isAvailable: false }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
       revalidatePath("/admin/menu");
-      updateTag(`public-menu-${session.restaurantId!}`);
+      await invalidatePublicMenu(session.restaurantId!);
       return {
         success: true,
         warning: "Item is linked to existing orders and was archived instead of deleted.",
@@ -273,7 +279,7 @@ export async function updateMenuItemPrice(itemId: string, newPrice: number) {
   try {
     await db.update(menuItems).set({ basePrice: newPrice, updatedAt: new Date() }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
     revalidatePath("/admin/menu");
-    updateTag(`public-menu-${session.restaurantId!}`);
+    await invalidatePublicMenu(session.restaurantId!);
     return { success: true };
   } catch (error) {
     console.error("updateMenuItemPrice error:", error);

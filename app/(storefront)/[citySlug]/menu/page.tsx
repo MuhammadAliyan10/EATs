@@ -1,81 +1,67 @@
-import { db } from "@/database/db";
-import { restaurants, categories, menuItems } from "@/database/schema";
-import { eq, and } from "drizzle-orm";
 import { MenuClient } from "@/components/storefront/menu/MenuClient";
+import { getCityMenuPage, getCityMenuSmartOptions, getCityMenuTags } from "@/server/actions/city-menu";
+import { CITY_MENU_PAGE_SIZE, type CityMenuSort } from "@/lib/storefront/city-menu-types";
+
+type SearchParams = Record<string, string | string[] | undefined>;
+
+function first(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function enabled(value: string | string[] | undefined): boolean {
+  return first(value) === "1";
+}
+
+function includes(value: string | string[] | undefined, expected: string): boolean {
+  return Array.isArray(value) ? value.includes(expected) : value === expected;
+}
 
 export default async function MenuPage({
   params,
   searchParams,
 }: {
   params: Promise<{ citySlug: string }>;
-  searchParams: Promise<{ search?: string }>;
+  searchParams: Promise<SearchParams>;
 }) {
   const [{ citySlug }, query] = await Promise.all([params, searchParams]);
-
-  // Fetch active restaurants in this city with their items
-  const cityRestaurants = await db.query.restaurants.findMany({
-    where: and(eq(restaurants.isActive, true), eq(restaurants.citySlug, citySlug)),
-    with: {
-      menuItems: {
-        where: eq(menuItems.isAvailable, true),
-        with: {
-          variants: true,
-          addOns: true,
-        },
+  const search = first(query.q) ?? "";
+  const tags = (Array.isArray(query.tag) ? query.tag : query.tag ? [query.tag] : []).slice(0, 8);
+  const sort: CityMenuSort = first(query.sort) === "top-rated" ? "top-rated" : "recommended";
+  const initialFilters = {
+    citySlug,
+    search,
+    tags,
+    smartFilters: {
+      product: {
+        spicy: enabled(query.spicy),
+        sweet: enabled(query.sweet),
+        vegetarian: enabled(query.vegetarian),
+        drinks: enabled(query.drinks),
+        featured: enabled(query.featured),
+        popular: enabled(query.popular),
+        isNew: enabled(query.new),
       },
+      fulfillment: {
+        delivery: includes(query.service, "delivery") || enabled(query.delivery),
+        pickup: includes(query.service, "pickup") || enabled(query.pickup),
+        dineIn: includes(query.service, "dine-in") || enabled(query.dineIn),
+      },
+      availability: { openNow: enabled(query.open) },
+      location: { nearMe: enabled(query.near) },
     },
-  });
-
-  const allItems = cityRestaurants.flatMap(r => 
-    r.menuItems.map(i => ({ ...i, restaurant: r }))
-  );
-
-  // Fetch active categories
-  const allCategories = await db.query.categories.findMany({
-    where: eq(categories.isActive, true),
-    orderBy: (categories, { asc }) => [asc(categories.name)],
-  });
-
-  // Group items & convert to strictly primitive types
-  const groupedMenu = allCategories.map(cat => {
-    const items = allItems
-      .filter(item => item.categoryId === cat.id)
-      .map(item => ({
-        id: String(item.id),
-        restaurantId: String(item.restaurant.id),
-        name: String(item.name),
-        description: String(item.description || ""),
-        basePrice: Number(item.basePrice),
-        imageUrl: String(item.imageUrl || ""),
-        restaurantName: String(item.restaurant.name),
-        restaurantSlug: String(item.restaurant.slug),
-        citySlug: String(item.restaurant.citySlug),
-        isAvailable: Boolean(item.isAvailable ?? true),
-        variants: item.variants ? item.variants.map((v) => ({
-          id: String(v.id),
-          name: String(v.name),
-          price: Number(v.price),
-        })) : [],
-        addOns: item.addOns ? item.addOns.map((a) => ({
-          id: String(a.id),
-          name: String(a.name),
-          price: Number(a.price),
-        })) : [],
-      }));
-    return {
-      categoryId: String(cat.id),
-      categoryName: String(cat.name),
-      items,
-    };
-  }).filter(group => group.items.length > 0);
+    sort,
+    cursor: null,
+    limit: CITY_MENU_PAGE_SIZE,
+  };
+  const [initialPage, tagsData, smartOptions] = await Promise.all([
+    getCityMenuPage(initialFilters),
+    getCityMenuTags(citySlug),
+    getCityMenuSmartOptions(citySlug),
+  ]);
 
   return (
-    <div className="min-h-screen bg-zinc-50 pb-28">
-      <MenuClient 
-        citySlug={citySlug} 
-        initialData={groupedMenu} 
-        initialQuery={query.search ?? ""}
-      />
+    <div className="min-h-screen bg-background pb-[calc(env(safe-area-inset-bottom)+6rem)]">
+      <MenuClient citySlug={citySlug} initialFilters={initialFilters} initialPage={initialPage} tags={tagsData} smartOptions={smartOptions} />
     </div>
   );
 }

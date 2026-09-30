@@ -3,7 +3,7 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { db } from "@/database/db";
-import { categories, itemAddOns, itemVariants, menuItems, reviews } from "@/database/schema";
+import { categories, itemVariants, menuItems, reviews } from "@/database/schema";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import type { StorefrontMenuNavigationCategory } from "@/lib/storefront/menu-navigation-types";
 
@@ -41,28 +41,16 @@ function getCachedPublicMenuNavigation(restaurantId: string) {
         .orderBy(asc(menuItems.name), asc(menuItems.id));
 
       const itemIds = availableItems.map((item) => item.id);
-      const [allVariants, availableAddOns, ratingRows] = itemIds.length > 0
+      const [variantStats, ratingRows] = itemIds.length > 0
         ? await Promise.all([
             db.select({
-              id: itemVariants.id,
               menuItemId: itemVariants.menuItemId,
-              name: itemVariants.name,
-              price: itemVariants.price,
-              isAvailable: itemVariants.isAvailable,
-              isArchived: itemVariants.isArchived,
+              configuredCount: sql<number>`count(*) filter (where ${itemVariants.isArchived} = false)::int`,
+              availableCount: sql<number>`count(*) filter (where ${itemVariants.isAvailable} = true and ${itemVariants.isArchived} = false)::int`,
+              minimumPrice: sql<number | null>`min(${itemVariants.price}) filter (where ${itemVariants.isAvailable} = true and ${itemVariants.isArchived} = false)`,
             }).from(itemVariants)
               .where(inArray(itemVariants.menuItemId, itemIds))
-              .orderBy(asc(itemVariants.price), asc(itemVariants.name)),
-            db.select({
-              id: itemAddOns.id,
-              menuItemId: itemAddOns.menuItemId,
-              name: itemAddOns.name,
-              price: itemAddOns.price,
-            }).from(itemAddOns).where(and(
-              inArray(itemAddOns.menuItemId, itemIds),
-              eq(itemAddOns.isAvailable, true),
-              eq(itemAddOns.isArchived, false),
-            )).orderBy(asc(itemAddOns.name)),
+              .groupBy(itemVariants.menuItemId),
             db.select({
               menuItemId: reviews.menuItemId,
               rating: sql<number>`avg(${reviews.rating})::numeric(3,2)`,
@@ -75,20 +63,13 @@ function getCachedPublicMenuNavigation(restaurantId: string) {
               ))
               .groupBy(reviews.menuItemId),
           ])
-        : [[], [], []];
+        : [[], []];
 
-      const variantsByItem = new Map<string, typeof allVariants>();
-      for (const variant of allVariants) {
-        const rows = variantsByItem.get(variant.menuItemId) ?? [];
-        rows.push(variant);
-        variantsByItem.set(variant.menuItemId, rows);
-      }
-      const addOnsByItem = new Map<string, typeof availableAddOns>();
-      for (const addOn of availableAddOns) {
-        const rows = addOnsByItem.get(addOn.menuItemId) ?? [];
-        rows.push(addOn);
-        addOnsByItem.set(addOn.menuItemId, rows);
-      }
+      const variantsByItem = new Map(variantStats.map((row) => [row.menuItemId, {
+        configuredCount: Number(row.configuredCount),
+        availableCount: Number(row.availableCount),
+        minimumPrice: row.minimumPrice === null ? null : Number(row.minimumPrice),
+      }]));
       const ratingsByItem = new Map(ratingRows.map((row) => [row.menuItemId, {
         rating: Number(row.rating),
         reviewCount: Number(row.reviewCount),
@@ -97,28 +78,20 @@ function getCachedPublicMenuNavigation(restaurantId: string) {
       const itemsByCategory = new Map<string, StorefrontMenuNavigationCategory["items"]>();
       for (const item of availableItems) {
         const categoryItems = itemsByCategory.get(item.categoryId) ?? [];
-        const itemVariantRows = variantsByItem.get(item.id) ?? [];
-        const variants = itemVariantRows
-          .filter((variant) => variant.isAvailable && !variant.isArchived)
-          .map(({ id, name, price }) => ({ id, name, price }));
-        const addOns = (addOnsByItem.get(item.id) ?? [])
-          .map(({ id, name, price }) => ({ id, name, price }));
-        const prices = [...new Set(variants.map((variant) => variant.price))].sort((first, second) => first - second);
-        const hasVariants = itemVariantRows.length > 0;
-        const isAvailable = !hasVariants || variants.length > 0;
+        const itemVariantStats = variantsByItem.get(item.id);
+        const hasVariants = (itemVariantStats?.configuredCount ?? 0) > 0;
+        const isAvailable = !hasVariants || (itemVariantStats?.availableCount ?? 0) > 0;
         categoryItems.push({
           id: item.id,
           name: item.name,
           description: item.description,
           imageUrl: item.imageUrl,
           basePrice: item.basePrice,
-          displayPrice: isAvailable ? (prices[0] ?? item.basePrice) : null,
-          displayPriceFrom: prices.length > 1,
+          displayPrice: isAvailable ? (itemVariantStats?.minimumPrice ?? item.basePrice) : null,
+          displayPriceFrom: (itemVariantStats?.availableCount ?? 0) > 1,
           isAvailable,
           rating: ratingsByItem.get(item.id)?.rating ?? null,
           reviewCount: ratingsByItem.get(item.id)?.reviewCount ?? 0,
-          variants,
-          addOns,
         });
         itemsByCategory.set(item.categoryId, categoryItems);
       }

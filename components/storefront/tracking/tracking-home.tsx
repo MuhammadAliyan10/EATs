@@ -129,14 +129,25 @@ export function TrackingHome({ citySlug }: { citySlug: string }) {
   const serverByToken = new Map(serverOrders.map((order) => [order.trackingToken, order]));
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8 pb-28 sm:px-6 sm:py-12">
+    <div className="mx-auto flex w-full max-w-3xl flex-col px-4 py-8 pb-28 sm:px-6 sm:py-12">
       <header className="mb-7">
         <p className="text-sm font-semibold text-primary">Your Eats orders</p>
         <h1 className="mt-1 text-3xl font-bold tracking-tight">Track an order</h1>
         <p className="mt-2 text-sm text-muted-foreground">Your recent orders appear here automatically on this device.</p>
       </header>
 
-      <section aria-labelledby="recent-orders-heading">
+      <section className="mt-8 rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="manual-lookup-heading">
+        <h2 id="manual-lookup-heading" className="font-semibold">Have a tracking link?</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Paste the full tracking link or its secure token. Order numbers are for reference only.</p>
+        <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={submitLookup}>
+          <Input value={lookupValue} onChange={(event) => { setLookupValue(event.target.value); setLookupError(""); }} placeholder="Tracking link or secure token" autoComplete="off" className="h-11 min-w-0 rounded-lg" aria-label="Tracking link or secure token" />
+          <Button type="submit" className="h-11 shrink-0 rounded-lg bg-primary text-white hover:bg-primary/90"><Search className="mr-2 size-4" aria-hidden="true" />Find order</Button>
+        </form>
+        {lookupError && <p className="mt-2 text-sm text-destructive" role="alert">{lookupError}</p>}
+        <p className="mt-3 text-xs text-muted-foreground">A tracking link is created after checkout. Order number alone cannot be used to access private order details.</p>
+      </section>
+
+      <section className="mt-8" aria-labelledby="recent-orders-heading">
         <div className="mb-3 flex items-center justify-between gap-3">
           <h2 id="recent-orders-heading" className="text-lg font-semibold">Recent orders</h2>
           {recentOrders.length > 0 && <span className="text-xs text-muted-foreground">Saved on this device</span>}
@@ -206,18 +217,8 @@ export function TrackingHome({ citySlug }: { citySlug: string }) {
         </Alert>
       )}
 
-      <section className="mt-8 rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="manual-lookup-heading">
-        <h2 id="manual-lookup-heading" className="font-semibold">Have a tracking link?</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Paste the full tracking link or its secure token. Order numbers are for reference only.</p>
-        <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={submitLookup}>
-          <Input value={lookupValue} onChange={(event) => { setLookupValue(event.target.value); setLookupError(""); }} placeholder="Tracking link or secure token" autoComplete="off" className="h-11 min-w-0 rounded-lg" aria-label="Tracking link or secure token" />
-          <Button type="submit" className="h-11 shrink-0 rounded-lg"><Search className="mr-2 size-4" aria-hidden="true" />Find order</Button>
-        </form>
-        {lookupError && <p className="mt-2 text-sm text-destructive" role="alert">{lookupError}</p>}
-        <p className="mt-3 text-xs text-muted-foreground">A tracking link is created after checkout. Order number alone cannot be used to access private order details.</p>
-      </section>
-      <div className="mt-6 text-center">
-        <Button asChild variant="link" className="text-muted-foreground"><Link href={`/${citySlug}`}>Back to restaurants</Link></Button>
+      <div className="mt-6 flex justify-center">
+        <Button asChild className="h-11 rounded-full bg-primary px-6 text-white shadow-sm hover:bg-primary/90"><Link href={`/${citySlug}`}>Back to restaurants <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
       </div>
     </div>
   );

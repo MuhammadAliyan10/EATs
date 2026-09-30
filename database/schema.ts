@@ -371,6 +371,8 @@ export const menuItems = pgTable(
     tenantIdx:    index("menu_items_tenant_idx").on(table.restaurantId),
     categoryIdx:  index("menu_items_category_id_idx").on(table.categoryId),
     availableIdx: index("menu_items_is_available_idx").on(table.isAvailable),
+    cityCatalogIdx: index("menu_items_city_catalog_idx").on(table.restaurantId, table.isArchived, table.isAvailable, table.categoryId, table.id),
+    tagsGinIdx: index("menu_items_tags_gin_idx").using("gin", table.tags),
   })
 );
 
@@ -699,7 +701,7 @@ export const reviews = pgTable("reviews", {
   adminResponse: text("admin_response"),
   respondedAt:   timestamp("responded_at"),
   createdAt:    timestamp("created_at").defaultNow(),
-});
+}, (table) => ({ menuItemIdx: index("reviews_menu_item_idx").on(table.menuItemId) }));
 
 // -----------------------------------------------------------------------------
 // WhatsApp & State Tracking
