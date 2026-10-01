@@ -94,6 +94,24 @@ export async function getSuperAdminRestaurantImageUploadUrl(restaurantId: string
   return { presignedUrl, publicUrl: `${publicUrlBase}/${key}` };
 }
 
+/** Platform-only campaign artwork upload; original filenames are never used as keys. */
+export async function getMarketplaceImageUploadUrl(fileName: string, contentType: string, fileSize: number) {
+  const session = await getSession();
+  if (!session || session.role !== "super-admin") throw new Error("Unauthorized: Super Admin access required.");
+  if (!(await consumeAdminAttempt("upload", session.id, session.id, 50))) throw new Error("Upload request limit reached. Try again later.");
+  if (!Number.isSafeInteger(fileSize) || fileSize < 1 || fileSize > 5 * 1024 * 1024) throw new Error("Marketplace images must be 5 MB or smaller.");
+  const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif" };
+  const extension = extensions[contentType];
+  if (!extension) throw new Error("Only JPEG, PNG, WebP, and AVIF images are allowed.");
+  void fileName;
+  const key = `marketplace/${session.id}/${randomUUID()}.${extension}`;
+  const command = new PutObjectCommand({ Bucket: R2_BUCKET_NAME!, Key: key, ContentType: contentType, ContentLength: fileSize });
+  const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 60 });
+  const publicUrlBase = process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/+$/, "");
+  if (!publicUrlBase) throw new Error("R2 public URL is not configured.");
+  return { presignedUrl, publicUrl: `${publicUrlBase}/${key}` };
+}
+
 export async function discardUnattachedRestaurantProfileImage(input: unknown) {
   const session = await requireRole(["admin"]);
   if (!session.restaurantId) throw new Error("Unauthorized: No restaurant context");

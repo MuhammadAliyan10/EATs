@@ -1,221 +1,189 @@
 "use client";
 
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getPlatformCMS, savePlatformCMS, PlatformConfig } from "@/server/actions/super-admin/cms";
-import { PageHeader } from "@/components/shared/page-header";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Skeleton } from "@/components/ui/skeleton";
+import Image from "next/image";
+import { useEffect, useMemo, useState } from "react";
+import { format } from "date-fns";
+import { toZonedTime, fromZonedTime } from "date-fns-tz";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDebounce } from "use-debounce";
+import { Archive, Copy, Eye, ImagePlus, LoaderCircle, Plus, Save, Search, X } from "lucide-react";
 import { toast } from "sonner";
-import { Save, LayoutTemplate, Megaphone, ShieldAlert } from "lucide-react";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { useForm as useReactHookForm } from "react-hook-form";
-import { useEffect } from "react";
+import { PageHeader } from "@/components/shared/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
+import { getMarketplaceImageUploadUrl } from "@/server/actions/upload";
+import { duplicateMarketplaceContent, getMarketplaceCMS, saveMarketplaceContent, searchMarketplaceEntities } from "@/server/actions/super-admin/cms";
 
-const cmsSchema = z.object({
-  heroTitle: z.string().min(3, "Title must be at least 3 characters"),
-  heroSubtitle: z.string().min(5, "Subtitle must be at least 5 characters"),
-  globalAnnouncement: z.string(),
-  maintenanceMode: z.boolean(),
-});
-
-type CMSFormValues = z.infer<typeof cmsSchema>;
+type Type = "hero" | "banner" | "collection" | "announcement";
+type EntityType = "restaurants" | "items" | "deals";
+type Entry = { type: "restaurant" | "item" | "deal"; id: string; name: string; restaurantName: string };
+type EntityResult = { id: string; name: string; restaurantName: string };
+type Draft = {
+  id?: string; expectedUpdatedAt?: string; type: Type; collectionType: EntityType | ""; internalName: string; title: string; subtitle: string; message: string;
+  imageUrl: string; mobileImageUrl: string; ctaLabel: string; ctaType: "none" | "restaurant" | "restaurants" | "menu" | "deals"; ctaRestaurantId: string;
+  citySlug: string; capability: "all" | "delivery" | "pickup" | "dine_in"; status: "draft" | "scheduled" | "published" | "archived";
+  priority: number; sectionOrder: number; startsAt: string; endsAt: string; entries: Entry[];
+};
+const emptyDraft = (type: Type = "banner"): Draft => ({ type, collectionType: "", internalName: "", title: "", subtitle: "", message: "", imageUrl: "", mobileImageUrl: "", ctaLabel: "", ctaType: "none", ctaRestaurantId: "", citySlug: "", capability: "all", status: "draft", priority: 0, sectionOrder: 0, startsAt: "", endsAt: "", entries: [] });
+const typeLabel: Record<Type, string> = { hero: "Hero", banner: "Promotion", collection: "Collection", announcement: "Announcement" };
+const entityTypeFor: Record<EntityType, Entry["type"]> = { restaurants: "restaurant", items: "item", deals: "deal" };
+const tz = "Asia/Karachi";
+function toInput(value: Date | string | null | undefined) { return value ? format(toZonedTime(new Date(value), tz), "yyyy-MM-dd'T'HH:mm") : ""; }
+function toIso(value: string) { return value ? fromZonedTime(new Date(value), tz).toISOString() : null; }
+function dateLabel(value: Date | string | null) { return value ? format(toZonedTime(new Date(value), tz), "d MMM yyyy, h:mm a") : "No end date"; }
+function Field({ label, children, hint }: { label: string; children: import("react").ReactNode; hint?: string }) { return <div className="space-y-1.5"><Label>{label}</Label>{children}{hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}</div>; }
 
 export function CMSClient() {
   const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState("overview");
+  const [editing, setEditing] = useState<Draft | null>(null);
+  const [previewMode, setPreviewMode] = useState<"desktop" | "mobile" | null>(null);
+  const [search, setSearch] = useState("");
+  const [filterType, setFilterType] = useState("all");
+  const [filterCity, setFilterCity] = useState("all");
+  const [filterStatus, setFilterStatus] = useState("all");
+  const [page, setPage] = useState(1);
+  const [entityQuery, setEntityQuery] = useState("");
+  const [entityResults, setEntityResults] = useState<EntityResult[]>([]);
+  const [entityLoading, setEntityLoading] = useState(false);
+  const [ctaQuery, setCtaQuery] = useState("");
+  const [ctaResults, setCtaResults] = useState<EntityResult[]>([]);
+  const [debouncedSearch] = useDebounce(search.trim(), 250);
+  const [debouncedEntityQuery] = useDebounce(entityQuery.trim(), 250);
+  const [debouncedCtaQuery] = useDebounce(ctaQuery.trim(), 250);
+  const cms = useQuery({ queryKey: ["super-admin", "marketplace-content", debouncedSearch, filterType, filterCity, filterStatus, page], queryFn: () => getMarketplaceCMS({ search: debouncedSearch, type: filterType, city: filterCity, status: filterStatus, page, pageSize: 30 }), staleTime: 15_000, retry: 1 });
+  const mutation = useMutation({ mutationFn: saveMarketplaceContent, onSuccess: async (result) => { toast.success(result.status === "published" ? "Marketplace content published." : result.status === "scheduled" ? "Marketplace content scheduled." : result.status === "archived" ? "Content archived." : "Draft saved."); setEditing(null); await queryClient.invalidateQueries({ queryKey: ["super-admin", "marketplace-content"] }); }, onError: (error) => toast.error(error instanceof Error ? error.message : "Could not save marketplace content.") });
+  const duplicate = useMutation({ mutationFn: duplicateMarketplaceContent, onSuccess: async () => { toast.success("Draft copy created."); await queryClient.invalidateQueries({ queryKey: ["super-admin", "marketplace-content"] }); }, onError: (error) => toast.error(error.message) });
+  const content = useMemo(() => cms.data?.items ?? [], [cms.data?.items]);
+  const cities = cms.data?.cities ?? [];
+  const counts = cms.data?.counts;
+  const orderedContent = useMemo(() => [...content].sort((a, b) => a.sectionOrder - b.sectionOrder), [content]);
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["super-admin", "platform-cms"],
-    queryFn: getPlatformCMS,
-    staleTime: 5 * 60 * 1000,
-  });
-
-  const form = useReactHookForm<CMSFormValues>({
-    resolver: zodResolver(cmsSchema),
-    defaultValues: {
-      heroTitle: "",
-      heroSubtitle: "",
-      globalAnnouncement: "",
-      maintenanceMode: false,
-    },
-  });
+  const entityCollectionType = editing?.type === "collection" ? editing.collectionType : "";
+  const entityCitySlug = editing?.citySlug ?? "";
+  const selectedEntryIds = editing?.type === "collection" ? editing.entries.map((entry) => entry.id).join(",") : "";
+  const ctaCitySlug = editing?.citySlug ?? "";
 
   useEffect(() => {
-    if (data) {
-      form.reset(data);
-    }
-  }, [data, form]);
+    if (!entityCollectionType) return;
+    const ids = selectedEntryIds ? selectedEntryIds.split(",") : [];
+    if (debouncedEntityQuery.length < 2 && ids.length === 0) return;
+    let cancelled = false;
+    void searchMarketplaceEntities({ type: entityCollectionType, ...(debouncedEntityQuery.length >= 2 ? { query: debouncedEntityQuery } : { ids }), citySlug: entityCitySlug || undefined })
+      .then((rows) => { if (!cancelled) setEntityResults(rows); })
+      .catch((error: unknown) => { if (!cancelled) toast.error(error instanceof Error ? error.message : "Could not load eligible content."); })
+      .finally(() => { if (!cancelled) setEntityLoading(false); });
+    return () => { cancelled = true; };
+  }, [entityCollectionType, entityCitySlug, selectedEntryIds, debouncedEntityQuery]);
 
-  const saveMutation = useMutation({
-    mutationFn: savePlatformCMS,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["super-admin", "platform-cms"] });
-      toast.success("Platform CMS updated successfully");
-    },
-    onError: (error) => {
-      toast.error(error instanceof Error ? error.message : "Failed to save CMS config");
-    },
-  });
+  useEffect(() => {
+    if (editing?.ctaType !== "restaurant" || debouncedCtaQuery.length < 2) return;
+    let cancelled = false;
+    void searchMarketplaceEntities({ type: "restaurants", query: debouncedCtaQuery, citySlug: ctaCitySlug || undefined }).then((rows) => { if (!cancelled) setCtaResults(rows); }).catch((error: unknown) => { if (!cancelled) toast.error(error instanceof Error ? error.message : "Restaurant search failed."); });
+    return () => { cancelled = true; };
+  }, [editing?.ctaType, ctaCitySlug, debouncedCtaQuery]);
 
-  function onSubmit(values: any) {
-    saveMutation.mutate(values as PlatformConfig);
+  function openNew(type: Type) { setEntityQuery(""); setEntityResults([]); setCtaQuery(""); setCtaResults([]); setEditing(emptyDraft(type)); }
+  async function openExisting(item: (typeof content)[number]) {
+    const collectionType = item.collectionType === "restaurants" || item.collectionType === "items" || item.collectionType === "deals" ? item.collectionType : "";
+    const entries = item.entries.map((entry) => ({ type: entry.entityType as Entry["type"], id: entry.restaurantId ?? entry.menuItemId ?? entry.dealId ?? "", name: "", restaurantName: "" })).filter((entry) => entry.id);
+    const [hydrated, ctaHydrated] = await Promise.all([
+      collectionType && entries.length ? searchMarketplaceEntities({ type: collectionType, ids: entries.map((entry) => entry.id), citySlug: item.citySlug ?? undefined }) : Promise.resolve([]),
+      item.ctaType === "restaurant" && item.ctaRestaurantId ? searchMarketplaceEntities({ type: "restaurants", ids: [item.ctaRestaurantId], citySlug: item.citySlug ?? undefined }) : Promise.resolve([]),
+    ]);
+    setEntityResults(hydrated);
+    setEntityQuery("");
+    setCtaQuery(ctaHydrated[0]?.name ?? "");
+    setCtaResults(ctaHydrated);
+    setEditing({ id: item.id, expectedUpdatedAt: new Date(item.updatedAt).toISOString(), type: item.type as Type, collectionType, internalName: item.internalName, title: item.title, subtitle: item.subtitle ?? "", message: item.message ?? "", imageUrl: item.imageUrl ?? "", mobileImageUrl: item.mobileImageUrl ?? "", ctaLabel: item.ctaLabel ?? "", ctaType: (item.ctaType as Draft["ctaType"]) ?? "none", ctaRestaurantId: item.ctaRestaurantId ?? "", citySlug: item.citySlug ?? "", capability: item.capability as Draft["capability"], status: item.status as Draft["status"], priority: item.priority, sectionOrder: item.sectionOrder, startsAt: toInput(item.startsAt), endsAt: toInput(item.endsAt), entries: entries.map((entry) => { const row = hydrated.find((result) => result.id === entry.id); return { ...entry, name: row?.name ?? "Unavailable linked item", restaurantName: row?.restaurantName ?? "Unavailable" }; }) });
   }
-
-  if (isLoading) {
-    return <CMSSkeleton />;
+  function patch<K extends keyof Draft>(key: K, value: Draft[K]) { setEditing((current) => current ? { ...current, [key]: value } : null); }
+  async function uploadImage(event: React.ChangeEvent<HTMLInputElement>, key: "imageUrl" | "mobileImageUrl") {
+    const file = event.target.files?.[0];
+    if (!file || !editing) return;
+    try {
+      const signed = await getMarketplaceImageUploadUrl(file.name, file.type, file.size);
+      const response = await fetch(signed.presignedUrl, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+      if (!response.ok) throw new Error("The image upload was rejected by storage.");
+      patch(key, signed.publicUrl);
+      toast.success("Image uploaded. Save the campaign to use it.");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Image upload failed."); }
+    event.target.value = "";
   }
+  function save(status: Draft["status"]) {
+    if (!editing) return;
+    mutation.mutate({ ...editing, status, citySlug: editing.citySlug || null, ctaRestaurantId: editing.ctaType === "restaurant" ? editing.ctaRestaurantId || undefined : undefined, collectionType: editing.type === "collection" ? editing.collectionType || undefined : undefined, startsAt: toIso(editing.startsAt), endsAt: toIso(editing.endsAt), entries: editing.entries.map(({ type, id }) => ({ type, id })) });
+  }
+  function addEntry(row: EntityResult) {
+    if (!editing || !editing.collectionType) return;
+    const type = entityTypeFor[editing.collectionType];
+    if (editing.entries.some((entry) => entry.id === row.id)) return;
+    if (editing.entries.length >= 12) { toast.error("A collection can include up to 12 entries."); return; }
+    patch("entries", [...editing.entries, { type, id: row.id, name: row.name, restaurantName: row.restaurantName }]);
+  }
+  const visibleItems = activeTab === "homepage" ? orderedContent.filter((item) => item.type === "hero" || item.type === "banner") : activeTab === "collections" ? orderedContent.filter((item) => item.type === "collection") : activeTab === "promotions" ? orderedContent.filter((item) => item.type === "banner" || item.collectionType === "deals") : activeTab === "announcements" ? orderedContent.filter((item) => item.type === "announcement") : orderedContent;
 
-  return (
-    <div className="space-y-6">
-      <PageHeader 
-        heading="Content Management" 
-        description="Global platform text, announcements, and maintenance modes."
-      />
+  if (cms.isPending) return <div className="space-y-5"><PageHeader heading="Marketplace Content" description="Manage customer-facing content by city." /><Skeleton className="h-10 w-full" /><Skeleton className="h-56 w-full" /></div>;
+  if (cms.isError) return <div className="space-y-5"><PageHeader heading="Marketplace Content" description="Manage customer-facing content by city." /><Card><CardContent className="flex items-center justify-between gap-4 p-6"><p role="alert" className="text-sm text-destructive">Marketplace content could not be loaded.</p><Button variant="outline" onClick={() => void cms.refetch()}>Try again</Button></CardContent></Card></div>;
 
-      <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-          <div className="grid gap-6 md:grid-cols-2">
-            
-            {/* Landing Page Content */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <LayoutTemplate className="w-5 h-5 text-indigo-500" />
-                  Landing Page Content
-                </CardTitle>
-                <CardDescription>Control the marketing site hero section.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <FormField
-                  control={form.control as any}
-                  name="heroTitle"
-                  render={({ field }: any) => (
-                    <FormItem>
-                      <FormLabel>Hero Title</FormLabel>
-                      <FormControl>
-                        <Input placeholder="EATs Operating System" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control as any}
-                  name="heroSubtitle"
-                  render={({ field }: any) => (
-                    <FormItem>
-                      <FormLabel>Hero Subtitle</FormLabel>
-                      <FormControl>
-                        <Textarea placeholder="Powering delivery and dine-in..." {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
-
-            {/* Platform Announcements */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Megaphone className="w-5 h-5 text-emerald-500" />
-                  Tenant Announcements
-                </CardTitle>
-                <CardDescription>Broadcast a banner to all tenant admin panels.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <FormField
-                  control={form.control as any}
-                  name="globalAnnouncement"
-                  render={({ field }: any) => (
-                    <FormItem>
-                      <FormLabel>Global Banner Text</FormLabel>
-                      <FormControl>
-                        <Textarea placeholder="e.g. Scheduled maintenance on Friday at 2 AM..." {...field} />
-                      </FormControl>
-                      <FormDescription>Leave blank to hide the banner.</FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
-
-            {/* Danger Zone */}
-            <Card className="border-red-200">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-red-600">
-                  <ShieldAlert className="w-5 h-5" />
-                  Danger Zone
-                </CardTitle>
-                <CardDescription>Critical platform overrides.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <FormField
-                  control={form.control as any}
-                  name="maintenanceMode"
-                  render={({ field }: any) => (
-                    <FormItem className="flex flex-row items-center justify-between rounded-lg border border-red-100 bg-red-50/50 p-4">
-                      <div className="space-y-0.5">
-                        <FormLabel className="text-base text-red-900">Maintenance Mode</FormLabel>
-                        <FormDescription className="text-red-700/80">
-                          Lock out all users (tenants and customers). Only Super Admins can log in.
-                        </FormDescription>
-                      </div>
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              </CardContent>
-            </Card>
+  return <div className="space-y-6">
+    <PageHeader heading="Marketplace Content" description="Curate city homepage placements while live availability stays in control." />
+    <Tabs value={activeTab} onValueChange={setActiveTab}>
+      <TabsList className="w-full justify-start gap-4 overflow-x-auto sm:w-auto">
+        <TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="homepage">Homepage</TabsTrigger><TabsTrigger value="collections">Collections</TabsTrigger><TabsTrigger value="promotions">Promotions</TabsTrigger><TabsTrigger value="announcements">Announcements</TabsTrigger>
+      </TabsList>
+      <TabsContent value="overview" className="space-y-5 pt-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          {[["Published", counts?.published ?? 0], ["Drafts", counts?.draft ?? 0], ["Scheduled", counts?.scheduled ?? 0], ["Expired", counts?.expired ?? 0], ["Needs attention", counts?.issues ?? 0]].map(([label, value]) => <Card key={label}><CardContent className="p-4"><p className="text-sm text-muted-foreground">{label}</p><p className="mt-1 text-2xl font-semibold">{value}</p></CardContent></Card>)}
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card><CardHeader><CardTitle>Currently live</CardTitle><CardDescription>Live content is still filtered through city, schedule, and linked entity eligibility.</CardDescription></CardHeader><CardContent className="space-y-2">{counts?.live.length ? counts.live.slice(0, 8).map((item) => <div key={item.id} className="flex items-center justify-between gap-3 border-b pb-2 text-sm"><span className="min-w-0 truncate font-medium">{item.title}</span><span className="shrink-0 text-muted-foreground">{item.citySlug ?? "All cities"}</span></div>) : <p className="text-sm text-muted-foreground">No live campaigns right now.</p>}</CardContent></Card>
+          <Card><CardHeader><CardTitle>Upcoming</CardTitle><CardDescription>Scheduled placements activate by their timestamps; no job runner is required.</CardDescription></CardHeader><CardContent className="space-y-2">{counts?.upcoming.length ? counts.upcoming.slice(0, 8).map((item) => <div key={item.id} className="flex items-center justify-between gap-3 border-b pb-2 text-sm"><span className="min-w-0 truncate font-medium">{item.title}</span><span className="shrink-0 text-muted-foreground">{dateLabel(item.startsAt)}</span></div>) : <p className="text-sm text-muted-foreground">Nothing scheduled next.</p>}</CardContent></Card>
+        </div>
+      </TabsContent>
+      {["homepage", "collections", "promotions", "announcements"].map((tab) => <TabsContent key={tab} value={tab} className="space-y-4 pt-4">
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="relative w-full xl:max-w-sm"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" placeholder="Search campaign name or title" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} aria-label="Search marketplace content" /></div>
+          <div className="grid grid-cols-2 gap-2 sm:flex">
+            <Select value={filterType} onValueChange={(value) => { setPage(1); setFilterType(value); }}><SelectTrigger className="h-10 w-full sm:w-36"><SelectValue placeholder="Type" /></SelectTrigger><SelectContent><SelectItem value="all">All types</SelectItem><SelectItem value="hero">Hero</SelectItem><SelectItem value="banner">Promotion</SelectItem><SelectItem value="collection">Collection</SelectItem><SelectItem value="announcement">Announcement</SelectItem></SelectContent></Select>
+            <Select value={filterCity} onValueChange={(value) => { setPage(1); setFilterCity(value); }}><SelectTrigger className="h-10 w-full sm:w-40"><SelectValue placeholder="City" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem><SelectItem value="global">Global</SelectItem>{cities.map((city) => <SelectItem key={city.slug} value={city.slug}>{city.name}{city.isActive ? "" : " · inactive"}</SelectItem>)}</SelectContent></Select>
+            <Select value={filterStatus} onValueChange={(value) => { setPage(1); setFilterStatus(value); }}><SelectTrigger className="h-10 w-full sm:w-36"><SelectValue placeholder="Status" /></SelectTrigger><SelectContent><SelectItem value="all">All states</SelectItem><SelectItem value="draft">Draft</SelectItem><SelectItem value="scheduled">Scheduled</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="archived">Archived</SelectItem></SelectContent></Select>
+            <Select value="new" onValueChange={(value) => value !== "new" && openNew(value as Type)}><SelectTrigger className="h-10 w-full bg-primary text-primary-foreground hover:bg-primary/90 sm:w-44"><Plus className="size-4" /><SelectValue placeholder="Create content" /></SelectTrigger><SelectContent><SelectItem value="hero">Hero</SelectItem><SelectItem value="banner">Promotion banner</SelectItem><SelectItem value="collection">Curated collection</SelectItem><SelectItem value="announcement">Announcement</SelectItem></SelectContent></Select>
           </div>
+        </div>
+        <div className="grid gap-3">{visibleItems.length ? visibleItems.map((item) => <Card key={item.id} className="overflow-hidden"><div className="flex flex-col sm:flex-row"><div className="relative aspect-[16/7] w-full shrink-0 bg-muted sm:aspect-auto sm:min-h-28 sm:w-44">{item.imageUrl ? <Image src={item.imageUrl} alt="" fill sizes="176px" className="object-cover" /> : <div className="flex size-full min-h-24 items-center justify-center text-muted-foreground"><ImagePlus className="size-5" /></div>}</div><CardContent className="flex min-w-0 flex-1 flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center"><div className="min-w-0 space-y-1"><div className="flex flex-wrap items-center gap-2"><Badge variant="outline">{typeLabel[item.type as Type] ?? item.type}</Badge><Badge variant={item.status === "published" ? "default" : "secondary"}>{item.status}</Badge>{item.issues.length ? <Badge variant="destructive">Issue</Badge> : null}</div><p className="truncate font-semibold">{item.title}<span className="ml-2 text-sm font-normal text-muted-foreground">· {item.internalName}</span></p><p className="text-xs text-muted-foreground">{item.citySlug ?? "All cities"} · Order {item.sectionOrder} · {item.status === "scheduled" ? dateLabel(item.startsAt) : item.endsAt ? `Ends ${dateLabel(item.endsAt)}` : "No end date"}{item.issues.length ? ` · ${item.issues.join("; ")}` : ""}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => { void openExisting(item); }}><Eye className="mr-1 size-4" />Edit / Preview</Button><Button variant="outline" size="icon-sm" aria-label="Duplicate as draft" title="Duplicate as draft" disabled={duplicate.isPending} onClick={() => duplicate.mutate(item.id)}><Copy className="size-4" /></Button><Button variant="outline" size="icon-sm" aria-label="Archive content" title="Archive" onClick={() => { void openExisting(item).then(() => setEditing((current) => current ? { ...current, status: "archived" } : null)); }}><Archive className="size-4" /></Button></div></CardContent></div></Card>) : <Card><CardContent className="p-10 text-center"><p className="font-medium">No marketplace content found.</p><p className="mt-1 text-sm text-muted-foreground">Create a homepage placement, curated collection, promotion, or announcement.</p></CardContent></Card>}</div>
+        {cms.data && cms.data.pageCount > 1 ? <div className="flex items-center justify-between gap-3"><p className="text-sm text-muted-foreground">Showing {(cms.data.page - 1) * cms.data.pageSize + 1}–{Math.min(cms.data.page * cms.data.pageSize, cms.data.total)} of {cms.data.total}</p><div className="flex gap-2"><Button variant="outline" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>Previous</Button><Button variant="outline" disabled={page >= cms.data.pageCount} onClick={() => setPage((current) => current + 1)}>Next</Button></div></div> : null}
+      </TabsContent>)}
+    </Tabs>
 
-          <div className="flex justify-end">
-            <Button type="submit" disabled={saveMutation.isPending} className="w-full md:w-auto">
-              <Save className="w-4 h-4 mr-2" />
-              {saveMutation.isPending ? "Saving..." : "Save Changes"}
-            </Button>
+    {editing ? <div className="fixed inset-0 z-50 overflow-y-auto bg-black/40 p-2 backdrop-blur-[1px] sm:p-6" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !mutation.isPending) setEditing(null); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="content-editor-title" className="mx-auto my-2 w-full max-w-5xl rounded-xl border bg-background shadow-xl sm:my-8">
+        <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b bg-background/95 px-4 py-3 backdrop-blur sm:px-6"><div><h2 id="content-editor-title" className="font-semibold">{editing.id ? "Edit" : "Create"} {typeLabel[editing.type]}</h2><p className="text-xs text-muted-foreground">Marketplace time zone: Asia/Karachi (UTC+05:00)</p></div><Button size="icon" variant="ghost" onClick={() => setEditing(null)} aria-label="Close editor"><X className="size-4" /></Button></header>
+        <div className="grid gap-0 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="max-h-[calc(100dvh-120px)] space-y-5 overflow-y-auto p-4 sm:p-6">
+            <div className="grid gap-4 sm:grid-cols-2"><Field label="Internal campaign name"><Input maxLength={120} value={editing.internalName} onChange={(event) => patch("internalName", event.target.value)} placeholder="e.g. October Sillanwali launch" /></Field><Field label="Customer-facing title"><Input maxLength={100} value={editing.title} onChange={(event) => patch("title", event.target.value)} placeholder="What customers will see" /></Field></div>
+            <Field label="Target city"><Select value={editing.citySlug || "global"} onValueChange={(value) => patch("citySlug", value === "global" ? "" : value)}><SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="global">All active cities</SelectItem>{cities.map((city) => <SelectItem key={city.slug} disabled={!city.isActive} value={city.slug}>{city.name}{city.isActive ? "" : " · inactive"}</SelectItem>)}</SelectContent></Select></Field>
+            {editing.type === "collection" ? <div className="grid gap-4 sm:grid-cols-2"><Field label="Collection content"><Select value={editing.collectionType || "unselected"} onValueChange={(value) => { if (value === "unselected") return; patch("collectionType", value as EntityType); patch("entries", []); setEntityResults([]); }}><SelectTrigger className="h-10 w-full"><SelectValue placeholder="Choose restaurants, food, or deals" /></SelectTrigger><SelectContent><SelectItem value="unselected">Choose content type</SelectItem><SelectItem value="restaurants">Restaurants</SelectItem><SelectItem value="items">Food items</SelectItem><SelectItem value="deals">Existing deals</SelectItem></SelectContent></Select></Field><Field label="Capability context"><Select value={editing.capability} onValueChange={(value) => patch("capability", value as Draft["capability"])}><SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All ordering contexts</SelectItem><SelectItem value="delivery">Delivery</SelectItem><SelectItem value="pickup">Pickup</SelectItem><SelectItem value="dine_in">Dine-in</SelectItem></SelectContent></Select></Field></div> : null}
+            {(editing.type === "hero" || editing.type === "banner" || editing.type === "collection") ? <div className="grid gap-4 sm:grid-cols-2"><Field label="Supporting text"><Input maxLength={180} value={editing.subtitle} onChange={(event) => patch("subtitle", event.target.value)} /></Field><Field label="Campaign message"><Input maxLength={500} value={editing.message} onChange={(event) => patch("message", event.target.value)} /></Field></div> : <Field label="Announcement message"><Textarea maxLength={500} value={editing.message} onChange={(event) => patch("message", event.target.value)} rows={3} /></Field>}
+            {editing.type === "hero" || editing.type === "banner" ? <div className="grid gap-4 sm:grid-cols-2"><Field label="Artwork (wide landscape)" hint="JPEG, PNG, WebP, or AVIF · up to 5 MB"><Input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={(event) => void uploadImage(event, "imageUrl")} />{editing.imageUrl ? <Input className="mt-2" readOnly value={editing.imageUrl} aria-label="Uploaded campaign image URL" /> : null}</Field><Field label="Optional mobile artwork" hint="Falls back to the desktop artwork"><Input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={(event) => void uploadImage(event, "mobileImageUrl")} />{editing.mobileImageUrl ? <Input className="mt-2" readOnly value={editing.mobileImageUrl} aria-label="Uploaded mobile campaign image URL" /> : null}</Field></div> : null}
+            {editing.type === "collection" && editing.collectionType ? <div className="space-y-3 rounded-lg border p-3"><Label>Collection entries · up to 12</Label><div className="relative"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" value={entityQuery} onChange={(event) => { setEntityQuery(event.target.value); setEntityResults([]); setEntityLoading(true); }} placeholder={`Search ${editing.collectionType} in ${editing.citySlug || "all cities"}`} /></div>{entityLoading ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />Searching eligible content…</p> : null}<div className="max-h-40 space-y-1 overflow-y-auto">{entityResults.map((row) => <button key={row.id} type="button" onClick={() => addEntry(row)} disabled={editing.entries.some((entry) => entry.id === row.id) || editing.entries.length >= 12} className="flex min-h-10 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-sm hover:bg-muted disabled:opacity-50"><span className="min-w-0 truncate">{row.name}<span className="ml-1 text-xs text-muted-foreground">· {row.restaurantName}</span></span><Plus className="size-4 shrink-0" /></button>)}</div><ol className="space-y-1 border-t pt-2">{editing.entries.map((entry, index) => <li key={entry.id} className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0 truncate">{index + 1}. {entry.name || entry.id}<span className="ml-1 text-xs text-muted-foreground">{entry.restaurantName ? `· ${entry.restaurantName}` : ""}</span></span><Button type="button" size="icon-sm" variant="ghost" aria-label={`Remove ${entry.name}`} onClick={() => patch("entries", editing.entries.filter((candidate) => candidate.id !== entry.id))}><X className="size-4" /></Button></li>)}</ol></div> : null}
+            {(editing.type === "hero" || editing.type === "banner" || editing.type === "announcement") ? <div className="grid gap-4 sm:grid-cols-2"><Field label="Button label"><Input maxLength={40} value={editing.ctaLabel} onChange={(event) => patch("ctaLabel", event.target.value)} placeholder="Browse deals" /></Field><Field label="Button destination"><Select value={editing.ctaType} onValueChange={(value) => patch("ctaType", value as Draft["ctaType"])}><SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="none">No button</SelectItem><SelectItem value="restaurants">City restaurants</SelectItem><SelectItem value="menu">City menu</SelectItem><SelectItem value="deals">City deals</SelectItem><SelectItem value="restaurant">One restaurant</SelectItem></SelectContent></Select></Field></div> : null}
+            {editing.ctaType === "restaurant" ? <Field label="Destination restaurant"><Input value={ctaQuery} onChange={(event) => { setCtaQuery(event.target.value); setCtaResults([]); patch("ctaRestaurantId", ""); }} placeholder="Search active restaurants" /><div className="max-h-28 overflow-y-auto">{ctaResults.map((restaurant) => <button key={restaurant.id} type="button" onClick={() => { patch("ctaRestaurantId", restaurant.id); setCtaQuery(restaurant.name); }} className={`block min-h-9 w-full truncate rounded px-2 text-left text-sm hover:bg-muted ${editing.ctaRestaurantId === restaurant.id ? "font-semibold text-primary" : ""}`}>{restaurant.name}</button>)}</div><p className="text-xs text-muted-foreground">{editing.ctaRestaurantId ? `Selected: ${ctaResults.find((row) => row.id === editing.ctaRestaurantId)?.name ?? "restaurant saved"}.` : "Search and select an active restaurant."} Destination is revalidated before publishing.</p></Field> : null}
+            <div className="grid gap-4 sm:grid-cols-2"><Field label="Status"><Select value={editing.status} onValueChange={(value) => patch("status", value as Draft["status"])}><SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="draft">Draft</SelectItem><SelectItem value="scheduled">Scheduled</SelectItem><SelectItem value="published">Published</SelectItem><SelectItem value="archived">Archived</SelectItem></SelectContent></Select></Field><Field label="Capability"><Select value={editing.capability} onValueChange={(value) => patch("capability", value as Draft["capability"])}><SelectTrigger className="h-10 w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All</SelectItem><SelectItem value="delivery">Delivery</SelectItem><SelectItem value="pickup">Pickup</SelectItem><SelectItem value="dine_in">Dine-in</SelectItem></SelectContent></Select></Field></div>
+            <div className="grid gap-4 sm:grid-cols-2"><Field label="Starts at · Asia/Karachi"><Input type="datetime-local" value={editing.startsAt} onChange={(event) => patch("startsAt", event.target.value)} /></Field><Field label="Ends at · Asia/Karachi"><Input type="datetime-local" value={editing.endsAt} onChange={(event) => patch("endsAt", event.target.value)} /></Field></div>
+            <div className="grid gap-4 sm:grid-cols-2"><Field label="Priority" hint="Higher priority sorts first within a city/global level."><Input type="number" min={-100} max={100} value={editing.priority} onChange={(event) => patch("priority", Number(event.target.value))} /></Field><Field label="Homepage order" hint="Lower number appears first among managed placements."><Input type="number" min={0} max={1000} value={editing.sectionOrder} onChange={(event) => patch("sectionOrder", Number(event.target.value))} /></Field></div>
           </div>
-        </form>
-      </Form>
-    </div>
-  );
-}
-
-function CMSSkeleton() {
-  return (
-    <div className="space-y-6">
-      <div className="space-y-2 pb-4">
-        <Skeleton className="h-8 w-64" />
-        <Skeleton className="h-4 w-96" />
-      </div>
-      <div className="grid gap-6 md:grid-cols-2">
-        <Card>
-          <CardHeader><Skeleton className="h-6 w-48" /></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-10 w-full" /></div>
-            <div className="space-y-2"><Skeleton className="h-4 w-24" /><Skeleton className="h-20 w-full" /></div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader><Skeleton className="h-6 w-48" /></CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2"><Skeleton className="h-4 w-32" /><Skeleton className="h-24 w-full" /></div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  );
+          <aside className="space-y-3 border-t bg-muted/20 p-4 lg:border-l lg:border-t-0 sm:p-5"><div className="flex items-center justify-between"><h3 className="text-sm font-semibold">Customer preview</h3><div className="flex gap-1"><Button size="sm" variant={previewMode === "mobile" ? "default" : "outline"} onClick={() => setPreviewMode(previewMode === "mobile" ? null : "mobile")}>Mobile</Button><Button size="sm" variant={previewMode === "desktop" ? "default" : "outline"} onClick={() => setPreviewMode(previewMode === "desktop" ? null : "desktop")}>Desktop</Button></div></div><div className={`mx-auto w-full overflow-hidden rounded-lg border bg-background shadow-sm transition-all ${previewMode === "mobile" ? "max-w-[230px]" : "max-w-full"}`}><div className={`relative bg-muted ${editing.type === "hero" ? "aspect-[16/9]" : "aspect-[16/8]"}`}>{editing.imageUrl ? <Image src={previewMode === "mobile" && editing.mobileImageUrl ? editing.mobileImageUrl : editing.imageUrl} alt="" fill sizes="320px" className="object-cover" /> : <div className="flex size-full items-center justify-center text-xs text-muted-foreground">Add campaign artwork</div>}{editing.type !== "collection" && editing.type !== "announcement" ? <div className="absolute inset-0 flex flex-col justify-end bg-gradient-to-t from-black/70 to-transparent p-3 text-white"><span className="line-clamp-2 text-sm font-bold">{editing.title || "Customer-facing title"}</span><span className="line-clamp-1 text-xs">{editing.subtitle}</span></div> : null}</div><div className="space-y-2 p-3"><p className="truncate text-sm font-semibold">{editing.title || "Customer-facing title"}</p>{editing.subtitle ? <p className="line-clamp-2 text-xs text-muted-foreground">{editing.subtitle}</p> : null}{editing.type === "announcement" && editing.message ? <p className="line-clamp-3 text-xs text-muted-foreground">{editing.message}</p> : null}{editing.entries.slice(0, 3).map((entry) => <p key={entry.id} className="truncate text-xs text-muted-foreground">{entry.name || entry.id}</p>)}{editing.ctaLabel ? <Badge className="bg-primary text-primary-foreground">{editing.ctaLabel}</Badge> : null}</div></div><p className="text-xs leading-relaxed text-muted-foreground">This draft-only preview renders inside the authenticated editor and is never available through public routes.</p></aside>
+        </div>
+        <footer className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t bg-background px-4 py-3 sm:px-6"><Button variant="outline" disabled={mutation.isPending} onClick={() => setEditing(null)}>Cancel</Button><Button variant="outline" disabled={mutation.isPending} onClick={() => save("draft")}><Save className="mr-1 size-4" />Save draft</Button><Button disabled={mutation.isPending} onClick={() => save(editing.status === "archived" ? "archived" : "published")}><Save className="mr-1 size-4" />{mutation.isPending ? "Saving…" : editing.status === "archived" ? "Archive" : editing.status === "published" ? "Publish / Update" : "Save & publish"}</Button></footer>
+      </section>
+    </div> : null}
+  </div>;
 }

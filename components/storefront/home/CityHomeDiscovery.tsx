@@ -5,6 +5,8 @@ import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import { HomeWelcomeHeader } from "@/components/storefront/home/HomeWelcomeHeader";
 import { HomeDealsRail } from "@/components/storefront/home/HomeDealsRail";
 import { HomeDiscoveryRails } from "@/components/storefront/home/HomeDiscoveryRails";
+import { MarketplaceHomeContent } from "@/components/storefront/home/MarketplaceHomeContent";
+import type { MarketplaceHomeSection } from "@/lib/storefront/marketplace-content";
 
 function DiscoveryRail({ title, subtitle, seeAllHref, children }: {
   title: string;
@@ -38,10 +40,11 @@ export function QuickCategoryRail({ categories, citySlug }: { categories: CityHo
   </nav>;
 }
 
-export function CityHomeDiscovery({ data, citySlug, deals, failed }: {
+export function CityHomeDiscovery({ data, citySlug, deals, marketplace, failed }: {
   data: CityHomeData;
   citySlug: string;
   deals: CityDealSummary[];
+  marketplace: MarketplaceHomeSection[];
   failed: { discovery: boolean; deals: boolean };
 }) {
   const popularIds = new Set(data.popular.map((product) => product.item.id));
@@ -52,6 +55,7 @@ export function CityHomeDiscovery({ data, citySlug, deals, failed }: {
   const primarySubtitle = data.popular.length ? "Most ordered in your city over the past 30 days" : "Selected by local restaurants";
 
   return <div className="w-full min-w-0">
+    <MarketplaceHomeContent sections={marketplace} deals={deals} />
     <HomeWelcomeHeader citySlug={citySlug} luckyProducts={luckyProducts} />
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 sm:gap-8 sm:px-6 sm:pb-12 lg:gap-9 lg:px-8">
       <QuickCategoryRail categories={data.categories} citySlug={citySlug} />

@@ -4,6 +4,7 @@ import { getCityHomeData, type CityHomeData } from "@/lib/storefront/city-home-d
 import { getCityDealsPage } from "@/server/actions/city-deals";
 import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import type { CityMenuSmartFilters } from "@/lib/storefront/city-menu-types";
+import { getMarketplaceHomeContent } from "@/lib/storefront/marketplace-content";
 
 export async function generateMetadata({ params }: { params: Promise<{ citySlug: string }> }): Promise<Metadata> {
   const { citySlug } = await params;
@@ -28,16 +29,19 @@ const defaultSmartFilters: CityMenuSmartFilters = {
 
 export default async function CityPortalPage({ params }: { params: Promise<{ citySlug: string }> }) {
   const { citySlug } = await params;
-  const [discoveryResult, dealsResult] = await Promise.allSettled([
+  const [discoveryResult, dealsResult, marketplaceResult] = await Promise.allSettled([
     getCityHomeData(citySlug, null),
     getCityDealsPage({ citySlug, search: "", types: [], smartFilters: defaultSmartFilters, cursor: null, limit: 6 }),
+    getMarketplaceHomeContent(citySlug),
   ]);
   const data = discoveryResult.status === "fulfilled" ? discoveryResult.value : EMPTY_HOME;
   const deals: CityDealSummary[] = dealsResult.status === "fulfilled" ? dealsResult.value.items.slice(0, 6) : [];
+  const marketplace = marketplaceResult.status === "fulfilled" ? marketplaceResult.value : [];
   return <CityHomeDiscovery
     data={data}
     citySlug={citySlug}
     deals={deals}
+    marketplace={marketplace}
     failed={{ discovery: discoveryResult.status === "rejected", deals: dealsResult.status === "rejected" }}
   />;
 }

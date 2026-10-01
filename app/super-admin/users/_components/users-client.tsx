@@ -1,523 +1,224 @@
 "use client";
 
-import { useState, useMemo, useCallback, memo } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useDebounce } from "use-debounce";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { format } from "date-fns";
+import { ArrowLeft, ArrowRight, Building2, KeyRound, Loader2, Search, Shield, UserPlus, Users } from "lucide-react";
 import {
-  getGlobalUsers,
-  getAllRestaurantsForSelect,
-  createAdminUser,
-  toggleUserActive,
-  updateUserRole,
-  revokeAllSessions,
-  deleteUser,
-  type GlobalUser,
+  createAdminUser, getAllRestaurantsForSelect, getGlobalUserDetail, getGlobalUsers,
+  revokeAllSessions, toggleUserActive, transferUserRestaurant, updateUserRole,
+  type CreateAdminUserInput, type GlobalUser,
 } from "@/server/actions/super-admin/users";
 import { ImpersonationReasonDialog } from "@/components/features/super-admin/impersonation-reason-dialog";
 import { PageHeader } from "@/components/shared/page-header";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatDistanceToNow } from "date-fns";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import { toast } from "sonner";
-import {
-  MoreHorizontal, UserPlus, Search, Users, ShieldCheck, ShieldOff,
-  RefreshCw, Trash2, LogIn, Crown, UserX, UserCheck, Filter, ChevronLeft, ChevronRight,
-} from "lucide-react";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import type { TenantRole } from "@/lib/auth/session";
 
-// ─── Constants ────────────────────────────────────────────────────────────────
+const roles: TenantRole[] = ["admin", "manager", "kitchen", "waiter", "rider", "customer"];
+const roleName: Record<TenantRole, string> = { admin: "Restaurant admin", manager: "Manager", kitchen: "Kitchen", waiter: "Waiter", rider: "Rider", customer: "Customer" };
+type Detail = Awaited<ReturnType<typeof getGlobalUserDetail>>;
+type RestaurantOption = Awaited<ReturnType<typeof getAllRestaurantsForSelect>>[number];
+type UserFilters = Parameters<typeof getGlobalUsers>[0];
+type RoleFilter = NonNullable<UserFilters["roleFilter"]>;
+type StatusFilter = NonNullable<UserFilters["statusFilter"]>;
+type AccountTypeFilter = NonNullable<UserFilters["accountType"]>;
+type Change =
+  | { kind: "status"; user: Detail; active: boolean }
+  | { kind: "role"; user: Detail; role: TenantRole }
+  | { kind: "transfer"; user: Detail; restaurantId: string }
+  | { kind: "sessions"; user: Detail };
 
-const ROLES = ["admin", "manager", "kitchen", "waiter", "rider", "customer"] as const;
+function snapshot(user: Detail) {
+  return { role: user.role, restaurantId: user.restaurantId, isActive: user.isActive };
+}
 
-const ROLE_COLORS: Record<string, string> = {
-  admin:    "bg-indigo-100 text-indigo-800 border-indigo-200",
-  manager:  "bg-violet-100 text-violet-800 border-violet-200",
-  kitchen:  "bg-orange-100 text-orange-800 border-orange-200",
-  waiter:   "bg-amber-100 text-amber-800 border-amber-200",
-  rider:    "bg-emerald-100 text-emerald-800 border-emerald-200",
-  customer: "bg-zinc-100 text-zinc-600 border-zinc-200",
-};
+function displayDate(date: Date | string | null | undefined) {
+  return date ? format(new Date(date), "dd MMM yyyy") : "—";
+}
 
-// ─── Zod Schema ───────────────────────────────────────────────────────────────
+function isTenantRole(value: string): value is TenantRole {
+  return roles.some((role) => role === value);
+}
 
-const createUserSchema = z.object({
-  name:         z.string().min(2, "Name must be at least 2 characters"),
-  email:        z.string().email("Invalid email"),
-  phone:        z.string().min(7, "Phone must be at least 7 digits"),
-  password:     z.string().min(12, "Password must be at least 12 characters"),
-  restaurantId: z.string().min(1, "Select a restaurant"),
-  role:         z.enum(["admin", "manager"]),
-});
-
-type CreateUserFormValues = z.infer<typeof createUserSchema>;
-
-// ─── Component ────────────────────────────────────────────────────────────────
-
-export function UsersClient() {
-  const queryClient = useQueryClient();
+export function UsersClient({ initialTenantFilter = "all" }: { initialTenantFilter?: string }) {
+  const client = useQueryClient();
   const [search, setSearch] = useState("");
-  const [roleFilter, setRoleFilter] = useState("all");
-  const [tenantFilter, setTenantFilter] = useState("all");
+  const [debouncedSearch] = useDebounce(search, 300);
+  const [role, setRole] = useState<RoleFilter>("all");
+  const [tenant, setTenant] = useState(initialTenantFilter);
+  const [city, setCity] = useState("all");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [accountType, setAccountType] = useState<AccountTypeFilter>("all");
   const [page, setPage] = useState(1);
-  const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [impersonationTarget, setImpersonationTarget] = useState<{ id: string; name: string } | null>(null);
+  const [selected, setSelected] = useState<GlobalUser | null>(null);
+  const [change, setChange] = useState<Change | null>(null);
+  const [reason, setReason] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [impersonation, setImpersonation] = useState<{ restaurantId: string; name: string } | null>(null);
 
-  const queryKey = useMemo(
-    () => ["super-admin", "global-users", search, roleFilter, tenantFilter, page],
-    [search, roleFilter, tenantFilter, page]
-  );
+  const filters = useMemo<UserFilters>(() => ({ search: debouncedSearch, roleFilter: role, tenantFilter: tenant, cityFilter: city, statusFilter: status, accountType, page, pageSize: 20 }), [debouncedSearch, role, tenant, city, status, accountType, page]);
+  const listQuery = useQuery({ queryKey: ["super-admin", "global-users", filters], queryFn: () => getGlobalUsers(filters), placeholderData: (previous) => previous, staleTime: 15_000 });
+  const restaurantQuery = useQuery({ queryKey: ["super-admin", "users", "restaurants-select"], queryFn: getAllRestaurantsForSelect, staleTime: 60_000 });
+  const detailQuery = useQuery({ queryKey: ["super-admin", "global-user-detail", selected?.id], queryFn: () => getGlobalUserDetail(selected!.id), enabled: Boolean(selected), staleTime: 0 });
+  const data = listQuery.data;
+  const restaurants = restaurantQuery.data ?? [];
+  const invalidate = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["super-admin", "global-users"] }),
+      client.invalidateQueries({ queryKey: ["super-admin", "global-user-detail"] }),
+    ]);
+  };
 
-  const { data, isLoading } = useQuery({
-    queryKey,
-    queryFn: () => getGlobalUsers({ search, roleFilter, tenantFilter, page, pageSize: 20 }),
-    staleTime: 2 * 60 * 1000,
-    placeholderData: (prev) => prev,
-  });
-
-  const { data: restaurants } = useQuery({
-    queryKey: ["super-admin", "restaurants-select"],
-    queryFn: getAllRestaurantsForSelect,
-    staleTime: 10 * 60 * 1000,
-  });
-
-  const invalidate = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["super-admin", "global-users"] });
-  }, [queryClient]);
-
-  const toggleActiveMutation = useMutation({
-    mutationFn: ({ userId, isActive }: { userId: string; isActive: boolean }) =>
-      toggleUserActive(userId, isActive),
-    onSuccess: (_, { isActive }) => {
-      toast.success(isActive ? "User activated" : "User suspended. All sessions revoked.");
-      invalidate();
+  const actionMutation = useMutation({
+    mutationFn: async (requested: Change & { reason: string }) => {
+      const expected = snapshot(requested.user);
+      if (requested.kind === "status") return toggleUserActive({ userId: requested.user.id, isActive: requested.active, expected, reason: requested.reason });
+      if (requested.kind === "role") return updateUserRole({ userId: requested.user.id, nextRole: requested.role, expected, reason: requested.reason });
+      if (requested.kind === "transfer") return transferUserRestaurant({ userId: requested.user.id, destinationRestaurantId: requested.restaurantId, expected, reason: requested.reason });
+      return revokeAllSessions({ userId: requested.user.id, expected, reason: requested.reason });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
+    onSuccess: async () => { toast.success("Access change saved and audited."); setChange(null); setReason(""); await invalidate(); },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Access change failed."),
   });
 
-  const roleChangeMutation = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: string }) =>
-      updateUserRole(userId, role),
-    onSuccess: () => { toast.success("Role updated. User must re-login."); invalidate(); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
-  });
-
-  const revokeMutation = useMutation({
-    mutationFn: (userId: string) => revokeAllSessions(userId),
-    onSuccess: () => { toast.success("All sessions revoked."); invalidate(); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
-  });
-
-  const deleteMutation = useMutation({
-    mutationFn: (userId: string) => deleteUser(userId),
-    onSuccess: () => { toast.success("User deactivated and sessions revoked."); invalidate(); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed"),
-  });
-
-  const totalPages = Math.ceil((data?.total ?? 0) / 20);
+  const resetPage = <T extends string>(setter: (value: T) => void) => (value: T) => { setter(value); setPage(1); };
+  const openChange = (next: Change) => { setChange(next); setReason(""); };
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <PageHeader
-          heading="Users"
-          description={`${data?.total ?? 0} total users across all tenants`}
-        />
-        <Button onClick={() => setCreateDialogOpen(true)}>
-          <UserPlus className="w-4 h-4 mr-2" />
-          Create Admin User
-        </Button>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHeader heading="Users & Access" description="Manage restaurant and customer accounts. Platform administrators remain isolated from tenant users." />
+        <Button onClick={() => setCreateOpen(true)} disabled={restaurantQuery.isError || restaurantQuery.isLoading}><UserPlus className="size-4" /> Add restaurant admin</Button>
       </div>
 
-      {/* Stats Row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {ROLES.slice(0, 4).map(role => (
-          <Card key={role} className="cursor-pointer hover:border-primary/50 transition-colors"
-            onClick={() => setRoleFilter(roleFilter === role ? "all" : role)}>
-            <CardContent className="p-4 flex items-center justify-between">
-              <div>
-                <p className="text-xs text-zinc-500 capitalize font-medium">{role}s</p>
-                <p className="text-xl font-bold">
-                  {data?.users.filter(u => u.role === role).length ?? 0}
-                </p>
-              </div>
-              <span className={`px-2 py-0.5 rounded-full text-xs border ${ROLE_COLORS[role]}`}>
-                {role}
-              </span>
-            </CardContent>
-          </Card>
-        ))}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat label="Matching accounts" value={data?.total ?? 0} icon={<Users className="size-4" />} />
+        <Stat label="Restaurant accounts on this page" value={data?.users.filter((user) => user.role !== "customer").length ?? "—"} icon={<Building2 className="size-4" />} />
+        <Stat label="Disabled on this page" value={data?.users.filter((user) => !user.isActive).length ?? "—"} icon={<Shield className="size-4" />} />
       </div>
 
-      {/* Filters */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-zinc-400" />
-          <Input
-            className="pl-9"
-            placeholder="Search by name, phone, or email..."
-            value={search}
-            onChange={e => { setSearch(e.target.value); setPage(1); }}
-          />
+      <Card><CardContent className="space-y-3 p-4">
+        {restaurantQuery.isError && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-destructive"><span>Restaurant filters and account creation could not load.</span><Button size="sm" variant="outline" onClick={() => { void restaurantQuery.refetch(); }}>Retry</Button></div>}
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input className="pl-9" placeholder="Search name, email, phone, or restaurant" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
         </div>
-        <Select value={roleFilter} onValueChange={v => { setRoleFilter(v); setPage(1); }}>
-          <SelectTrigger className="w-40">
-            <SelectValue placeholder="All Roles" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Roles</SelectItem>
-            {ROLES.map(r => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}
-          </SelectContent>
-        </Select>
-        <Select value={tenantFilter} onValueChange={v => { setTenantFilter(v); setPage(1); }}>
-          <SelectTrigger className="w-52">
-            <SelectValue placeholder="All Restaurants" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Restaurants</SelectItem>
-            {restaurants?.map(r => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          <FilterSelect value={city} onValueChange={resetPage(setCity)} placeholder="All cities">
+            <SelectItem value="all">All cities</SelectItem>{data?.cities.map((item) => item.slug && <SelectItem key={item.slug} value={item.slug}>{item.name ?? item.slug}</SelectItem>)}
+          </FilterSelect>
+          <FilterSelect value={tenant} onValueChange={resetPage(setTenant)} placeholder="All restaurants">
+            <SelectItem value="all">All restaurants</SelectItem>{restaurants.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+          </FilterSelect>
+          <FilterSelect value={role} onValueChange={(value) => { if (value === "all" || isTenantRole(value)) { setRole(value); setPage(1); } }} placeholder="All roles">
+            <SelectItem value="all">All roles</SelectItem>{roles.map((item) => <SelectItem key={item} value={item}>{roleName[item]}</SelectItem>)}
+          </FilterSelect>
+          <FilterSelect value={status} onValueChange={(value) => { if (value === "all" || value === "active" || value === "disabled") { setStatus(value); setPage(1); } }} placeholder="Any status"><SelectItem value="all">Any status</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="disabled">Disabled</SelectItem></FilterSelect>
+          <FilterSelect value={accountType} onValueChange={(value) => { if (value === "all" || value === "restaurant" || value === "customer") { setAccountType(value); setPage(1); } }} placeholder="All account types"><SelectItem value="all">All account types</SelectItem><SelectItem value="restaurant">Restaurant</SelectItem><SelectItem value="customer">Customer</SelectItem></FilterSelect>
+        </div>
+      </CardContent></Card>
 
-      {/* Table */}
       <Card>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b bg-zinc-50/80 text-xs text-zinc-500 uppercase">
-                <th className="px-4 py-3 text-left font-medium">User</th>
-                <th className="px-4 py-3 text-left font-medium">Role</th>
-                <th className="px-4 py-3 text-left font-medium">Restaurant</th>
-                <th className="px-4 py-3 text-left font-medium">Status</th>
-                <th className="px-4 py-3 text-left font-medium">Joined</th>
-                <th className="px-4 py-3 text-right font-medium">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {isLoading ? (
-                Array.from({ length: 8 }).map((_, i) => (
-                  <tr key={i}>
-                    {Array.from({ length: 6 }).map((_, j) => (
-                      <td key={j} className="px-4 py-3">
-                        <Skeleton className="h-5 w-full" />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              ) : data?.users.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-12 text-center text-zinc-400">
-                    <Users className="w-8 h-8 mx-auto mb-2 opacity-40" />
-                    No users match your filters.
-                  </td>
-                </tr>
-              ) : (
-                data?.users.map(user => (
-                  <UserRow
-                    key={user.id}
-                    user={user}
-                    restaurants={restaurants ?? []}
-                    onToggleActive={(active) => toggleActiveMutation.mutate({ userId: user.id, isActive: active })}
-                    onChangeRole={(role) => roleChangeMutation.mutate({ userId: user.id, role })}
-                    onRevoke={() => revokeMutation.mutate(user.id)}
-                    onDelete={() => deleteMutation.mutate(user.id)}
-                    onImpersonate={() => user.restaurantId && setImpersonationTarget({ id: user.restaurantId, name: user.restaurantName ?? "selected restaurant" })}
-                  />
-                ))
-              )}
-            </tbody>
-          </table>
+        <div className="hidden md:block">
+          <Table>
+            <TableHeader><TableRow><TableHead>User</TableHead><TableHead>Restaurant / City</TableHead><TableHead>Role</TableHead><TableHead>Access</TableHead><TableHead>Created</TableHead><TableHead className="text-right">Manage</TableHead></TableRow></TableHeader>
+            <TableBody>
+              {listQuery.isLoading ? Array.from({ length: 6 }, (_, index) => <TableRow key={index}><TableCell colSpan={6}><Skeleton className="h-8 w-full" /></TableCell></TableRow>) : data?.users.map((user) => <TableRow key={user.id}>
+                <TableCell><div className="font-medium">{user.name}</div><div className="text-muted-foreground">{user.email ?? user.phone}</div></TableCell>
+                <TableCell><div>{user.restaurantName ?? "Unknown restaurant"}</div><div className="text-muted-foreground">{user.cityName ?? user.citySlug ?? "City unavailable"}</div></TableCell>
+                <TableCell><Badge variant="secondary">{roleName[user.role]}</Badge></TableCell>
+                <TableCell><Badge variant={user.isActive ? "default" : "destructive"}>{user.isActive ? "Active" : "Disabled"}</Badge></TableCell>
+                <TableCell>{displayDate(user.createdAt)}</TableCell>
+                <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => setSelected(user)}>Manage</Button></TableCell>
+              </TableRow>)}
+              {!listQuery.isLoading && !listQuery.isError && !data?.users.length && <TableRow><TableCell colSpan={6} className="h-28 text-center text-muted-foreground">No users match these filters.</TableCell></TableRow>}
+              {listQuery.isError && <TableRow><TableCell colSpan={6} className="h-28 text-center text-destructive">Unable to load users. <Button variant="link" size="sm" onClick={() => { void listQuery.refetch(); }}>Retry</Button></TableCell></TableRow>}
+            </TableBody>
+          </Table>
         </div>
-
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between px-4 py-3 border-t">
-            <p className="text-sm text-zinc-500">
-              Page {page} of {totalPages} ({data?.total} users)
-            </p>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
-                <ChevronLeft className="w-4 h-4" />
-              </Button>
-              <Button variant="outline" size="sm" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
-                <ChevronRight className="w-4 h-4" />
-              </Button>
-            </div>
-          </div>
-        )}
+        <div className="space-y-2 p-3 md:hidden">
+          {listQuery.isLoading ? Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-24 w-full" />) : data?.users.map((user) => <UserCard key={user.id} user={user} onManage={() => setSelected(user)} />)}
+          {!listQuery.isLoading && !listQuery.isError && !data?.users.length && <p className="py-8 text-center text-sm text-muted-foreground">No users match these filters.</p>}
+          {listQuery.isError && <p className="py-8 text-center text-sm text-destructive">Unable to load users. <Button variant="link" size="sm" onClick={() => { void listQuery.refetch(); }}>Retry</Button></p>}
+        </div>
+        <div className="flex items-center justify-between gap-3 border-t p-3">
+          <span className="text-xs text-muted-foreground">{data?.total ?? 0} accounts · page {data?.page ?? page} of {data?.pageCount ?? 1}</span>
+          <div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1 || listQuery.isFetching} onClick={() => setPage((value) => value - 1)}><ArrowLeft className="size-4" /><span className="sr-only">Previous page</span></Button><Button variant="outline" size="sm" disabled={!data || page >= data.pageCount || listQuery.isFetching} onClick={() => setPage((value) => value + 1)}><ArrowRight className="size-4" /><span className="sr-only">Next page</span></Button></div>
+        </div>
       </Card>
 
-      {/* Create Admin Dialog */}
-      <CreateAdminDialog
-        open={createDialogOpen}
-        onClose={() => setCreateDialogOpen(false)}
-        restaurants={restaurants ?? []}
-        onSuccess={invalidate}
-      />
-      <ImpersonationReasonDialog restaurantId={impersonationTarget?.id ?? null} restaurantName={impersonationTarget?.name ?? "the selected restaurant"} open={Boolean(impersonationTarget)} onOpenChange={(open) => { if (!open) setImpersonationTarget(null); }} />
+      <UserDetailSheet user={detailQuery.data ?? null} loading={detailQuery.isLoading} error={detailQuery.isError} retry={() => { void detailQuery.refetch(); }} open={Boolean(selected)} onOpenChange={(open) => { if (!open) setSelected(null); }} restaurants={restaurants} onChange={openChange} onImpersonate={(user) => setImpersonation({ restaurantId: user.restaurantId, name: user.restaurantName ?? "this restaurant" })} />
+      <SensitiveChangeDialog change={change} reason={reason} setReason={setReason} pending={actionMutation.isPending} onOpenChange={(open) => { if (!open && !actionMutation.isPending) setChange(null); }} onConfirm={() => change && actionMutation.mutate({ ...change, reason })} />
+      <CreateAdminDialog open={createOpen} restaurants={restaurants} onOpenChange={setCreateOpen} onCreated={invalidate} />
+      <ImpersonationReasonDialog restaurantId={impersonation?.restaurantId ?? null} restaurantName={impersonation?.name ?? "this restaurant"} open={Boolean(impersonation)} onOpenChange={(open) => { if (!open) setImpersonation(null); }} />
     </div>
   );
 }
 
-// ─── User Row ─────────────────────────────────────────────────────────────────
-
-const UserRow = memo(function UserRow({
-  user, restaurants, onToggleActive, onChangeRole, onRevoke, onDelete, onImpersonate,
-}: {
-  user: GlobalUser;
-  restaurants: { id: string; name: string; slug: string }[];
-  onToggleActive: (active: boolean) => void;
-  onChangeRole: (role: string) => void;
-  onRevoke: () => void;
-  onDelete: () => void;
-  onImpersonate: () => void;
-}) {
-  const isSuperAdmin = user.role === "admin" && !user.restaurantId;
-
-  return (
-    <tr className="hover:bg-zinc-50/50 transition-colors group">
-      <td className="px-4 py-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <p className="font-medium text-zinc-900">{user.name}</p>
-            {isSuperAdmin && <Crown className="w-3.5 h-3.5 text-amber-500" />}
-          </div>
-          <p className="text-xs text-zinc-400">{user.email ?? user.phone}</p>
-        </div>
-      </td>
-      <td className="px-4 py-3">
-        {isSuperAdmin ? (
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border bg-zinc-900 text-amber-400 border-zinc-700">
-            Super Admin
-          </span>
-        ) : (
-          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border capitalize ${ROLE_COLORS[user.role]}`}>
-            {user.role}
-          </span>
-        )}
-      </td>
-      <td className="px-4 py-3 text-zinc-600 text-xs">
-        {user.restaurantName ?? <span className="text-zinc-300 italic">Platform</span>}
-      </td>
-      <td className="px-4 py-3">
-        {user.isActive ? (
-          <span className="inline-flex items-center gap-1 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Active
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-1 text-xs text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full">
-            <span className="w-1.5 h-1.5 rounded-full bg-red-500" /> Suspended
-          </span>
-        )}
-      </td>
-      <td className="px-4 py-3 text-zinc-400 text-xs">
-        {user.createdAt ? formatDistanceToNow(new Date(user.createdAt), { addSuffix: true }) : "-"}
-      </td>
-      <td className="px-4 py-3 text-right">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="opacity-0 group-hover:opacity-100 transition-opacity h-7 w-7">
-              <MoreHorizontal className="w-4 h-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-52">
-            <DropdownMenuLabel>Actions for {user.name}</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {user.restaurantId && (
-              <>
-                <DropdownMenuItem onClick={onImpersonate}>
-                  <LogIn className="w-4 h-4 mr-2 text-indigo-500" />
-                  Login as this Tenant
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            {!isSuperAdmin && (
-              <>
-                <DropdownMenuLabel className="text-xs font-normal text-zinc-400 pt-0">Change Role</DropdownMenuLabel>
-                {ROLES.filter(r => r !== user.role && r !== "customer").map(role => (
-                  <DropdownMenuItem key={role} onClick={() => onChangeRole(role)} className="capitalize pl-6">
-                    → {role}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuItem onClick={onRevoke}>
-              <RefreshCw className="w-4 h-4 mr-2 text-amber-500" />
-              Revoke All Sessions
-            </DropdownMenuItem>
-            {!isSuperAdmin && (
-              <>
-                {user.isActive ? (
-                  <DropdownMenuItem onClick={() => onToggleActive(false)} className="text-red-600">
-                    <UserX className="w-4 h-4 mr-2" />
-                    Suspend Account
-                  </DropdownMenuItem>
-                ) : (
-                  <DropdownMenuItem onClick={() => onToggleActive(true)} className="text-emerald-600">
-                    <UserCheck className="w-4 h-4 mr-2" />
-                    Restore Account
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onDelete} className="text-red-600 focus:text-red-600">
-                  <Trash2 className="w-4 h-4 mr-2" />
-                  Deactivate Account
-                </DropdownMenuItem>
-              </>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </td>
-    </tr>
-  );
-});
-
-// ─── Create Admin Dialog ──────────────────────────────────────────────────────
-
-function CreateAdminDialog({
-  open, onClose, restaurants, onSuccess,
-}: {
-  open: boolean;
-  onClose: () => void;
-  restaurants: { id: string; name: string; slug: string }[];
-  onSuccess: () => void;
-}) {
-  const form = useForm<CreateUserFormValues>({
-    resolver: zodResolver(createUserSchema),
-    defaultValues: { name: "", email: "", phone: "", password: "", restaurantId: "", role: "admin" },
-  });
-
-  const mutation = useMutation({
-    mutationFn: createAdminUser,
-    onSuccess: () => {
-      toast.success("Admin user created successfully.");
-      form.reset();
-      onClose();
-      onSuccess();
-    },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Failed to create user"),
-  });
-
-  function onSubmit(values: CreateUserFormValues) {
-    mutation.mutate(values);
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="!max-w-[520px]">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <UserPlus className="w-5 h-5 text-primary" />
-            Create Admin User
-          </DialogTitle>
-          <DialogDescription>
-            Creates a new admin or manager account linked to a restaurant. The user can log in immediately.
-          </DialogDescription>
-        </DialogHeader>
-
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <div className="grid grid-cols-2 gap-4">
-              <FormField control={form.control} name="name" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Full Name</FormLabel>
-                  <FormControl><Input placeholder="Ali Hassan" {...field} /></FormControl>
-                  <FormMessage />
-                </FormItem>
-              )} />
-              <FormField control={form.control} name="phone" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Phone</FormLabel>
-                  <FormControl><Input placeholder="+923001234567" {...field} /></FormControl>
-                  <FormMessage />
-                </FormItem>
-              )} />
-            </div>
-            <FormField control={form.control} name="email" render={({ field }) => (
-              <FormItem>
-                <FormLabel>Email</FormLabel>
-                <FormControl><Input type="email" placeholder="admin@restaurant.com" {...field} /></FormControl>
-                <FormMessage />
-              </FormItem>
-            )} />
-            <FormField control={form.control} name="password" render={({ field }) => (
-              <FormItem>
-                <FormLabel>Temporary Password</FormLabel>
-                <FormControl><Input type="password" placeholder="Min. 12 characters" {...field} /></FormControl>
-                <FormMessage />
-              </FormItem>
-            )} />
-            <div className="grid grid-cols-2 gap-4">
-              <FormField control={form.control} name="restaurantId" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Restaurant</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger><SelectValue placeholder="Select restaurant" /></SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {restaurants.map(r => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )} />
-              <FormField control={form.control} name="role" render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Role</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="manager">Manager</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )} />
-            </div>
-
-            <DialogFooter className="pt-2">
-              <Button variant="outline" type="button" onClick={onClose}>Cancel</Button>
-              <Button type="submit" disabled={mutation.isPending}>
-                {mutation.isPending ? "Creating..." : "Create User"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
-  );
+function Stat({ label, value, icon }: { label: string; value: string | number; icon: React.ReactNode }) {
+  return <Card><CardContent className="flex items-center justify-between p-4"><div><p className="text-xs text-muted-foreground">{label}</p><p className="mt-1 text-xl font-semibold">{value}</p></div><span className="text-muted-foreground">{icon}</span></CardContent></Card>;
 }
+
+function FilterSelect({ value, onValueChange, placeholder, children }: { value: string; onValueChange(value: string): void; placeholder: string; children: React.ReactNode }) {
+  return <Select value={value} onValueChange={onValueChange}><SelectTrigger className="min-w-0"><SelectValue placeholder={placeholder} /></SelectTrigger><SelectContent>{children}</SelectContent></Select>;
+}
+
+function UserCard({ user, onManage }: { user: GlobalUser; onManage(): void }) {
+  return <div className="rounded-md border p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="truncate font-medium">{user.name}</p><p className="truncate text-xs text-muted-foreground">{user.email ?? user.phone}</p></div><Badge variant={user.isActive ? "default" : "destructive"}>{user.isActive ? "Active" : "Disabled"}</Badge></div><div className="mt-2 flex items-center justify-between gap-2"><div className="min-w-0 text-xs text-muted-foreground"><p className="truncate">{user.restaurantName ?? "Unknown restaurant"} · {user.cityName ?? user.citySlug ?? "City unavailable"}</p><p>{roleName[user.role]} · Created {displayDate(user.createdAt)}</p></div><Button variant="outline" size="sm" onClick={onManage}>Manage</Button></div></div>;
+}
+
+function UserDetailSheet({ user, loading, error, retry, open, onOpenChange, restaurants, onChange, onImpersonate }: { user: Detail | null; loading: boolean; error: boolean; retry(): void; open: boolean; onOpenChange(open: boolean): void; restaurants: RestaurantOption[]; onChange(change: Change): void; onImpersonate(user: Detail): void }) {
+  const [nextRole, setNextRole] = useState<TenantRole | "">("");
+  const [destination, setDestination] = useState("");
+  return <Sheet open={open} onOpenChange={onOpenChange}><SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl" aria-describedby="user-detail-description">
+    <SheetHeader className="border-b pr-12"><SheetTitle>User access</SheetTitle><SheetDescription id="user-detail-description">Review account details and make audited access changes.</SheetDescription></SheetHeader>
+    {loading || (!user && !error) ? <div className="space-y-3 p-4"><Skeleton className="h-24 w-full" /><Skeleton className="h-32 w-full" /></div> : error ? <div className="space-y-3 p-4"><p className="text-sm text-destructive">Could not load account details.</p><Button variant="outline" onClick={retry}>Retry</Button></div> : user ? <div className="space-y-5 p-4">
+      <section className="space-y-2"><div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-lg font-semibold">{user.name}</h3><p className="text-sm text-muted-foreground">{user.email ?? "No email"} · {user.phone}</p></div><Badge variant={user.isActive ? "default" : "destructive"}>{user.isActive ? "Active" : "Disabled"}</Badge></div><div className="grid grid-cols-2 gap-2 rounded-md bg-muted/50 p-3 text-sm"><Info label="Role" value={roleName[user.role]} /><Info label="Restaurant" value={user.restaurantName ?? "Unavailable"} /><Info label="City" value={user.cityName ?? user.citySlug ?? "Unavailable"} /><Info label="Created" value={displayDate(user.createdAt)} /><Info label="Updated" value={displayDate(user.updatedAt)} /><Info label="Restaurant status" value={user.restaurantActive ? "Active" : "Disabled"} /></div>{user.restaurantId && <Link href={`/super-admin/restaurants/${user.restaurantId}`} className="inline-flex text-sm text-primary underline underline-offset-4">Open restaurant profile</Link>}</section>
+      <section className="space-y-2"><h3 className="font-semibold">Access controls</h3><p className="text-sm text-muted-foreground">{Array.isArray(user.permissionsSummary) ? user.permissionsSummary.length ? `${user.permissionsSummary.join(" · ")}${user.maxDiscountPercentage ? ` · max discount ${user.maxDiscountPercentage}%` : ""}` : "No manager permissions configured" : user.permissionsSummary}</p>
+        <div className="grid gap-2 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="next-role">Change role</Label><div className="flex gap-2"><Select value={nextRole} onValueChange={(value) => { const selectedRole = roles.find((item) => item === value); if (selectedRole) setNextRole(selectedRole); }}><SelectTrigger id="next-role" className="min-w-0"><SelectValue placeholder={roleName[user.role]} /></SelectTrigger><SelectContent>{roles.filter((item) => item !== user.role).map((item) => <SelectItem key={item} value={item}>{roleName[item]}</SelectItem>)}</SelectContent></Select><Button variant="outline" disabled={!nextRole} onClick={() => nextRole && onChange({ kind: "role", user, role: nextRole })}>Update</Button></div></div>
+        <div className="space-y-2"><Label htmlFor="destination-restaurant">Move to restaurant</Label><div className="flex gap-2"><Select value={destination} onValueChange={setDestination}><SelectTrigger id="destination-restaurant" className="min-w-0"><SelectValue placeholder="Choose destination" /></SelectTrigger><SelectContent>{restaurants.filter((item) => item.id !== user.restaurantId && item.isActive).map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {item.citySlug}</SelectItem>)}</SelectContent></Select><Button variant="outline" disabled={!destination} onClick={() => destination && onChange({ kind: "transfer", user, restaurantId: destination })}>Move</Button></div></div></div>
+        <div className="flex flex-wrap gap-2 pt-1"><Button variant={user.isActive ? "destructive" : "default"} onClick={() => onChange({ kind: "status", user, active: !user.isActive })}>{user.isActive ? "Disable account" : "Reactivate account"}</Button><Button variant="outline" onClick={() => onChange({ kind: "sessions", user })}><KeyRound className="size-4" /> Revoke all sessions</Button>{user.role === "admin" && user.isActive && user.restaurantActive && <Button variant="outline" onClick={() => onImpersonate(user)}>Impersonate admin</Button>}</div>
+        <p className="text-xs text-muted-foreground">Individual sessions and last-login time are not stored. Session revocation forces reauthentication on the next request.</p>
+      </section>
+      <section className="space-y-2"><h3 className="font-semibold">Recent account activity</h3>{user.activity.length ? <ul className="space-y-2">{user.activity.map((entry, index) => <li key={`${entry.action}-${index}`} className="flex justify-between gap-3 border-b pb-2 text-sm"><span>{entry.action.replaceAll(".", " ")}</span><span className="shrink-0 text-xs text-muted-foreground">{displayDate(entry.createdAt)}</span></li>)}</ul> : <p className="text-sm text-muted-foreground">No account-specific audit events recorded.</p>}</section>
+    </div> : null}
+  </SheetContent></Sheet>;
+}
+
+function Info({ label, value }: { label: string; value: string }) { return <div className="min-w-0"><p className="text-xs text-muted-foreground">{label}</p><p className="truncate font-medium">{value}</p></div>; }
+
+function SensitiveChangeDialog({ change, reason, setReason, pending, onOpenChange, onConfirm }: { change: Change | null; reason: string; setReason(value: string): void; pending: boolean; onOpenChange(open: boolean): void; onConfirm(): void }) {
+  const title = change?.kind === "status" ? change.active ? "Reactivate account?" : "Disable account?" : change?.kind === "role" ? "Change account role?" : change?.kind === "transfer" ? "Transfer account?" : "Revoke all sessions?";
+  const description = change?.kind === "status" ? change.active ? "The user will be able to sign in again. Existing sessions will remain revoked." : "This blocks future sign-in and revokes existing access while preserving order and audit history." : change?.kind === "role" ? "The user’s current session version will be revoked. Operational assignments and last-admin safety are checked on the server." : change?.kind === "transfer" ? "This changes the tenant association, resets manager permissions to the safe default, and revokes existing access." : "This increments the session version. The user must authenticate again on their next request.";
+  return <AlertDialog open={Boolean(change)} onOpenChange={onOpenChange}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{title}</AlertDialogTitle><AlertDialogDescription>{description}</AlertDialogDescription></AlertDialogHeader><div className="space-y-2"><Label htmlFor="change-reason">Reason (required)</Label><Textarea id="change-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} placeholder="Why is this access change needed?" /><p className="text-right text-xs text-muted-foreground">{reason.trim().length}/300 (minimum 5)</p></div><AlertDialogFooter><AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel><Button variant={change?.kind === "status" && !change.active ? "destructive" : "default"} disabled={pending || reason.trim().length < 5} onClick={onConfirm}>{pending && <Loader2 className="size-4 animate-spin" />}Confirm change</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>;
+}
+
+function CreateAdminDialog({ open, restaurants, onOpenChange, onCreated }: { open: boolean; restaurants: RestaurantOption[]; onOpenChange(open: boolean): void; onCreated(): Promise<void> }) {
+  const [values, setValues] = useState<CreateAdminUserInput>({ name: "", email: "", phone: "", password: "", restaurantId: "", role: "admin" });
+  const mutation = useMutation({ mutationFn: createAdminUser, onSuccess: async () => { toast.success("Restaurant account created."); setValues({ name: "", email: "", phone: "", password: "", restaurantId: "", role: "admin" }); onOpenChange(false); await onCreated(); }, onError: (error) => toast.error(error instanceof Error ? error.message : "Could not create account.") });
+  const update = <K extends keyof CreateAdminUserInput>(key: K, value: CreateAdminUserInput[K]) => setValues((current) => ({ ...current, [key]: value }));
+  return <Dialog open={open} onOpenChange={(next) => { if (!mutation.isPending) onOpenChange(next); }}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Add restaurant admin or manager</DialogTitle><DialogDescription>Creates a new account using the existing password login system. If this person already has an Eats account, manage and transfer that account instead of creating a duplicate.</DialogDescription></DialogHeader><div className="space-y-3">
+    <Field label="Full name"><Input autoComplete="name" value={values.name} onChange={(event) => update("name", event.target.value)} /></Field>
+    <Field label="Email"><Input type="email" autoComplete="email" value={values.email} onChange={(event) => update("email", event.target.value)} /></Field>
+    <Field label="Phone"><Input autoComplete="tel" value={values.phone} onChange={(event) => update("phone", event.target.value)} /></Field>
+    <Field label="Restaurant"><Select value={values.restaurantId} onValueChange={(value) => update("restaurantId", value)}><SelectTrigger><SelectValue placeholder="Select an active restaurant" /></SelectTrigger><SelectContent>{restaurants.filter((item) => item.isActive).map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {item.citySlug}</SelectItem>)}</SelectContent></Select></Field>
+    <Field label="Role"><Select value={values.role} onValueChange={(value) => { if (value === "admin" || value === "manager") update("role", value); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="admin">Restaurant admin</SelectItem><SelectItem value="manager">Manager</SelectItem></SelectContent></Select></Field>
+    <Field label="Initial password"><Input type="password" autoComplete="new-password" minLength={12} value={values.password} onChange={(event) => update("password", event.target.value)} /><p className="text-xs text-muted-foreground">Minimum 12 characters. Passwords are hashed before storage and are never readable afterward; share the initial credential securely.</p></Field>
+    </div><DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={mutation.isPending || values.name.trim().length < 2 || !values.email.includes("@") || values.phone.trim().length < 7 || values.password.length < 12 || !values.restaurantId} onClick={() => mutation.mutate(values)}>{mutation.isPending && <Loader2 className="size-4 animate-spin" />}Create account</Button></DialogFooter></DialogContent></Dialog>;
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div className="space-y-1.5"><Label>{label}</Label>{children}</div>; }

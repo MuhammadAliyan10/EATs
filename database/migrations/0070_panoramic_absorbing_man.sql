@@ -1,0 +1,5 @@
+ALTER TABLE "marketplace_content" DROP CONSTRAINT "marketplace_content_city_slug_cities_slug_fk";
+--> statement-breakpoint
+ALTER TABLE "marketplace_content" ADD CONSTRAINT "marketplace_content_city_slug_cities_slug_fk" FOREIGN KEY ("city_slug") REFERENCES "public"."cities"("slug") ON DELETE restrict ON UPDATE cascade;--> statement-breakpoint
+ALTER TABLE "marketplace_content" ADD CONSTRAINT "marketplace_content_collection_type_valid" CHECK (("marketplace_content"."type" = 'collection' and "marketplace_content"."collection_type" in ('restaurants', 'items', 'deals')) or ("marketplace_content"."type" <> 'collection' and "marketplace_content"."collection_type" is null));--> statement-breakpoint
+ALTER TABLE "marketplace_content" ADD CONSTRAINT "marketplace_content_cta_type_valid" CHECK ("marketplace_content"."cta_type" is null or "marketplace_content"."cta_type" in ('restaurant', 'restaurants', 'menu', 'deals'));

@@ -739,6 +739,63 @@ export const platformSettings = pgTable("platform_settings", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+/** Platform-curated storefront merchandising. Restaurant-owned content stays in tenant tables. */
+export const marketplaceContent = pgTable("marketplace_content", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  type: varchar("type", { length: 24 }).notNull(), // hero, banner, collection, announcement
+  collectionType: varchar("collection_type", { length: 24 }), // restaurants, items, deals
+  internalName: varchar("internal_name", { length: 120 }).notNull(),
+  title: varchar("title", { length: 100 }).notNull(),
+  subtitle: varchar("subtitle", { length: 180 }),
+  message: varchar("message", { length: 500 }),
+  imageUrl: varchar("image_url", { length: 500 }),
+  mobileImageUrl: varchar("mobile_image_url", { length: 500 }),
+  ctaLabel: varchar("cta_label", { length: 40 }),
+  ctaType: varchar("cta_type", { length: 24 }), // none, restaurant, restaurants, menu, deals, search
+  ctaRestaurantId: uuid("cta_restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+  citySlug: text("city_slug").references(() => cities.slug, { onDelete: "restrict", onUpdate: "cascade" }), // null = global
+  capability: varchar("capability", { length: 16 }).default("all").notNull(), // all, delivery, pickup, dine_in
+  status: varchar("status", { length: 16 }).default("draft").notNull(),
+  priority: integer("priority").default(0).notNull(),
+  sectionOrder: integer("section_order").default(0).notNull(),
+  startsAt: timestamp("starts_at", { withTimezone: true }),
+  endsAt: timestamp("ends_at", { withTimezone: true }),
+  createdBy: uuid("created_by").references(() => platformAdmins.id, { onDelete: "set null" }),
+  updatedBy: uuid("updated_by").references(() => platformAdmins.id, { onDelete: "set null" }),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  archivedAt: timestamp("archived_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  liveCityIdx: index("marketplace_content_live_city_idx").on(table.citySlug, table.status, table.type, table.startsAt, table.endsAt),
+  listingIdx: index("marketplace_content_listing_idx").on(table.type, table.status, table.updatedAt),
+  cityOrderIdx: index("marketplace_content_city_order_idx").on(table.citySlug, table.sectionOrder),
+  datesValid: check("marketplace_content_dates_valid", sql`${table.endsAt} is null or ${table.startsAt} is null or ${table.endsAt} > ${table.startsAt}`),
+  statusValid: check("marketplace_content_status_valid", sql`${table.status} in ('draft', 'scheduled', 'published', 'archived')`),
+  typeValid: check("marketplace_content_type_valid", sql`${table.type} in ('hero', 'banner', 'collection', 'announcement')`),
+  collectionTypeValid: check("marketplace_content_collection_type_valid", sql`(${table.type} = 'collection' and ${table.collectionType} in ('restaurants', 'items', 'deals')) or (${table.type} <> 'collection' and ${table.collectionType} is null)`),
+  ctaTypeValid: check("marketplace_content_cta_type_valid", sql`${table.ctaType} is null or ${table.ctaType} in ('restaurant', 'restaurants', 'menu', 'deals')`),
+  capabilityValid: check("marketplace_content_capability_valid", sql`${table.capability} in ('all', 'delivery', 'pickup', 'dine_in')`),
+}));
+
+export const marketplaceContentEntries = pgTable("marketplace_content_entries", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  contentId: uuid("content_id").references(() => marketplaceContent.id, { onDelete: "cascade" }).notNull(),
+  entityType: varchar("entity_type", { length: 16 }).notNull(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+  menuItemId: uuid("menu_item_id").references(() => menuItems.id, { onDelete: "set null" }),
+  dealId: uuid("deal_id").references(() => deals.id, { onDelete: "set null" }),
+  sortOrder: integer("sort_order").default(0).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  contentOrderIdx: index("marketplace_content_entries_order_idx").on(table.contentId, table.sortOrder),
+  oneEntity: check("marketplace_content_entries_one_entity", sql`num_nonnulls(${table.restaurantId}, ${table.menuItemId}, ${table.dealId}) <= 1`),
+  entityTypeValid: check("marketplace_content_entries_entity_type_valid", sql`${table.entityType} in ('restaurant', 'item', 'deal')`),
+  restaurantUnique: uniqueIndex("marketplace_content_entries_restaurant_unique").on(table.contentId, table.restaurantId),
+  itemUnique: uniqueIndex("marketplace_content_entries_item_unique").on(table.contentId, table.menuItemId),
+  dealUnique: uniqueIndex("marketplace_content_entries_deal_unique").on(table.contentId, table.dealId),
+}));
+
 export const reviews = pgTable("reviews", {
   id:           uuid("id").defaultRandom().primaryKey(),
   menuItemId:   uuid("menu_item_id")
