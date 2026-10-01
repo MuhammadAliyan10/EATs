@@ -70,6 +70,7 @@ async function compressImage(file: File): Promise<string> {
 export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: OcrReceiptDialogProps) {
   const [isPending, startTransition] = useTransition();
   const [isCommitting, startCommitTransition] = useTransition();
+  const importIntentKey = useRef<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -163,9 +164,11 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
         unit: item.unit || "pcs",
       }));
 
-      const res = await commitInventoryInvoice(vendorName, invoiceNumber, commitItems);
+      importIntentKey.current ??= crypto.randomUUID();
+      const res = await commitInventoryInvoice(vendorName, invoiceNumber, commitItems, importIntentKey.current);
       if (res.success) {
-        toast.success("Ledger transaction committed successfully.");
+        toast.success(res.duplicate ? "This invoice was already imported." : "Inventory invoice imported successfully.");
+        importIntentKey.current = null;
         resetState();
         onOpenChange(false);
         router.refresh();
@@ -176,6 +179,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
   };
 
   const resetState = () => {
+    importIntentKey.current = null;
     setImageBase64(null);
     setStagedData(null);
     setItemMappings({});
@@ -270,7 +274,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
                     <TableRow key={idx}>
                       <TableCell className="font-bold text-xs">{item.name}</TableCell>
                       <TableCell className="text-xs">{item.quantity} {item.unit}</TableCell>
-                      <TableCell className="text-xs font-mono">Rs. {(item.totalCost / 100).toLocaleString()}</TableCell>
+                      <TableCell className="text-xs font-mono">Rs. {item.totalCost.toLocaleString()}</TableCell>
                       <TableCell>
                         <Select 
                           value={itemMappings[idx]} 

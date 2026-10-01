@@ -4,6 +4,7 @@ import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { RestaurantProfileForm } from "@/components/features/admin/settings/restaurant-profile-form";
+import { socialLinksSchema } from "@/lib/validations/restaurant-profile";
 
 export const dynamic = "force-dynamic";
 
@@ -32,9 +33,10 @@ export default async function RestaurantProfilePage() {
     return <div>Restaurant not found</div>;
   }
 
+  const parsedSocialLinks = socialLinksSchema.safeParse(restaurant.socialLinks);
   const initialData = {
     ...restaurant,
-    socialLinks: restaurant.socialLinks as Record<string, string> | null,
+    socialLinks: parsedSocialLinks.success ? parsedSocialLinks.data : null,
     averageRating: restaurant.averageRating || 0,
     reviewCount: restaurant.reviewCount || 0,
   };

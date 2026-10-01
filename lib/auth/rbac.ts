@@ -7,7 +7,7 @@ export const CRUDSchema = z.object({
   create: z.boolean().default(false),
   update: z.boolean().default(false),
   delete: z.boolean().default(false),
-});
+}).strict();
 
 export const RBACMatrixSchema = z.object({
   menu: CRUDSchema.default({ read: false, create: false, update: false, delete: false }),
@@ -17,7 +17,7 @@ export const RBACMatrixSchema = z.object({
   staff: CRUDSchema.default({ read: false, create: false, update: false, delete: false }),
   orders: CRUDSchema.default({ read: false, create: false, update: false, delete: false }),
   whatsapp: CRUDSchema.default({ read: false, create: false, update: false, delete: false }),
-});
+}).strict();
 
 export type RBACMatrix = z.infer<typeof RBACMatrixSchema>;
 export type RBACDomain = keyof RBACMatrix;

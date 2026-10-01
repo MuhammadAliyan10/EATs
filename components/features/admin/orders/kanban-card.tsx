@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import React, { useState, useEffect } from "react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { OrderStatus } from "@/server/actions/live-orders";
 import { ManualOrderDialog } from "./manual-order-dialog";
 import {
@@ -43,6 +44,7 @@ interface KanbanCardProps {
   role: "admin" | "manager" | "kitchen" | "cashier";
   isOverlay?: boolean;
   onStatusChange?: (id: string, status: OrderStatus) => void;
+  isStatusPending?: boolean;
 }
 
 const getOrderStatusColor = (status: OrderStatus) => {
@@ -122,7 +124,7 @@ function formatPhone(phone: string | null) {
 // ─── Print receipt helper removed (now imported from print-invoice-button.tsx) ───
 
 export const KanbanCard = React.memo(function KanbanCard({
-  order, restaurantId, role, isOverlay, onStatusChange,
+  order, restaurantId, role, isOverlay, onStatusChange, isStatusPending = false,
 }: KanbanCardProps) {
   const [isSheetOpen, setIsSheetOpen]           = useState(false);
   const [isTableEditing, setIsTableEditing]     = useState(false);
@@ -132,12 +134,11 @@ export const KanbanCard = React.memo(function KanbanCard({
   const [isVoidDialogOpen, setIsVoidDialogOpen] = useState(false);
   const [voidTarget, setVoidTarget]             = useState<{ type: "order" | "item"; itemId?: string } | null>(null);
   const [cashTendered, setCashTendered]         = useState<string>("");
-  const [selectedRiderId, setSelectedRiderId]   = useState<string>(order.rider ? "" : "");
 
   const queryClient = useQueryClient();
 
   // ── Queries ──────────────────────────────────────────────────────────────────
-  const { data: tablesData } = useQuery({
+  const { data: tablesData, isLoading: isTablesLoading, isError: isTablesError, refetch: retryTables } = useQuery({
     queryKey: ["pos-tables", restaurantId],
     queryFn: async () => {
       const res = await getTablesWithStatus();
@@ -146,9 +147,10 @@ export const KanbanCard = React.memo(function KanbanCard({
     },
     enabled: isTransferModalOpen,
     staleTime: 1000 * 60 * 5,
+    retry: false,
   });
 
-  const { data: ridersData } = useQuery({
+  const { data: ridersData, isLoading: isRidersLoading, isError: isRidersError, refetch: retryRiders } = useQuery({
     queryKey: ["available-riders", restaurantId],
     queryFn: async () => {
       const res = await getAvailableRiders();
@@ -157,6 +159,7 @@ export const KanbanCard = React.memo(function KanbanCard({
     },
     enabled: isSheetOpen && order.orderType === "delivery",
     staleTime: 1000 * 60 * 5,
+    retry: false,
   });
 
   // ── Mutations ─────────────────────────────────────────────────────────────────
@@ -179,7 +182,10 @@ export const KanbanCard = React.memo(function KanbanCard({
       toast.error(error.message || "Failed to cancel order");
     },
     onSuccess: () => { toast.success("Order cancelled"); setIsVoidDialogOpen(false); setIsSheetOpen(false); },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
+      queryClient.invalidateQueries({ queryKey: ["pos-tables", restaurantId] });
+    },
   });
 
   const markPaidMutation = useMutation({
@@ -244,7 +250,10 @@ export const KanbanCard = React.memo(function KanbanCard({
       toast.error(error.message || "Failed to update table");
     },
     onSuccess: () => { setIsTableEditing(false); toast.success("Table number updated"); },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] }),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
+      queryClient.invalidateQueries({ queryKey: ["pos-tables", restaurantId] });
+    },
   });
 
   const transferMutation = useMutation({
@@ -258,16 +267,26 @@ export const KanbanCard = React.memo(function KanbanCard({
       toast.success("Table transferred successfully");
     },
     onError: (error: Error) => toast.error(error.message || "Failed to transfer table"),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
+      queryClient.invalidateQueries({ queryKey: ["pos-tables", restaurantId] });
+    },
   });
 
   const assignRiderMutation = useMutation({
-    mutationFn: (riderId: string) => assignRiderToOrder(order.id, order.orderVersion, riderId),
-    onSuccess: (res) => {
-      if (!res.success) { toast.error(res.error || "Failed to assign rider"); return; }
-      toast.success(`Rider ${res.riderName || ""} assigned`);
-      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
+    mutationFn: async (riderId: string) => {
+      const result = await assignRiderToOrder(order.id, order.orderVersion, riderId);
+      if (!result.success) throw new Error(result.error || "Failed to assign rider");
+      return result;
     },
-    onError: () => toast.error("Failed to assign rider"),
+    onSuccess: (res) => {
+      toast.success(`Rider ${res.riderName || ""} assigned`);
+    },
+    onError: (error: Error) => toast.error(error.message || "Failed to assign rider"),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
+      queryClient.invalidateQueries({ queryKey: ["available-riders", restaurantId] });
+    },
   });
 
   const archiveMutation = useMutation({
@@ -361,7 +380,7 @@ export const KanbanCard = React.memo(function KanbanCard({
     order.status === "ready_for_pickup" &&
     !order.rider;
 
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: order.id });
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: order.id, disabled: isStatusPending });
   const style = { transform: CSS.Transform.toString(transform), transition };
 
   const isKitchen = role === "kitchen";
@@ -638,6 +657,7 @@ export const KanbanCard = React.memo(function KanbanCard({
                       <Bike className="w-3 h-3" /> Rider Assignment
                     </div>
                     {order.rider ? (
+                      <div className="space-y-2">
                       <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                           <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-black shrink-0">
@@ -652,41 +672,46 @@ export const KanbanCard = React.memo(function KanbanCard({
                         {/* Reassign */}
                         <Select
                           value=""
-                          onValueChange={(id) => { setSelectedRiderId(id); assignRiderMutation.mutate(id); }}
-                          disabled={assignRiderMutation.isPending}
+                          onValueChange={(id) => assignRiderMutation.mutate(id)}
+                          disabled={assignRiderMutation.isPending || isRidersLoading || isRidersError || !ridersData?.length}
                         >
                           <SelectTrigger className="h-7 w-24 text-xs border-dashed">
                             <span className="text-muted-foreground text-xs">Reassign</span>
                           </SelectTrigger>
-                          <SelectContent>
+                          <SelectContent position="popper" align="end" side="bottom" sideOffset={4}>
                             {ridersData?.map(r => (
                               <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
                       </div>
+                      {isRidersLoading && <Skeleton className="h-4 w-36" />}
+                      {isRidersError && <div className="flex items-center justify-between text-xs text-destructive"><span>Couldn’t load riders.</span><Button variant="link" size="sm" className="h-auto p-0" onClick={() => void retryRiders()}>Retry</Button></div>}
+                      {!isRidersLoading && !isRidersError && ridersData?.length === 0 && <p className="text-xs text-muted-foreground">No riders available.</p>}
+                      </div>
                     ) : (
                       <div className="space-y-1.5">
                         <Select
-                          value={selectedRiderId}
-                          onValueChange={(id) => { setSelectedRiderId(id); assignRiderMutation.mutate(id); }}
-                          disabled={assignRiderMutation.isPending}
+                          value=""
+                          onValueChange={(id) => assignRiderMutation.mutate(id)}
+                          disabled={assignRiderMutation.isPending || isRidersLoading || isRidersError || !ridersData?.length}
                         >
                           <SelectTrigger className="h-9 w-full bg-amber-50 border-amber-300 text-amber-800 font-semibold text-sm">
                             {assignRiderMutation.isPending
                               ? <span className="flex items-center gap-1.5"><Loader2 className="w-3 h-3 animate-spin" /> Assigning...</span>
-                              : <SelectValue placeholder="Select rider to assign..." />}
+                              : <SelectValue placeholder={isRidersLoading ? "Loading riders…" : isRidersError ? "Riders unavailable" : "Select rider to assign..."} />}
                           </SelectTrigger>
-                          <SelectContent>
-                            {!ridersData || ridersData.length === 0
-                              ? <SelectItem value="_none" disabled>No riders available</SelectItem>
-                              : ridersData.map(r => (
+                          <SelectContent position="popper" align="start" side="bottom" sideOffset={4}>
+                            {ridersData?.length ? ridersData.map(r => (
                                   <SelectItem key={r.id} value={r.id}>
                                     <span className="font-semibold">{r.name}</span>
                                   </SelectItem>
-                                ))}
+                                )) : null}
                           </SelectContent>
                         </Select>
+                        {isRidersLoading && <Skeleton className="h-4 w-36" />}
+                        {isRidersError && <div className="flex items-center justify-between text-xs text-destructive"><span>Couldn’t load riders.</span><Button variant="link" size="sm" className="h-auto p-0" onClick={() => void retryRiders()}>Retry</Button></div>}
+                        {!isRidersLoading && !isRidersError && ridersData?.length === 0 && <p className="text-xs text-muted-foreground">No riders available.</p>}
                         <p className="text-[10px] text-amber-700 font-semibold flex items-center gap-1">
                           <AlertCircle className="w-3 h-3 shrink-0" />
                           Assign a rider before dispatching this order
@@ -899,7 +924,7 @@ export const KanbanCard = React.memo(function KanbanCard({
                     {nextAction && (
                       <Button
                         className="w-full h-10 font-bold text-sm shadow-md transition-all"
-                        disabled={isDeliveryReadyNoRider}
+                        disabled={isDeliveryReadyNoRider || isStatusPending}
                         title={isDeliveryReadyNoRider ? "Assign a rider before dispatching" : undefined}
                         onClick={() => { onStatusChange?.(order.id, nextAction.status); setIsSheetOpen(false); }}
                       >
@@ -912,6 +937,7 @@ export const KanbanCard = React.memo(function KanbanCard({
                       <Button
                         variant="outline"
                         className="w-full h-9 text-xs font-semibold"
+                        disabled={isStatusPending}
                         onClick={() => { onStatusChange?.(order.id, "delayed"); setIsSheetOpen(false); }}
                       >
                         <AlertCircle className="w-3.5 h-3.5 mr-2 text-amber-600" />
@@ -934,7 +960,7 @@ export const KanbanCard = React.memo(function KanbanCard({
                     )}
                     {/* Bottom buttons removed to deduplicate Print UI */}
                     {prevAction && (
-                      <Button variant="ghost" size="sm" className="w-full h-8 text-xs text-muted-foreground hover:text-foreground" onClick={() => { onStatusChange?.(order.id, prevAction.status); setIsSheetOpen(false); }}>
+                      <Button variant="ghost" size="sm" disabled={isStatusPending} className="w-full h-8 text-xs text-muted-foreground hover:text-foreground" onClick={() => { onStatusChange?.(order.id, prevAction.status); setIsSheetOpen(false); }}>
                         ← {prevAction.label}
                       </Button>
                     )}
@@ -1168,9 +1194,12 @@ export const KanbanCard = React.memo(function KanbanCard({
             <DialogDescription>Move this order to another free table in the same place.</DialogDescription>
           </DialogHeader>
           <div className="py-4">
+            {isTablesLoading && <div className="space-y-2"><Skeleton className="h-10 w-full" /><Skeleton className="h-4 w-28" /></div>}
+            {isTablesError && <div role="alert" className="flex items-center justify-between text-sm text-destructive"><span>Couldn’t load tables.</span><Button variant="link" size="sm" className="h-auto p-0" onClick={() => void retryTables()}>Retry</Button></div>}
+            {!isTablesLoading && !isTablesError && tablesData?.filter(t => !t.isOccupied && (!order.tableCategoryId || t.categoryId === order.tableCategoryId)).length === 0 && <p className="text-sm text-muted-foreground">No free tables in this place.</p>}
             <Select value={selectedTransferTableId} onValueChange={setSelectedTransferTableId}>
-              <SelectTrigger className="h-10 w-full bg-background">
-                <SelectValue placeholder="Select new table..." />
+              <SelectTrigger className="h-10 w-full bg-background" disabled={isTablesLoading || isTablesError || !tablesData?.some(t => !t.isOccupied && (!order.tableCategoryId || t.categoryId === order.tableCategoryId))}>
+                <SelectValue placeholder={isTablesLoading ? "Loading tables…" : isTablesError ? "Tables unavailable" : "Select new table..."} />
               </SelectTrigger>
               <SelectContent>
                 {tablesData
@@ -1185,7 +1214,7 @@ export const KanbanCard = React.memo(function KanbanCard({
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setIsTransferModalOpen(false)}>Cancel</Button>
-            <Button disabled={!selectedTransferTableId || transferMutation.isPending} onClick={() => transferMutation.mutate({ orderId: order.id, newTableId: selectedTransferTableId })}>
+            <Button disabled={!selectedTransferTableId || transferMutation.isPending || isTablesLoading || isTablesError || !tablesData?.some(t => t.id === selectedTransferTableId && !t.isOccupied)} onClick={() => transferMutation.mutate({ orderId: order.id, newTableId: selectedTransferTableId })}>
               {transferMutation.isPending ? "Transferring..." : "Transfer Order"}
             </Button>
           </DialogFooter>
@@ -1213,6 +1242,7 @@ export const KanbanCard = React.memo(function KanbanCard({
     prevProps.order.paymentStatus === nextProps.order.paymentStatus &&
     prevProps.order.items.length === nextProps.order.items.length &&
     prevProps.order.rider?.name === nextProps.order.rider?.name &&
+    prevProps.isStatusPending === nextProps.isStatusPending &&
     prevProps.isOverlay === nextProps.isOverlay &&
     prevProps.role === nextProps.role
   );

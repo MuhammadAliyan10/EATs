@@ -280,6 +280,7 @@ export const activityLog = pgTable(
   "activity_log",
   {
     id:         uuid("id").defaultRandom().primaryKey(),
+    restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "restrict" }),
     userId:     uuid("user_id").references(() => users.id, { onDelete: "set null" }),
     action:     varchar("action", { length: 100 }).notNull(), // e.g. "order.approved"
     targetType: varchar("target_type", { length: 50 }),       // "order", "menu_item"
@@ -289,6 +290,7 @@ export const activityLog = pgTable(
   },
   (table) => ({
     userIdIdx:       index("activity_log_user_id_idx").on(table.userId),
+    restaurantCreatedIdx: index("activity_log_restaurant_created_idx").on(table.restaurantId, table.createdAt),
     createdTypeIdx:  index("activity_log_created_type_idx").on(table.createdAt, table.targetType),
   })
 );
@@ -406,10 +408,16 @@ export const inventoryItems = pgTable("inventory_items", {
   stockQuantity:     integer("stock_quantity").notNull().default(0),
   unit:              varchar("unit", { length: 50 }).notNull(),
   lowStockThreshold: integer("low_stock_threshold").notNull().default(10),
-  costPerUnit:       integer("cost_per_unit").default(0).notNull(), // in cents/pennies
+  costPerUnit:       integer("cost_per_unit").default(0).notNull(), // PKR rupees per inventory unit
   supplierName:      varchar("supplier_name", { length: 150 }),
   lastRestockedAt:   timestamp("last_restocked_at"),
-});
+  isArchived:        boolean("is_archived").default(false).notNull(),
+  archivedAt:        timestamp("archived_at"),
+}, (table) => ({
+  tenantArchiveIdx: index("inventory_items_tenant_archived_idx").on(table.restaurantId, table.isArchived, table.itemName),
+  quantityNonnegative: check("inventory_items_quantity_nonnegative", sql`stock_quantity >= 0`),
+  costNonnegative: check("inventory_items_cost_nonnegative", sql`cost_per_unit >= 0`),
+}));
 
 export const inventoryTransactionTypeEnum = pgEnum("inventory_transaction_type", [
   "restock",
@@ -418,18 +426,44 @@ export const inventoryTransactionTypeEnum = pgEnum("inventory_transaction_type",
   "waste"
 ]);
 
+export const inventoryImports = pgTable("inventory_imports", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 100 }).notNull(),
+  vendorName: varchar("vendor_name", { length: 100 }).notNull().default(""),
+  invoiceNumber: varchar("invoice_number", { length: 50 }),
+  createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (table) => ({
+  intentUnique: uniqueIndex("inventory_imports_tenant_intent_unique").on(table.restaurantId, table.idempotencyKey),
+  invoiceIdentityUnique: uniqueIndex("inventory_imports_tenant_invoice_unique")
+    .on(table.restaurantId, table.vendorName, table.invoiceNumber)
+    .where(sql`invoice_number IS NOT NULL`),
+  tenantCreatedIdx: index("inventory_imports_tenant_created_idx").on(table.restaurantId, table.createdAt),
+}));
+
 export const inventoryTransactions = pgTable("inventory_transactions", {
   id:              uuid("id").defaultRandom().primaryKey(),
   restaurantId:    uuid("restaurant_id").notNull(),
   inventoryItemId: uuid("inventory_item_id")
-    .references(() => inventoryItems.id, { onDelete: "cascade" })
+    .references(() => inventoryItems.id, { onDelete: "restrict" })
     .notNull(),
+  importId:        uuid("import_id").references(() => inventoryImports.id, { onDelete: "restrict" }),
+  itemNameSnapshot: varchar("item_name_snapshot", { length: 255 }).notNull(),
+  unitSnapshot:     varchar("unit_snapshot", { length: 50 }).notNull(),
+  createdBy:        uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   type:            inventoryTransactionTypeEnum("type").notNull(),
   quantityDelta:   integer("quantity_delta").notNull(),
   unitCost:        integer("unit_cost").default(0).notNull(),
   referenceId:     varchar("reference_id", { length: 255 }), // OCR Invoice # or Order ID
   createdAt:       timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => ({
+  itemCreatedIdx: index("inventory_transactions_tenant_item_created_idx").on(table.restaurantId, table.inventoryItemId, table.createdAt),
+  importIdx: index("inventory_transactions_import_idx").on(table.importId),
+  quantityNonzero: check("inventory_transactions_quantity_nonzero", sql`quantity_delta <> 0`),
+  costNonnegative: check("inventory_transactions_unit_cost_nonnegative", sql`unit_cost >= 0`),
+}));
+
 
 // -----------------------------------------------------------------------------
 // Deals — fixed combos and event-based discounts
@@ -763,6 +797,7 @@ export const outboundMessages = pgTable(
   "outbound_messages",
   {
     id:            uuid("id").defaultRandom().primaryKey(),
+    restaurantId:  uuid("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
     phone:         varchar("phone", { length: 20 }).notNull(),
     payload:       jsonb("payload").notNull(),
     status:        outboundMessageStatusEnum("status").default("pending").notNull(),
@@ -776,6 +811,8 @@ export const outboundMessages = pgTable(
   (table) => ({
     statusIdx:    index("outbound_messages_status_idx").on(table.status),
     nextRetryIdx: index("outbound_messages_next_retry_idx").on(table.nextRetryAt),
+    tenantCreatedIdx: index("outbound_messages_tenant_created_idx").on(table.restaurantId, table.createdAt),
+    tenantStatusIdx: index("outbound_messages_tenant_status_idx").on(table.restaurantId, table.status, table.nextRetryAt),
   })
 );
 
@@ -935,8 +972,38 @@ export const registerShifts = pgTable(
   (table) => ({
     statusIdx:   index("register_shifts_status_idx").on(table.status),
     openedAtIdx: index("register_shifts_opened_at_idx").on(table.openedAt),
+    oneOpenShiftPerRestaurant: uniqueIndex("register_shifts_one_open_per_restaurant")
+      .on(table.restaurantId).where(sql`status = 'open'`),
   })
 );
+
+export const financialEventTypeEnum = pgEnum("financial_event_type", ["payment", "refund", "adjustment"]);
+export const financialEventDirectionEnum = pgEnum("financial_event_direction", ["in", "out"]);
+
+/** Immutable money movement ledger; amounts are integer PKR rupees. */
+export const financialEvents = pgTable("financial_events", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
+  orderId: varchar("order_id", { length: 12 }).references(() => orders.id, { onDelete: "restrict" }),
+  shiftId: uuid("shift_id").references(() => registerShifts.id, { onDelete: "restrict" }),
+  type: financialEventTypeEnum("type").notNull(),
+  direction: financialEventDirectionEnum("direction").notNull(),
+  amount: integer("amount").notNull(),
+  paymentMethod: paymentMethodEnum("payment_method").notNull(),
+  idempotencyKey: varchar("idempotency_key", { length: 150 }).notNull(),
+  reference: varchar("reference", { length: 100 }),
+  reason: varchar("reason", { length: 255 }),
+  recordedBy: uuid("recorded_by").references(() => users.id, { onDelete: "set null" }),
+  recordedAt: timestamp("recorded_at").defaultNow().notNull(),
+}, (table) => ({
+  idempotencyUnique: uniqueIndex("financial_events_tenant_idempotency_unique").on(table.restaurantId, table.idempotencyKey),
+  onePaymentPerOrder: uniqueIndex("financial_events_one_payment_per_order_unique").on(table.restaurantId, table.orderId)
+    .where(sql`type = 'payment' AND order_id IS NOT NULL`),
+  shiftIdx: index("financial_events_tenant_shift_idx").on(table.restaurantId, table.shiftId),
+  orderIdx: index("financial_events_tenant_order_idx").on(table.restaurantId, table.orderId),
+  recordedIdx: index("financial_events_tenant_recorded_idx").on(table.restaurantId, table.recordedAt),
+  amountCheck: check("financial_events_amount_positive", sql`amount > 0`),
+}));
 
 export const registerShiftsRelations = relations(registerShifts, ({ one }) => ({
   restaurant: one(restaurants, { fields: [registerShifts.restaurantId], references: [restaurants.id] }),

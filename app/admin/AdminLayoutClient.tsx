@@ -40,7 +40,7 @@ export function AdminLayoutClient({
 
   return (
     <SessionProvider session={session}>
-      <TenantProvider>
+      <TenantProvider restaurantId={session && session.role !== "super-admin" ? session.restaurantId : ""}>
         <SidebarProvider defaultOpen={defaultOpen}>
           <div className="admin-theme flex w-full min-h-screen">
             <AppSidebar session={session} />

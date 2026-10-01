@@ -2,7 +2,8 @@
 
 import { useState, useTransition, useEffect } from "react";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
-import { Search, Plus, MoreHorizontal, Pencil, Trash2, ArrowUpDown, PackageOpen, ScanText, ChevronLeft, ChevronRight } from "lucide-react";
+import Link from "next/link";
+import { Search, Plus, MoreHorizontal, Pencil, Trash2, ArrowUpDown, PackageOpen, ScanText, ChevronLeft, ChevronRight, ArchiveRestore } from "lucide-react";
 import { toast } from "sonner";
 import { useDebounce } from "use-debounce";
 
@@ -23,7 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import { deleteInventoryItem } from "@/server/actions/inventory";
+import { deleteInventoryItem, restoreInventoryItem } from "@/server/actions/inventory";
 import { InventoryDialogForm } from "./inventory-dialog-form";
 import { StockAdjustDialog } from "./stock-adjust-dialog";
 import { OcrReceiptDialog } from "./ocr-receipt-dialog";
@@ -37,9 +38,10 @@ interface InventoryTableProps {
   totalCount: number;
   page: number;
   pageSize: number;
+  archived?: boolean;
 }
 
-export function InventoryTable({ data, totalCount, page: currentPage, pageSize }: InventoryTableProps) {
+export function InventoryTable({ data, totalCount, page: currentPage, pageSize, archived = false }: InventoryTableProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -91,7 +93,8 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
     startTransition(async () => {
       const res = await deleteInventoryItem(itemToDelete);
       if (res.success) {
-        toast.success("Inventory item deleted");
+        toast.success("Inventory item archived");
+        router.refresh();
       } else {
         toast.error(res.error || "Failed to delete item");
       }
@@ -104,14 +107,11 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
     if (selectedIds.length === 0) return;
     startTransition(async () => {
       let successCount = 0;
-      let errorCount = 0;
       for (const id of selectedIds) {
         const res = await deleteInventoryItem(id);
         if (res.success) successCount++;
-        else errorCount++;
       }
-      if (successCount > 0) toast.success(`${successCount} inventory item(s) deleted`);
-      if (errorCount > 0) toast.error(`Failed to delete ${errorCount} item(s)`);
+      if (successCount > 0) toast.success(`${successCount} inventory item(s) archived`);
       setIsBulkAlertOpen(false);
       setSelectedIds([]);
       router.refresh();
@@ -146,6 +146,15 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row gap-4 items-center justify-between">
         <div className="flex flex-1 w-full sm:w-auto items-center gap-2">
+          <Select value={archived ? "archived" : "active"} onValueChange={(value) => {
+            const params = new URLSearchParams(searchParams.toString());
+            if (value === "archived") params.set("view", "archived"); else params.delete("view");
+            params.delete("page");
+            router.push(`${pathname}?${params.toString()}`);
+          }}>
+            <SelectTrigger className="w-[130px] h-9"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="active">Active items</SelectItem><SelectItem value="archived">Archived items</SelectItem></SelectContent>
+          </Select>
           <div className="relative flex-1 sm:max-w-xs">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
@@ -155,7 +164,7 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
               onChange={(e) => setSearchTerm(e.target.value)}
             />
           </div>
-          <Select value={statusFilter} onValueChange={setStatusFilter}>
+          {!archived && <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger className="w-[140px] h-9">
               <SelectValue placeholder="All Status" />
             </SelectTrigger>
@@ -165,28 +174,29 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
               <SelectItem value="low_stock">Low Stock</SelectItem>
               <SelectItem value="out_of_stock">Out of Stock</SelectItem>
             </SelectContent>
-          </Select>
+          </Select>}
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          {selectedIds.length > 0 && (
+          <Link href="/admin/inventory/history"><Button variant="outline" size="sm" className="h-9">Movement history</Button></Link>
+          {!archived && selectedIds.length > 0 && (
             <div className="flex items-center bg-primary/5 border border-primary/20 rounded-md px-2 py-1 gap-2 animate-in fade-in slide-in-from-right-2 mr-2">
               <span className="text-xs font-semibold text-primary px-1">
                 {selectedIds.length} selected
               </span>
-              <Button size="sm" variant="destructive" className="h-7 text-xs" disabled={isPending} onClick={() => setIsBulkAlertOpen(true)}>
-                <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete
+                <Button size="sm" variant="destructive" className="h-7 text-xs" disabled={isPending} onClick={() => setIsBulkAlertOpen(true)}>
+                <Trash2 className="w-3.5 h-3.5 mr-1" /> Archive
               </Button>
             </div>
           )}
-          <Button variant="outline" size="sm" onClick={() => setIsOcrDialogOpen(true)} className="h-9 flex-1 sm:flex-none">
+          {!archived && <Button variant="outline" size="sm" onClick={() => setIsOcrDialogOpen(true)} className="h-9 flex-1 sm:flex-none">
             <ScanText className="w-4 h-4 mr-2 text-primary" />
             AI Scan Receipt
-          </Button>
-          <Button onClick={openCreateDialog} size="sm" className="h-9 flex-1 sm:flex-none">
+          </Button>}
+          {!archived && <Button onClick={openCreateDialog} size="sm" className="h-9 flex-1 sm:flex-none">
             <Plus className="w-4 h-4 mr-2" />
             Add Item
-          </Button>
+          </Button>}
         </div>
       </div>
 
@@ -194,7 +204,7 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
         <Table>
           <TableHeader className="bg-muted/40">
             <TableRow>
-              <TableHead className="w-[40px] pl-4">
+              {!archived && <TableHead className="w-[40px] pl-4">
                 <Checkbox
                   checked={paginatedData.length > 0 && paginatedData.every((item) => selectedIds.includes(item.id))}
                   onCheckedChange={(checked) => {
@@ -203,7 +213,7 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
                   }}
                   aria-label="Select all"
                 />
-              </TableHead>
+              </TableHead>}
               <TableHead>Item Name</TableHead>
               <TableHead>Stock Level</TableHead>
               <TableHead>Status</TableHead>
@@ -214,7 +224,7 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
           <TableBody>
             {paginatedData.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="text-center py-0">
+                <TableCell colSpan={archived ? 5 : 6} className="text-center py-0">
                   <div className="flex flex-col items-center gap-4 py-16">
                     <PackageOpen className="w-12 h-12 text-muted-foreground/30" />
                     <div className="text-center">
@@ -243,7 +253,7 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
                 const isSelected = selectedIds.includes(item.id);
                 return (
                   <TableRow key={item.id} className={cn("transition-colors cursor-pointer", isPending && "opacity-50", isSelected && "bg-primary/5 hover:bg-primary/10")}>
-                    <TableCell className="pl-4">
+                    {!archived && <TableCell className="pl-4">
                       <Checkbox
                         checked={isSelected}
                         onCheckedChange={(checked) => {
@@ -252,7 +262,7 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
                         }}
                         aria-label={`Select ${item.itemName}`}
                       />
-                    </TableCell>
+                    </TableCell>}
                     <TableCell className="font-medium">{item.itemName}</TableCell>
                     <TableCell>
                       <span className="font-bold text-lg">{item.stockQuantity}</span>
@@ -266,6 +276,11 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="flex justify-end gap-2 items-center">
+                        {archived ? <Button variant="outline" size="sm" disabled={isPending} onClick={() => startTransition(async () => {
+                          const result = await restoreInventoryItem(item.id);
+                          if (result.success) { toast.success("Inventory item restored"); router.refresh(); }
+                          else toast.error(result.error || "Could not restore item");
+                        })}><ArchiveRestore className="mr-2 h-4 w-4" /> Restore</Button> : <>
                         <Button variant="outline" size="sm" onClick={() => openAdjustDialog(item)}>
                           <ArrowUpDown className="w-3 h-3 mr-1" /> Quick Adjust
                         </Button>
@@ -288,10 +303,11 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
                               onClick={() => openDeleteAlert(item.id)}
                             >
                               <Trash2 className="mr-2 h-4 w-4" />
-                              Delete Item
+                              Archive Item
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        </>}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -337,15 +353,15 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
       <AlertDialog open={isAlertOpen} onOpenChange={setIsAlertOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Inventory Item?</AlertDialogTitle>
+            <AlertDialogTitle>Archive Inventory Item?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to permanently delete this item? This action cannot be undone.
+              This item will be removed from active stock lists. Its stock movement history will be preserved, and you can restore it later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={isPending}>
-              {isPending ? "Deleting..." : "Delete"}
+              {isPending ? "Archiving..." : "Archive"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -354,15 +370,15 @@ export function InventoryTable({ data, totalCount, page: currentPage, pageSize }
       <AlertDialog open={isBulkAlertOpen} onOpenChange={setIsBulkAlertOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {selectedIds.length} Items?</AlertDialogTitle>
+            <AlertDialogTitle>Archive {selectedIds.length} Items?</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to permanently delete {selectedIds.length} items? This action cannot be undone.
+              These items will leave the active stock list. Their movement history will be preserved and they can be restored later.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={confirmBulkDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={isPending}>
-              {isPending ? "Deleting..." : `Delete ${selectedIds.length} Items`}
+              {isPending ? "Archiving..." : `Archive ${selectedIds.length} Items`}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

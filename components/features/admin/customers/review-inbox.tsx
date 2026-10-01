@@ -11,14 +11,18 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import { format } from "date-fns";
+import { useTenant } from "@/components/providers/tenant-provider";
+import { adminQueryKeys } from "@/lib/admin-query-keys";
 
 export function ReviewInbox() {
   const [page, setPage] = useState(1);
   const [unansweredOnly, setUnansweredOnly] = useState(false);
   const queryClient = useQueryClient();
+  const { restaurantId } = useTenant();
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ["admin", "reviews", unansweredOnly, page],
+    queryKey: adminQueryKeys.reviews(restaurantId, unansweredOnly, page),
     queryFn: () => getRestaurantReviews(page, unansweredOnly),
+    enabled: Boolean(restaurantId),
   });
 
   if (isLoading) return <div className="space-y-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="h-44 w-full" />)}</div>;
@@ -45,7 +49,7 @@ export function ReviewInbox() {
       {data.data.length === 0 ? (
         <Card><CardContent className="flex flex-col items-center gap-2 py-12 text-center text-muted-foreground"><MessageSquareText className="h-8 w-8 opacity-50" /><p>No reviews yet.</p></CardContent></Card>
       ) : data.data.map((review) => <ReviewCard key={review.id} review={review} onSaved={async () => {
-        await queryClient.invalidateQueries({ queryKey: ["admin", "reviews"] });
+        await queryClient.invalidateQueries({ queryKey: adminQueryKeys.reviewsRoot(restaurantId) });
       }} />)}
       {data.pageCount > 1 && <div className="flex items-center justify-end gap-2">
         <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}><ChevronLeft className="mr-1 h-4 w-4" />Previous</Button>

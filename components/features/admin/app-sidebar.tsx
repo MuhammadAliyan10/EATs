@@ -10,7 +10,7 @@ import { useTenant } from "@/components/providers/tenant-provider";
 import { logoutAdmin } from "@/server/actions/auth";
 import { EatsBrand } from "@/components/branding/EatsBrand";
 import { getLiveOrders } from "@/server/actions/live-orders";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { SessionPayload } from "@/lib/auth/session";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
@@ -80,6 +80,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
   const { setTheme } = useTheme();
   const { state } = useSidebar();
   const { restaurantId } = useTenant();
+  const queryClient = useQueryClient();
   
   // Reuse the same React Query cache that KanbanBoard already maintains.
   // No extra DB query — just reads the in-memory cache.
@@ -268,6 +269,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                   className="text-destructive focus:text-destructive cursor-pointer"
                   onClick={async () => {
                     await logoutAdmin();
+                    queryClient.clear();
                     router.replace("/admin/login");
                   }}
                 >

@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, users, registerShifts, orderStatusHistory, orderStatusEnum, orderTypeEnum, paymentStatusEnum } from "@/database/schema";
+import { orders, users, registerShifts, orderStatusHistory, orderStatusEnum, orderTypeEnum, paymentStatusEnum, financialEvents } from "@/database/schema";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { desc, eq, or, ilike, sql, and, gte, lte, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -253,28 +253,31 @@ export async function markOrderPaidFromHistory(orderId: string) {
   if (!session.restaurantId) throw new Error("No restaurant context");
 
   try {
-    const activeShift = await db.query.registerShifts.findFirst({
-      where: and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId)),
+    const result = await db.transaction(async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`register:${session.restaurantId}`}))`);
+      const [activeShift] = await tx.select({ id: registerShifts.id }).from(registerShifts).where(and(
+        eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId!),
+      )).limit(1);
+      if (!activeShift) return { success: false as const, error: "Cannot mark order as paid. No active register shift is open." };
+      const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1).for("update");
+      if (order?.paymentStatus === "paid") return { success: true as const, alreadyPaid: true };
+      if (!order || order.paymentStatus !== "unpaid" || ["cancelled", "rejected"].includes(order.status)) return { success: false as const, error: order ? "This order is not eligible to be marked as paid." : "Order not found" };
+      if (order.totalAmount > 0) await tx.insert(financialEvents).values({
+        restaurantId: session.restaurantId!, orderId: order.id, shiftId: activeShift.id,
+        type: "payment", direction: "in", amount: order.totalAmount, paymentMethod: order.paymentMethod,
+        idempotencyKey: `order-payment:${order.id}`, recordedBy: session.id,
+      }).onConflictDoNothing();
+      const [updated] = await tx.update(orders).set({ paymentStatus: "paid", updatedAt: new Date() })
+        .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!), eq(orders.paymentStatus, "unpaid")))
+        .returning({ id: orders.id });
+      if (updated) return { success: true as const, alreadyPaid: false };
+      const [existing] = await tx.select({ paymentStatus: orders.paymentStatus }).from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
+      if (existing?.paymentStatus === "paid") return { success: true as const, alreadyPaid: true };
+      return { success: false as const, error: existing ? "This order is not eligible to be marked as paid." : "Order not found" };
     });
-
-    if (!activeShift) {
-      return { success: false, error: "Cannot mark order as paid. No active register shift is open." };
-    }
-
-    const result = await db
-      .update(orders)
-      .set({ paymentStatus: "paid", updatedAt: new Date() })
-      .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId), eq(orders.paymentStatus, "unpaid")))
-      .returning();
-
-    if (!result.length) {
-      const existing = await db.query.orders.findFirst({
-        where: and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)),
-        columns: { paymentStatus: true },
-      });
-      if (existing?.paymentStatus === "paid") return { success: true, alreadyPaid: true };
-      return { success: false, error: existing ? "This order is not eligible to be marked as paid." : "Order not found" };
-    }
+    if (!result.success) return result;
+    if (result.alreadyPaid) return result;
 
     revalidatePath("/admin/orders/history");
     revalidatePath(`/admin/orders/details/${orderId}`);

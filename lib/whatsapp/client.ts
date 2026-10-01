@@ -1,5 +1,6 @@
 import { db } from "@/database/db";
 import { whatsappMessages } from "@/database/schema";
+import { z } from "zod";
 
 const WHATSAPP_API_URL = "https://graph.facebook.com/v25.0";
 const ACCESS_TOKEN = process.env.WHATSAPP_ACCESS_TOKEN;
@@ -7,11 +8,11 @@ const PHONE_NUMBER_ID = process.env.WHATSAPP_PHONE_NUMBER_ID;
 
 export async function sendWhatsAppMessage(
   to: string,
-  payload: any,
+  payload: Record<string, unknown>,
   restaurantId: string = "default"
 ) {
   if (!ACCESS_TOKEN || !PHONE_NUMBER_ID) {
-    console.warn("[WhatsApp Client] Missing tokens. Simulating send to:", to);
+    console.warn("[WhatsApp Client] Missing provider credentials; simulating send.");
     // Removed payload log
     
     // Still record it in DB for tracking
@@ -46,10 +47,14 @@ export async function sendWhatsAppMessage(
       body: JSON.stringify(body),
     });
 
-    const data = await response.json();
+    const data: unknown = await response.json();
+    const parsedResponse = z.object({
+      messages: z.array(z.object({ id: z.string() })).optional(),
+      error: z.object({ message: z.string().optional() }).optional(),
+    }).passthrough().safeParse(data);
 
     if (!response.ok) {
-      console.error("[WhatsApp Client] Error sending message:", data);
+      console.error("[WhatsApp Client] Provider rejected the message", { status: response.status });
       
       await db.insert(whatsappMessages).values({
         restaurantId,
@@ -59,10 +64,10 @@ export async function sendWhatsAppMessage(
         payload,
       });
       // Throw so callers with try/catch fallbacks are properly triggered
-      throw new Error(`WhatsApp API error: ${data?.error?.message ?? response.status}`);
+      throw new Error(`WhatsApp API error: ${parsedResponse.success ? parsedResponse.data.error?.message ?? response.status : response.status}`);
     }
 
-    const messageId = data.messages?.[0]?.id || null;
+    const messageId = parsedResponse.success ? parsedResponse.data.messages?.[0]?.id ?? null : null;
     
     await db.insert(whatsappMessages).values({
       whatsappMessageId: messageId,
@@ -75,7 +80,7 @@ export async function sendWhatsAppMessage(
 
     return true;
   } catch (error) {
-    console.error("[WhatsApp Client] Exception sending message:", error);
+    console.error("[WhatsApp Client] Message delivery failed.");
     // Re-throw so callers (processor.ts) can handle the failure properly.
     // Previously this silently returned false, causing the bot to go silent.
     throw error;
@@ -224,8 +229,8 @@ export async function downloadWhatsAppMedia(mediaId: string): Promise<Buffer | n
     if (!mediaRes.ok) return null;
     const arrayBuffer = await mediaRes.arrayBuffer();
     return Buffer.from(arrayBuffer);
-  } catch (error) {
-    console.error("[WhatsApp Media Error]", error);
+  } catch {
+    console.error("[WhatsApp Media] Media request failed.");
     return null;
   }
 }

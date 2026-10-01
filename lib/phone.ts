@@ -1,11 +1,8 @@
 import { sql, type SQLWrapper } from "drizzle-orm";
+import { normalizePakistaniMobile } from "@/lib/phone-validation";
 
 export function normalizePakistaniPhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
-  if (digits.startsWith("0092")) return digits.slice(2);
-  if (digits.length === 11 && digits.startsWith("03")) return `92${digits.slice(1)}`;
-  if (digits.length === 10 && digits.startsWith("3")) return `92${digits}`;
-  return digits;
+  return normalizePakistaniMobile(phone);
 }
 
 export const normalizedPakistaniPhoneSql = (expression: SQLWrapper) => {

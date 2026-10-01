@@ -2,9 +2,10 @@ import { db } from "@/database/db";
 import crypto from "crypto";
 import { Client } from "@upstash/qstash";
 import { orders, orderItems, menuItems, whatsappSessions, orderStatusHistory, itemVariants, outboundMessages } from "@/database/schema";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { STORE_CONSTANTS } from "@/lib/constants";
+import { z } from "zod";
 
 const qstashClient = new Client({ token: process.env.QSTASH_TOKEN || "" });
 
@@ -25,7 +26,16 @@ export async function createOrderFromWhatsApp(phone: string, restaurantId: strin
   const cart = (session.cart as CartItem[]) || [];
   if (cart.length === 0) throw new Error("Cart is empty");
   
-  const tempData = (session.tempData as Record<string, any>) || {};
+  const parsedTempData = z.object({
+    name: z.string().max(120).optional(),
+    address: z.string().max(500).optional(),
+    altPhone: z.string().max(20).optional(),
+    lat: z.number().min(-90).max(90).nullable().optional(),
+    long: z.number().min(-180).max(180).nullable().optional(),
+    instructions: z.string().max(500).optional(),
+    checkoutSessionId: z.string().min(1).max(100).optional(),
+  }).safeParse(session.tempData);
+  const tempData = parsedTempData.success ? parsedTempData.data : {};
   const customerName = tempData.name || "WhatsApp Customer";
   const deliveryAddress = tempData.address || "Unknown Address";
   const alternatePhone = tempData.altPhone || "";
@@ -170,6 +180,7 @@ export async function createOrderFromWhatsApp(phone: string, restaurantId: strin
     ].join("\n");
     
     await tx.insert(outboundMessages).values({
+      restaurantId,
       phone: phone,
       status: "pending",
       payload: {
@@ -178,16 +189,16 @@ export async function createOrderFromWhatsApp(phone: string, restaurantId: strin
       }
     });
     });
-  } catch (error: any) {
-    const isDuplicate = 
-      error.code === "23505" || 
-      error.message?.includes("duplicate key") ||
-      error.cause?.code === "23505";
+  } catch (error: unknown) {
+    const details = error && typeof error === "object" ? error as { code?: unknown; message?: unknown; cause?: { code?: unknown } } : {};
+    const isDuplicate = details.code === "23505" ||
+      (typeof details.message === "string" && details.message.includes("duplicate key")) ||
+      details.cause?.code === "23505";
       
     if (isDuplicate) {
       // Find the existing order with this checkoutSessionId
       const existingOrder = await db.query.orders.findFirst({
-        where: eq(orders.checkoutSessionId, checkoutSessionId)
+        where: and(eq(orders.checkoutSessionId, checkoutSessionId), eq(orders.restaurantId, restaurantId))
       });
       if (existingOrder) {
         return { 

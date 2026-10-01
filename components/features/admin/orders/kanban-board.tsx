@@ -32,7 +32,7 @@ import { Search } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Skeleton } from "@/components/ui/skeleton";
 
-function KanbanSkeleton({ columns }: { columns: OrderStatus[] }) {
+export function KanbanSkeleton({ columns }: { columns: OrderStatus[] }) {
   return (
     <div className="flex-1 overflow-x-auto overflow-y-hidden select-none pb-4 kanban-scroll-container">
       <div className="flex h-full gap-4 min-w-max px-0.5">
@@ -91,6 +91,13 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
   
   const queryClient = useQueryClient();
   const [activeOrder, setActiveOrder] = useState<LiveOrderProjection | null>(null);
+  const pendingOrderIds = useRef(new Set<string>());
+  const [pendingOrderIdsView, setPendingOrderIdsView] = useState<ReadonlySet<string>>(() => new Set());
+  const setOrderStatusPending = useCallback((id: string, pending: boolean) => {
+    if (pending) pendingOrderIds.current.add(id);
+    else pendingOrderIds.current.delete(id);
+    setPendingOrderIdsView(new Set(pendingOrderIds.current));
+  }, []);
   const [isMuted, setIsMuted] = useState(false);
   const mutePreferenceLoaded = useRef(false);
 
@@ -247,8 +254,10 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
       }
       queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
     },
-    onSettled: () => {
+    onSettled: (_data, _error, variables) => {
+      setOrderStatusPending(variables.id, false);
       queryClient.invalidateQueries({ queryKey: ["live-orders", restaurantId] });
+      queryClient.invalidateQueries({ queryKey: ["pos-tables", restaurantId] });
     },
   });
 
@@ -260,6 +269,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
 
   const handleStatusChange = useCallback(
     (orderId: string, newStatus: OrderStatus) => {
+      if (pendingOrderIds.current.has(orderId)) return;
       // ── P2-3: Read orderVersion from the query cache, not from the `orders`
       // closure. During an in-flight optimistic update the closure holds a
       // stale/mutated version; the cache always reflects the last server-confirmed
@@ -276,6 +286,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
         return;
       }
 
+      setOrderStatusPending(orderId, true);
       updateStatusMutation.mutate({
         id: orderId,
         currentVersion: order.orderVersion,
@@ -284,7 +295,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
     },
     // queryClient is stable; updateStatusMutation identity changes only when the
     // mutation state changes — neither triggers a stale orderVersion read.
-    [queryClient, updateStatusMutation, restaurantId]
+    [queryClient, updateStatusMutation, restaurantId, setOrderStatusPending]
   );
 
   const submitEtaDialog = () => {
@@ -298,6 +309,8 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
     const order = cached?.data?.find((o) => o.id === etaDialog.orderId);
     if (!order) return;
 
+    if (pendingOrderIds.current.has(order.id)) return;
+    setOrderStatusPending(order.id, true);
     updateStatusMutation.mutate({
       id: etaDialog.orderId,
       currentVersion: order.orderVersion,
@@ -329,7 +342,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
     }
     
     const order = orders.find(o => o.id === orderId);
-    if (order && order.status !== newStatus) {
+    if (order && order.status !== newStatus && !pendingOrderIds.current.has(orderId)) {
       handleStatusChange(orderId, newStatus);
     }
   };
@@ -472,7 +485,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
         )}
         {result?.truncated && (
           <div role="status" className="mt-3 rounded-md border border-amber-400/50 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
-            Showing the 200 most recent active orders. Use Order History to find older orders or complete these to bring other active orders into view.
+            The board shows all active orders and the 50 most recently delivered orders. Use Order History to find older completed orders.
           </div>
         )}
       </div>
@@ -501,12 +514,13 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
                   restaurantId={restaurantId}
                   role={role}
                   onStatusChange={handleStatusChange}
+                  pendingOrderIds={pendingOrderIdsView}
                 />
               ))}
             </div>
             <DragOverlay>
               {activeOrder ? (
-                <KanbanCard order={activeOrder} restaurantId={restaurantId} role={role} isOverlay />
+            <KanbanCard order={activeOrder} restaurantId={restaurantId} role={role} isOverlay isStatusPending={pendingOrderIdsView.has(activeOrder.id)} />
               ) : null}
             </DragOverlay>
           </DndContext>

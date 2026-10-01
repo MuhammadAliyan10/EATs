@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, registerShifts, users } from "@/database/schema";
+import { orders, registerShifts, users, financialEvents } from "@/database/schema";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { and, eq, gte, lte, desc } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -83,11 +83,6 @@ export async function getShiftDetails(shiftId: string) {
       if (o.paymentStatus === "refunded") continue;
       const isLost = ["cancelled", "rejected"].includes(o.status);
       if (o.paymentStatus === "paid") {
-        if (o.paymentMethod === "Cash" || o.paymentMethod === "COD") {
-          cashCollected += o.totalAmount;
-        } else {
-          digitalCollected += o.totalAmount;
-        }
         if (!isLost) totalGross += o.totalAmount;
         continue;
       }
@@ -110,6 +105,14 @@ export async function getShiftDetails(shiftId: string) {
       } else if (o.paymentStatus === "unpaid") {
         unpaidCredit += o.totalAmount;
       }
+    }
+
+    const events = await db.select({ amount: financialEvents.amount, paymentMethod: financialEvents.paymentMethod, type: financialEvents.type, direction: financialEvents.direction })
+      .from(financialEvents).where(and(eq(financialEvents.restaurantId, session.restaurantId!), eq(financialEvents.shiftId, shift.id)));
+    for (const event of events) {
+      if (event.type !== "payment" || event.direction !== "in") continue;
+      if (event.paymentMethod === "Cash" || event.paymentMethod === "COD") cashCollected += event.amount;
+      else digitalCollected += event.amount;
     }
 
     return {

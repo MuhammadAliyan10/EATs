@@ -18,7 +18,7 @@ export type TableStatus = {
   categoryId: string;
   categoryName: string;
   isOccupied: boolean;
-  activeOrderIds: string[];
+  activeOrderCount: number;
 };
 
 export type RestaurantTableCategory = { id: string; name: string; tableCount: number };
@@ -354,42 +354,36 @@ export async function getTablesWithStatus(): Promise<{ success: boolean; data?: 
     const session = await getSession();
     if (!session?.restaurantId || !["admin", "manager", "waiter"].includes(session.role)) throw new Error("Unauthorized");
     await ensureGeneralCategory(session.restaurantId);
-    const tables = await db.select({
+    const tableStatuses = await db.select({
       id: restaurantTables.id,
       name: restaurantTables.name,
       capacity: restaurantTables.capacity,
       isActive: restaurantTables.isActive,
       categoryId: restaurantTables.categoryId,
       categoryName: restaurantTableCategories.name,
+      activeOrderCount: sql<number>`count(distinct ${orders.id})::int`,
     }).from(restaurantTables)
       .innerJoin(restaurantTableCategories, eq(restaurantTables.categoryId, restaurantTableCategories.id))
-      .where(and(eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)));
-    
-    // Get all active dine-in orders
-    const activeOrders = await db.select().from(orders).where(
-      and(
+      .leftJoin(orders, and(
         eq(orders.restaurantId, session.restaurantId),
         eq(orders.orderType, "dine_in"),
-        inArray(orders.status, ["pending", "approved", "preparing", "ready_for_pickup", "delayed"])
-      )
-    );
+        inArray(orders.status, [...activeDineInStatuses]),
+        or(
+          eq(orders.tableId, restaurantTables.id),
+          and(isNull(orders.tableId), eq(orders.tableNumber, restaurantTables.name)),
+        ),
+      ))
+      .where(and(eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)))
+      .groupBy(restaurantTables.id, restaurantTables.name, restaurantTables.capacity, restaurantTables.isActive, restaurantTables.categoryId, restaurantTableCategories.name);
 
-    const tableStatuses: TableStatus[] = tables.map(table => {
-      const ordersForTable = activeOrders.filter(o => o.tableId === table.id || (o.tableNumber === table.name && !o.tableId));
-      return {
-        id: table.id,
-        name: table.name,
-        capacity: table.capacity,
-        isActive: table.isActive,
-        categoryId: table.categoryId,
-        categoryName: table.categoryName,
-        isOccupied: ordersForTable.length > 0,
-        activeOrderIds: ordersForTable.map(o => o.id),
-      };
-    });
+    const normalizedTableStatuses: TableStatus[] = tableStatuses.map(({ activeOrderCount, ...table }) => ({
+      ...table,
+      activeOrderCount: Number(activeOrderCount),
+      isOccupied: Number(activeOrderCount) > 0,
+    }));
 
     // Sort by name
-    tableStatuses.sort((a, b) => {
+    normalizedTableStatuses.sort((a, b) => {
        const aMatch = a.name.match(/\d+/);
        const bMatch = b.name.match(/\d+/);
        if (aMatch && bMatch) {
@@ -398,7 +392,7 @@ export async function getTablesWithStatus(): Promise<{ success: boolean; data?: 
        return a.name.localeCompare(b.name);
     });
 
-    return { success: true, data: tableStatuses };
+    return { success: true, data: normalizedTableStatuses };
   } catch (error: unknown) {
     console.error("Failed to fetch tables:", error);
     return { success: false, error: error instanceof Error ? error.message : "Failed to fetch tables" };

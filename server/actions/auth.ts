@@ -54,7 +54,7 @@ function loginFailureResponse(label: string, error: unknown): LoginResponseError
     };
   }
 
-  console.error(label, error);
+  console.error(`${label}: authentication failed unexpectedly.`);
   return { error: "An unexpected error occurred. Please try again later." };
 }
 
@@ -128,7 +128,7 @@ export async function loginStaff(
     };
 
     await createSession(payload);
-    try { await clearLoginAttempts("staff", email); } catch (error) { console.error("Unable to clear staff login throttle:", error); }
+    try { await clearLoginAttempts("staff", email); } catch { console.error("Unable to clear staff login throttle."); }
 
     return {
       success:    true,
@@ -191,7 +191,7 @@ export async function loginPlatformAdmin(
     };
 
     await createSession(payload);
-    try { await clearLoginAttempts("platform", email); } catch (error) { console.error("Unable to clear platform login throttle:", error); }
+    try { await clearLoginAttempts("platform", email); } catch { console.error("Unable to clear platform login throttle."); }
 
     return {
       success:    true,

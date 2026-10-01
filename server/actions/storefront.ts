@@ -6,6 +6,7 @@ import { eq, asc, and } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { DEFAULT_PAYMENT_OPTIONS, paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
+import { z } from "zod";
 
 const defaultPublicPaymentOptions = paymentOptionsSchema.parse(DEFAULT_PAYMENT_OPTIONS);
 
@@ -147,10 +148,12 @@ export async function findCityByLocation(lat: number, lng: number) {
 
 // ─── Order Status ─────────────────────────────────────────────────────────────
 
-export async function getOrderStatus(orderId: string) {
+export async function getOrderStatus(orderId: string, trackingToken: string) {
   try {
+    const parsed = z.object({ orderId: z.string().min(1).max(12), trackingToken: z.string().uuid() }).safeParse({ orderId, trackingToken });
+    if (!parsed.success) return { success: false, error: "Order not found" };
     const order = await db.query.orders.findFirst({
-      where: eq(orders.id, orderId),
+      where: and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken)),
       columns: { id: true, status: true, customerName: true, totalAmount: true, createdAt: true },
     });
     if (!order) return { success: false, error: "Order not found" };
@@ -161,10 +164,12 @@ export async function getOrderStatus(orderId: string) {
   }
 }
 
-export async function getOrderDetails(orderId: string) {
+export async function getOrderDetails(orderId: string, trackingToken: string) {
   try {
+    const parsed = z.object({ orderId: z.string().min(1).max(12), trackingToken: z.string().uuid() }).safeParse({ orderId, trackingToken });
+    if (!parsed.success) return { success: false, error: "Order not found" };
     const orderData = await db.query.orders.findFirst({
-      where: eq(orders.id, orderId),
+      where: and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken)),
       with: { items: true },
     });
     if (!orderData) return { success: false, error: "Order not found" };
@@ -175,17 +180,19 @@ export async function getOrderDetails(orderId: string) {
   }
 }
 
-export async function cancelOrder(orderId: string) {
+export async function cancelOrder(orderId: string, trackingToken: string) {
   try {
+    const parsed = z.object({ orderId: z.string().min(1).max(12), trackingToken: z.string().uuid() }).safeParse({ orderId, trackingToken });
+    if (!parsed.success) return { success: false, error: "Order not found" };
     const order = await db.query.orders.findFirst({
-      where: eq(orders.id, orderId),
+      where: and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken)),
       columns: { status: true },
     });
     if (!order) return { success: false, error: "Order not found" };
     if (order.status !== "pending") {
       return { success: false, error: "Order can no longer be cancelled because it is " + order.status };
     }
-    await db.update(orders).set({ status: "cancelled" }).where(eq(orders.id, orderId));
+    await db.update(orders).set({ status: "cancelled" }).where(and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken), eq(orders.status, "pending")));
     return { success: true };
   } catch (error) {
     console.error("Error cancelling order:", error);

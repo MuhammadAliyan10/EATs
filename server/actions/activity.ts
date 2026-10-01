@@ -4,6 +4,7 @@ import { db } from "@/database/db";
 import { activityLog, users } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { desc, count, eq } from "drizzle-orm";
+import { getDatabaseErrorDetails } from "@/lib/db-error";
 
 export type ActivityLogEntry = {
   id: string;
@@ -32,8 +33,7 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
 
   try {
     const countQuery = db.select({ count: count() }).from(activityLog)
-      .leftJoin(users, eq(activityLog.userId, users.id))
-      .where(eq(users.restaurantId, session.restaurantId));
+      .where(eq(activityLog.restaurantId, session.restaurantId));
 
     const [totalCountResult] = await countQuery;
     const totalCount = totalCountResult.count;
@@ -51,7 +51,7 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
       })
       .from(activityLog)
       .leftJoin(users, eq(activityLog.userId, users.id))
-      .where(eq(users.restaurantId, session.restaurantId));
+      .where(eq(activityLog.restaurantId, session.restaurantId));
 
     const pageCount = Math.ceil(totalCount / limit);
     const currentPage = Math.min(page, Math.max(1, pageCount));
@@ -73,6 +73,10 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
       } 
     };
   } catch (error) {
+    if (getDatabaseErrorDetails(error).code === "42703") {
+      console.error("Admin tenant-isolation migration is pending; activity log is unavailable.");
+      return { success: false, error: "Admin database setup is incomplete. Apply the pending migrations before viewing activity logs." };
+    }
     console.error("Failed to fetch activity logs:", error);
     return { success: false, error: "Failed to fetch activity logs." };
   }

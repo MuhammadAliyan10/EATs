@@ -69,3 +69,13 @@ export async function consumePublicAttempt(scope: "checkout" | "review", limit: 
   }
   return allowed;
 }
+
+export async function consumeAdminAttempt(
+  scope: "ocr" | "broadcast" | "upload",
+  restaurantId: string,
+  userId: string,
+  limit: number,
+  windowMs = WINDOW_MS,
+): Promise<boolean> {
+  return consume(digest(`admin:${scope}:${restaurantId}:${userId}`), limit, windowMs);
+}

@@ -3,13 +3,15 @@
 import { randomUUID } from "node:crypto";
 import { requireAdmin, requireRole } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
-import { deleteImageFromR2, s3Client, R2_BUCKET_NAME } from "@/lib/s3";
+import { deleteTenantAsset, s3Client, R2_BUCKET_NAME } from "@/lib/s3";
+import { getVerifiedTenantAssetKey } from "@/lib/storage/tenant-assets";
 import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { consumeAdminAttempt } from "@/lib/auth/rate-limit";
 
 export async function getPresignedUploadUrl(
   fileName: string,
@@ -30,6 +32,9 @@ export async function getPresignedUploadUrl(
       ? await requireRole(["admin"])
       : await requireRole(["admin", "manager", "kitchen", "waiter", "rider"]);
   if (!session.restaurantId) throw new Error("Unauthorized: No restaurant context");
+  if (!(await consumeAdminAttempt("upload", session.restaurantId, session.id, 100))) {
+    throw new Error("Upload request limit reached. Try again later.");
+  }
 
   // ContentLength is included in the signed PutObject request, so storage
   // rejects an upload whose actual byte count differs from this validated size.
@@ -75,21 +80,9 @@ export async function discardUnattachedRestaurantProfileImage(input: unknown) {
   if (!parsed.success) return { success: false as const, error: "Invalid image URL." };
 
   const url = parsed.data;
-  const publicUrl = process.env.NEXT_PUBLIC_R2_PUBLIC_URL;
-  if (!publicUrl) return { success: false as const, error: "Image storage is not configured." };
-
-  try {
-    const asset = new URL(url);
-    const base = new URL(publicUrl);
-    const prefix = `${base.pathname.replace(/\/+$/, "")}/tenants/${session.restaurantId}/restaurant/`;
-    const fileName = asset.pathname.startsWith(prefix) ? asset.pathname.slice(prefix.length) : "";
-    const validOwnedAsset = asset.origin === base.origin
-      && !asset.search
-      && !asset.hash
-      && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp|avif)$/i.test(fileName);
-    if (!validOwnedAsset) return { success: false as const, error: "Image does not belong to this restaurant." };
-  } catch {
-    return { success: false as const, error: "Invalid image URL." };
+  const key = getVerifiedTenantAssetKey(url, session.restaurantId);
+  if (!key || !key.startsWith(`tenants/${session.restaurantId}/restaurant/`)) {
+    return { success: false as const, error: "Image does not belong to this restaurant." };
   }
 
   const [restaurant] = await db.select({
@@ -102,6 +95,6 @@ export async function discardUnattachedRestaurantProfileImage(input: unknown) {
     return { success: false as const, error: "This image is already in use." };
   }
 
-  await deleteImageFromR2(url);
+  await deleteTenantAsset({ restaurantId: session.restaurantId, key });
   return { success: true as const };
 }

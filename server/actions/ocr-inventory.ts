@@ -1,11 +1,13 @@
 "use server";
 
 import { db } from "@/database/db";
-import { inventoryItems, inventoryTransactions } from "@/database/schema";
+import { inventoryItems, inventoryTransactions, inventoryImports } from "@/database/schema";
 import { eq, and, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { revalidatePath } from "next/cache";
+import { consumeAdminAttempt } from "@/lib/auth/rate-limit";
+import { calculateStockAfter, calculateUnitCost, calculateWeightedAverageCost } from "@/lib/inventory-calculations";
 
 // ─── NVIDIA NIM model ──────────────────────────────────────────────────────────
 // meta/llama-4-maverick-17b-128e-instruct: best NVIDIA-hosted vision model for
@@ -25,7 +27,7 @@ const ocrItemSchema = z.object({
   quantity: z.number().int("Quantity must be a whole number").positive("Quantity must be positive").max(100_000),
   totalCost: z
     .number()
-    .int("Cost must be integer (in paisa/cents)")
+    .int("Cost must be a whole PKR amount")
     .min(0)
     .max(100_000_000, "Cost seems unrealistically high"),
   unit: z.enum(VALID_UNITS).default("pcs"),
@@ -55,7 +57,7 @@ ABSOLUTE RULES — violating any of these makes you useless:
 2. If a field is unreadable or absent, omit it entirely — do NOT fill it with placeholder text.
 3. If the receipt text is in Urdu (or any other language), translate item names to accurate English equivalents. Vendor names stay as-is.
 4. Quantities and costs must be numeric values exactly as printed. Do NOT convert units.
-5. totalCost is in PAISA (1 PKR = 100 paisa) or CENTS. Multiply the printed price by 100. E.g. Rs. 250 → 25000.
+5. totalCost is the printed total in whole PKR rupees. Do not multiply or divide by 100. If fractional paisa is printed, round to the nearest whole rupee and add a warning.
 6. Reject the entire receipt if the image is not a receipt, invoice, or purchase document.
 7. Set confidence to "low" if ANY value was difficult to read. Set "medium" if most values are clear. Set "high" only if all values are perfectly legible.
 8. Populate the warnings array with any specific fields you were uncertain about.
@@ -84,7 +86,7 @@ The JSON must exactly match this schema:
     {
       "name": "English product name (max 100 chars)",
       "quantity": 10,
-      "totalCost": 25000,
+      "totalCost": 250,
       "unit": "kg"
     }
   ]
@@ -93,7 +95,11 @@ The JSON must exactly match this schema:
 // ─── processOCRReceipt ─────────────────────────────────────────────────────────
 export async function processOCRReceipt(imageBase64: string, mimeType: string = "image/jpeg") {
   try {
-    await requireManagerPermission("inventory", "create");
+    const session = await requireManagerPermission("inventory", "create");
+    if (!session.restaurantId) return { success: false, error: "No restaurant context." };
+    if (!(await consumeAdminAttempt("ocr", session.restaurantId, session.id, 10))) {
+      return { success: false, error: "Receipt scan limit reached. Try again later." };
+    }
     if (!process.env.NVIDIA_API_KEY) {
       return { success: false, error: "NVIDIA_API_KEY is not configured. Please add it to your environment variables." };
     }
@@ -142,8 +148,8 @@ export async function processOCRReceipt(imageBase64: string, mimeType: string = 
     });
 
     if (!response.ok) {
-      const errText = await response.text().catch(() => response.statusText);
-      console.error("[OCR] NVIDIA API error:", response.status, errText);
+      await response.text().catch(() => response.statusText);
+      console.error("[OCR] Provider request failed:", response.status);
       if (response.status === 401) {
         return { success: false, error: "Invalid NVIDIA API key. Check your NVIDIA_API_KEY environment variable." };
       }
@@ -176,7 +182,7 @@ export async function processOCRReceipt(imageBase64: string, mimeType: string = 
     const firstBrace = cleaned.indexOf("{");
     const lastBrace = cleaned.lastIndexOf("}");
     if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
-      console.error("[OCR] No JSON object in response:", cleaned.substring(0, 200));
+      console.error("[OCR] Provider response did not contain a JSON object.");
       return { success: false, error: "Could not extract structured data from the receipt. Please ensure the image is clear and shows a valid receipt." };
     }
 
@@ -186,7 +192,7 @@ export async function processOCRReceipt(imageBase64: string, mimeType: string = 
     try {
       parsedData = JSON.parse(jsonString);
     } catch (parseErr) {
-      console.error("[OCR] JSON parse error:", parseErr, "| Raw:", jsonString.substring(0, 300));
+      console.error("[OCR] Provider response JSON could not be parsed:", parseErr instanceof Error ? parseErr.message : "Unknown parse error");
       return { success: false, error: "Failed to parse the AI response. The image may be too blurry or not a valid receipt." };
     }
 
@@ -212,10 +218,10 @@ export async function processOCRReceipt(imageBase64: string, mimeType: string = 
           error: `Unrealistic quantity detected for "${item.name}" (${item.quantity}). Please verify the image and try again.`,
         };
       }
-      if (item.totalCost > 10_000_000) { // Rs. 100,000 max
+      if (item.totalCost > 10_000_000) {
         return {
           success: false,
-          error: `Unrealistic cost detected for "${item.name}" (Rs. ${item.totalCost / 100}). Please verify the image and try again.`,
+          error: `Unrealistic cost detected for "${item.name}" (Rs. ${item.totalCost}). Please verify the image and try again.`,
         };
       }
     }
@@ -244,11 +250,12 @@ export type InvoiceCommitItem = {
   dbItemId: string | "NEW";
   ocrName: string;
   quantity: number;
-  totalCost: number; // in paisa
+  totalCost: number; // integer PKR rupees
   unit: string;
 };
 
 const invoiceCommitSchema = z.object({
+  idempotencyKey: z.string().trim().min(16).max(100),
   vendorName: z.string().trim().max(100).default(""),
   invoiceNumber: z.string().trim().max(50).default(""),
   items: z.array(z.object({
@@ -266,33 +273,38 @@ const invoiceCommitSchema = z.object({
 export async function commitInventoryInvoice(
   vendorName: string,
   invoiceNumber: string,
-  items: InvoiceCommitItem[]
+  items: InvoiceCommitItem[],
+  idempotencyKey: string,
 ) {
   const session = await requireManagerPermission("inventory", "update");
   if (!session.restaurantId) return { success: false, error: "No restaurant context." };
-  const parsed = invoiceCommitSchema.safeParse({ vendorName, invoiceNumber, items });
+  const parsed = invoiceCommitSchema.safeParse({ vendorName, invoiceNumber, items, idempotencyKey });
   if (!parsed.success) return { success: false, error: "Invoice details are invalid. Review each item and try again." };
   const invoice = parsed.data;
 
   try {
-    await db.transaction(async (tx) => {
-      if (invoice.invoiceNumber) {
-        const duplicate = await tx.query.inventoryTransactions.findFirst({
-          where: (t, { and, eq }) => and(eq(t.restaurantId, session.restaurantId!), eq(t.referenceId, invoice.invoiceNumber)),
-          columns: { id: true },
-        });
-        if (duplicate) throw new Error("This invoice number has already been added to inventory.");
-      }
-      for (const item of invoice.items) {
-        // totalCost is in paisa; costPerUnit stored in paisa per unit
-        const unitCost = item.quantity > 0 ? Math.round(item.totalCost / item.quantity) : 0;
+    const outcome = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`inventory-import:${session.restaurantId}`}))`);
+      const normalizedVendor = invoice.vendorName.trim().toLocaleLowerCase();
+      const normalizedNumber = invoice.invoiceNumber.trim().toLocaleLowerCase();
+      const [createdImport] = await tx.insert(inventoryImports).values({
+        restaurantId: session.restaurantId!, idempotencyKey: invoice.idempotencyKey,
+        vendorName: normalizedVendor, invoiceNumber: normalizedNumber || null, createdBy: session.id,
+      }).onConflictDoNothing().returning({ id: inventoryImports.id });
+      if (!createdImport) return { duplicate: true as const };
+
+      for (const item of [...invoice.items].sort((a, b) => `${a.dbItemId}:${a.ocrName.toLowerCase()}`.localeCompare(`${b.dbItemId}:${b.ocrName.toLowerCase()}`))) {
+        const unitCost = calculateUnitCost(item.totalCost, item.quantity);
         let finalItemId = item.dbItemId;
+        let finalName = item.ocrName;
+        let finalUnit = item.unit;
 
         if (finalItemId === "NEW") {
           const [matchedItem] = await tx.select({ id: inventoryItems.id }).from(inventoryItems).where(and(
             eq(inventoryItems.restaurantId, session.restaurantId),
+            eq(inventoryItems.isArchived, false),
             sql`lower(${inventoryItems.itemName}) = lower(${item.ocrName})`,
-          )).limit(1);
+          )).orderBy(inventoryItems.id).limit(1);
           if (matchedItem) finalItemId = matchedItem.id;
         }
 
@@ -311,19 +323,19 @@ export async function commitInventoryInvoice(
             .returning({ id: inventoryItems.id });
           finalItemId = newItem.id;
         } else {
-          const existing = await tx.query.inventoryItems.findFirst({
-            where: (t, { eq, and }) => and(eq(t.id, finalItemId as string), eq(t.restaurantId, session.restaurantId!)),
-          });
+          const [existing] = await tx.select().from(inventoryItems).where(and(
+            eq(inventoryItems.id, finalItemId), eq(inventoryItems.restaurantId, session.restaurantId!),
+          )).limit(1).for("update");
 
           if (!existing) throw new Error(`Inventory item ID ${finalItemId} not found.`);
+          if (existing.isArchived) throw new Error(`Inventory item ${existing.itemName} is archived. Restore it before importing.`);
+          if (existing.unit !== item.unit) throw new Error(`Unit mismatch for ${existing.itemName}: inventory uses ${existing.unit}, invoice uses ${item.unit}.`);
+          finalName = existing.itemName;
+          finalUnit = existing.unit;
 
           // Weighted average cost
-          const existingValue = BigInt(existing.stockQuantity) * BigInt(existing.costPerUnit);
-          const newStock = existing.stockQuantity + item.quantity;
-          if (!Number.isSafeInteger(newStock) || newStock > 2_147_483_647) throw new Error(`Stock quantity is too large for ${existing.itemName}.`);
-          const weightedCost = newStock > 0 ? (existingValue + BigInt(item.totalCost)) / BigInt(Math.round(newStock)) : BigInt(unitCost);
-          if (weightedCost > BigInt(2_147_483_647)) throw new Error(`Unit cost is too large for ${existing.itemName}.`);
-          const newCostPerUnit = Number(weightedCost);
+          const newStock = calculateStockAfter(existing.stockQuantity, item.quantity);
+          const newCostPerUnit = calculateWeightedAverageCost(existing.stockQuantity, existing.costPerUnit, item.quantity, item.totalCost);
 
           await tx
             .update(inventoryItems)
@@ -333,30 +345,40 @@ export async function commitInventoryInvoice(
               supplierName: vendorName || existing.supplierName,
               lastRestockedAt: new Date(),
             })
-          .where(and(eq(inventoryItems.id, finalItemId as string), eq(inventoryItems.restaurantId, session.restaurantId)));
+          .where(and(eq(inventoryItems.id, finalItemId), eq(inventoryItems.restaurantId, session.restaurantId)));
         }
 
         await tx.insert(inventoryTransactions).values({
           restaurantId: session.restaurantId,
-          inventoryItemId: finalItemId as string,
+          inventoryItemId: finalItemId,
+          importId: createdImport.id,
+          itemNameSnapshot: finalName,
+          unitSnapshot: finalUnit,
+          createdBy: session.id,
           type: "restock",
           quantityDelta: item.quantity,
           unitCost: unitCost,
-          referenceId: invoice.invoiceNumber || "OCR-UPLOAD",
+          referenceId: invoice.invoiceNumber || `Import ${createdImport.id}`,
         });
       }
+      return { duplicate: false as const, importId: createdImport.id };
     });
+
+    if (outcome.duplicate) return { success: true, duplicate: true };
 
     revalidatePath("/admin/inventory");
     revalidatePath("/admin/dashboard");
-    return { success: true };
+    return { success: true, importId: outcome.importId };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Transaction failed";
+    if (typeof err === "object" && err !== null && "code" in err && err.code === "23505") {
+      return { success: false, error: "This invoice identity has already been imported. Check its vendor and invoice number." };
+    }
     console.error("[commitInventoryInvoice] Error:", msg);
     if (msg === "This invoice number has already been added to inventory." || msg === "Inventory item not found.") {
       return { success: false, error: msg };
     }
-    if (msg.startsWith("Stock quantity is too large") || msg.startsWith("Unit cost is too large")) {
+    if (msg.startsWith("Stock quantity is too large") || msg.startsWith("Unit cost is too large") || msg.startsWith("Unit mismatch") || msg.includes("is archived")) {
       return { success: false, error: msg };
     }
     return { success: false, error: "Invoice could not be added. Check the item details and try again." };

@@ -2,7 +2,7 @@
 
 import crypto from "crypto";
 import { db } from "@/database/db";
-import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts, riderProfiles, customerPhoneBlocks } from "@/database/schema";
+import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts, riderProfiles, customerPhoneBlocks, financialEvents } from "@/database/schema";
 import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, isNull, type SQL } from "drizzle-orm";
 import { unstable_noStore as noStore } from "next/cache";
 import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
@@ -10,6 +10,8 @@ import { writeActivityLog } from "@/server/services/activity";
 import { z } from "zod";
 import { canTransition } from "@/lib/orders/fsm";
 import { normalizePakistaniPhone } from "@/lib/phone";
+import { isValidPakistaniMobile } from "@/lib/phone-validation";
+import { hasPermission } from "@/lib/auth/rbac";
 
 export type OrderStatus =
   | "pending"
@@ -116,17 +118,7 @@ export async function getLiveOrders() {
   if (!session.restaurantId) throw new Error("No restaurant context");
   noStore();
   try {
-    const liveOrdersData = await db.query.orders.findMany({
-      where: and(
-        eq(orders.restaurantId, session.restaurantId),
-        or(
-          notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
-          and(
-            eq(orders.status, "delivered"),
-            gt(orders.updatedAt, new Date(Date.now() - 4 * 60 * 60 * 1000))
-          )
-        )
-      ),
+    const boardProjection = {
       with: {
         table: {
           columns: { id: true, categoryId: true },
@@ -140,9 +132,24 @@ export async function getLiveOrders() {
           },
         },
       },
-      orderBy: [sql`CASE WHEN ${orders.status} = 'delivered' THEN 1 ELSE 0 END`, desc(orders.createdAt)],
-      limit: 201,
-    });
+      orderBy: desc(orders.createdAt),
+    } as const;
+    // Every active order remains reachable regardless of completed-order
+    // volume. The board keeps only the latest 50 recently delivered orders;
+    // older/completed records belong in the paginated history screen.
+    const [activeOrdersData, recentDeliveredData] = await Promise.all([
+      db.query.orders.findMany({
+        ...boardProjection,
+        where: and(eq(orders.restaurantId, session.restaurantId), notInArray(orders.status, ["delivered", "cancelled", "rejected"])),
+      }),
+      db.query.orders.findMany({
+        ...boardProjection,
+        where: and(eq(orders.restaurantId, session.restaurantId), eq(orders.status, "delivered"), gt(orders.updatedAt, new Date(Date.now() - 4 * 60 * 60 * 1000))),
+        limit: 51,
+      }),
+    ]);
+    const liveOrdersData = [...activeOrdersData, ...recentDeliveredData.slice(0, 50)];
+    const terminalsTruncated = recentDeliveredData.length > 50;
 
     if (liveOrdersData.length === 0) {
       return { success: true, data: [] as LiveOrderProjection[], truncated: false };
@@ -202,7 +209,7 @@ export async function getLiveOrders() {
       })),
     }));
 
-    return { success: true, data: formattedOrders.slice(0, 200), truncated: formattedOrders.length > 200 };
+    return { success: true, data: formattedOrders, truncated: terminalsTruncated };
   } catch (error) {
     console.error("Error fetching live orders:", error);
     return { success: false, error: "Failed to fetch live orders" };
@@ -320,6 +327,7 @@ export async function appendItemsToOrder(
     });
 
     if (!currentOrder) throw new Error("Order not found");
+    if (["paid", "collected_by_rider", "refunded"].includes(currentOrder.paymentStatus)) throw new Error("Settled orders are financially locked. Record a separate adjustment before changing their value.");
 
     const menuItemIds = [...new Set(validatedItems.map((item) => item.menuItemId))];
     const [catalogItems, variants, addOns] = await Promise.all([
@@ -406,10 +414,23 @@ export async function markOrderPaid(orderId: string, currentVersion: number) {
   const session = await requireManagerPermission("finance", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const result = await db.update(orders)
-      .set({ paymentStatus: "paid", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
-      .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId), eq(orders.paymentStatus, "unpaid"), notInArray(orders.status, ["cancelled", "rejected"])))
-      .returning({ id: orders.id });
+    const result = await db.transaction(async tx => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`register:${session.restaurantId}`}))`);
+      const [activeShift] = await tx.select({ id: registerShifts.id }).from(registerShifts)
+        .where(and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId!))).limit(1);
+      if (!activeShift) throw new Error("Cannot receive cash because no register shift is open.");
+      const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).limit(1).for("update");
+      if (order?.paymentStatus === "paid") return [{ id: order.id }];
+      if (!order || order.orderVersion !== currentVersion || order.paymentStatus !== "unpaid" || ["cancelled", "rejected"].includes(order.status)) return [];
+      if (order.totalAmount > 0) await tx.insert(financialEvents).values({ restaurantId: session.restaurantId!, orderId: order.id, shiftId: activeShift.id,
+        type: "payment", direction: "in", amount: order.totalAmount, paymentMethod: order.paymentMethod,
+        idempotencyKey: `order-payment:${order.id}`, recordedBy: session.id,
+      }).onConflictDoNothing();
+      return tx.update(orders)
+        .set({ paymentStatus: "paid", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+        .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId), eq(orders.paymentStatus, "unpaid")))
+        .returning({ id: orders.id });
+    });
     if (!result.length) throw new Error("Order was already paid, cancelled, or changed. Refresh and try again.");
     await writeActivityLog("Order Marked Paid", "order", orderId, { changedBy: session.id });
     return { success: true };
@@ -529,8 +550,8 @@ export async function getStaffWaiters() {
 const manualOrderSchema = z.object({
   orderType: z.enum(["delivery", "pickup", "dine_in"]),
   customerPhone: z.string().trim().max(20).optional().refine(
-    (value) => !value || /^(03|923|\+923)[0-9]{9}$/.test(value.replace(/\s+/g, "")),
-    { message: "Phone must be in format 03XXXXXXXXX or 923XXXXXXXXX." },
+    (value) => !value || isValidPakistaniMobile(value),
+    { message: "Enter a valid Pakistani mobile number (03…, 923…, or +92…)." },
   ),
   customerName: z.string().trim().max(120).optional(),
   deliveryAddress: z.string().trim().max(1000).optional(),
@@ -597,6 +618,9 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
   try {
     // Enforce open shift for POS orders (Dine-In, Pickup, Delivery created manually)
     const validated = manualOrderSchema.parse(payload);
+    if (validated.paymentStatus === "paid" && !hasPermission(session, "finance", "update")) {
+      return { success: false, error: "Finance permission is required to create a paid order." };
+    }
     if (validated.orderType !== "delivery" && validated.deliveryFee !== 0) throw new Error("Only delivery orders can have a delivery fee.");
     if (validated.orderType !== "dine_in" && (validated.tableId || validated.waiterId)) throw new Error("Tables and waiters can only be assigned to dine-in orders.");
     if (validated.idempotencyKey) {
@@ -742,9 +766,12 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
     }
 
     await db.transaction(async (tx) => {
+      // Shared tenant lock lets independent order creates run concurrently while
+      // excluding a shift close (which takes the corresponding exclusive lock).
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`register:${session.restaurantId}`}))`);
       const [activeShift] = await tx.select({ id: registerShifts.id }).from(registerShifts)
         .where(and(eq(registerShifts.status, "open"), eq(registerShifts.restaurantId, session.restaurantId)))
-        .limit(1).for("update");
+        .limit(1);
       if (!activeShift) throw new Error("UNAUTHORIZED: Open this restaurant's cash register before creating an order.");
 
       if (validated.tableId) {
@@ -807,6 +834,13 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
         discountAmount: validated.discountAmount,
         totalAmount: Math.max(0, totalAmount),
       });
+      if (validated.paymentStatus === "paid" && totalAmount > 0) {
+        await tx.insert(financialEvents).values({
+          restaurantId: session.restaurantId!, orderId, shiftId: activeShift.id,
+          type: "payment", direction: "in", amount: totalAmount, paymentMethod: validated.paymentMethod,
+          idempotencyKey: `manual-order-payment:${orderId}`, recordedBy: session.id,
+        });
+      }
 
       // Insert all order items atomically with the order header.
       // If any item insert fails the entire order is rolled back — no phantom headers.
@@ -877,6 +911,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       return { success: false, error: "Order not found" };
     }
     const existingOrder = existingOrderArr[0];
+    if (["paid", "collected_by_rider", "refunded"].includes(existingOrder.paymentStatus)) throw new Error("Settled orders are financially locked. Record a separate adjustment before changing their value.");
     
     if (["delivered", "cancelled", "rejected"].includes(existingOrder.status)) throw new Error("Completed or cancelled orders cannot be edited.");
     if (existingOrder.orderType !== "delivery" && validated.deliveryFee !== undefined && validated.deliveryFee !== 0) throw new Error("Only delivery orders can have a delivery fee.");
@@ -1113,6 +1148,7 @@ export async function cancelLiveOrder(orderId: string, currentVersion: number, v
       const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).for("update");
       if (!order) throw new Error("Order not found");
       if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      if (order.paymentStatus === "paid") throw new Error("Record a refund before cancelling a paid order.");
       if (!canTransition(order.status, "cancelled")) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${order.status} to cancelled`);
       const result = await tx.update(orders).set({ status: "cancelled", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`, voidReason: reason.data, isWaste: isWaste ?? false })
         .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
@@ -1161,6 +1197,7 @@ export async function removeOrderItem(orderId: string, currentVersion: number, i
     const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
     if (existingOrderArr.length === 0) throw new Error("Order not found");
     const order = existingOrderArr[0];
+    if (["paid", "collected_by_rider", "refunded"].includes(order.paymentStatus)) throw new Error("Settled orders are financially locked. Record a separate adjustment before changing their value.");
 
     // STRICT EDIT LOCK
     if (session.role === "manager" && ["preparing", "ready_for_pickup", "out_for_delivery", "delivered"].includes(order.status)) {
@@ -1215,6 +1252,7 @@ export async function rejectLiveOrder(orderId: string, currentVersion: number, r
       const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).for("update");
       if (!order) throw new Error("Order not found");
       if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      if (order.paymentStatus === "paid") throw new Error("Record a refund before rejecting a paid order.");
       if (!canTransition(order.status, "rejected")) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${order.status} to rejected`);
       const changed = await tx.update(orders).set({ status: "rejected", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`, rejectionReason: parsedReason.data })
         .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });

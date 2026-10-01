@@ -74,8 +74,7 @@ export function PortalLogin({ kind, login }: { kind: PortalKind; login: LoginAct
         return;
       }
 
-      void queryClient.invalidateQueries({ queryKey: ["user"] });
-      void queryClient.invalidateQueries({ queryKey: ["session"] });
+      queryClient.clear();
       router.replace(result.redirectTo);
     },
     onError: () => {

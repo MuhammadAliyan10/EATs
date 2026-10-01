@@ -222,9 +222,23 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
     
     const res = editingDeal ? await updateDeal(editingDeal.id, payload) : await createDeal(payload);
     
-    if (res.success) {
+    if (res.success && res.data) {
       toast.success(editingDeal ? "Deal updated successfully" : "Deal created successfully");
-      const updatedDeal = { ...res.data, slots: cleanSlots } as unknown as Deal;
+      const updatedDeal: Deal = {
+        id: res.data.id,
+        name: res.data.name,
+        description: res.data.description,
+        imageUrl: res.data.imageUrl,
+        dealType: res.data.dealType,
+        eventLabel: res.data.eventLabel,
+        originalPrice: res.data.originalPrice,
+        dealPrice: res.data.dealPrice,
+        validFrom: res.data.validFrom,
+        validUntil: res.data.validUntil,
+        isActive: res.data.isActive,
+        isArchived: res.data.isArchived,
+        slots: cleanSlots,
+      };
       setDeals(prev => editingDeal ? prev.map(d => d.id === editingDeal.id ? updatedDeal : d) : [updatedDeal, ...prev]);
       setDialogOpen(false);
     } else { 

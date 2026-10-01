@@ -75,7 +75,9 @@ export async function getStaff() {
 
     return {
       success: true,
-      data: rows.map((row) => ({
+      data: rows.map((row) => {
+        const parsedPermissions = RBACMatrixSchema.safeParse(row.permissionMatrix);
+        return ({
         id: row.id,
         name: row.name,
         phone: row.phone,
@@ -87,11 +89,12 @@ export async function getStaff() {
         permissions: row.permissionId && row.permissionUserId ? {
           id: row.permissionId,
           userId: row.permissionUserId,
-          permissions: row.permissionMatrix ?? DEFAULT_RBAC_MATRIX,
+          permissions: parsedPermissions.success ? parsedPermissions.data : DEFAULT_RBAC_MATRIX,
           maxDiscountPercentage: row.maxDiscountPercentage ?? 0,
           updatedAt: row.permissionsUpdatedAt,
         } : null,
-      })),
+        });
+      }),
     };
   } catch (error) {
     console.error("Failed to fetch staff:", error);
@@ -131,6 +134,7 @@ export async function toggleStaffStatus(userId: string, isActive: boolean): Prom
         .where(and(eq(users.id, userId), eq(users.restaurantId, session.restaurantId)));
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: isActive ? "staff.access_restored" : "staff.access_revoked",
         targetType: "staff",
         targetId: userId,
@@ -192,6 +196,7 @@ export async function createStaff(input: unknown): Promise<StaffActionResult> {
       }
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: "staff.created",
         targetType: "staff",
         targetId: newUser.id,
@@ -291,6 +296,7 @@ export async function updateStaffPermissions(userId: string, input: unknown): Pr
       }
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: "staff.updated",
         targetType: "staff",
         targetId: userId,

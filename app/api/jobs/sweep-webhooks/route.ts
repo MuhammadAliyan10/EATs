@@ -1,13 +1,13 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { verifySignatureAppRouter } from "@upstash/qstash/nextjs";
 import { db } from "@/database/db";
 import { whatsappMessages } from "@/database/schema";
-import { eq, and, sql, lte, lt } from "drizzle-orm";
+import { eq, and, lte, lt } from "drizzle-orm";
 import { Client } from "@upstash/qstash";
 
 const qstashClient = new Client({ token: process.env.QSTASH_TOKEN || "" });
 
-async function handler(req: NextRequest) {
+async function handler() {
   const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000);
   
   // Find messages that have been stuck in 'pending' for > 2 minutes and haven't exceeded 5 attempts
@@ -57,13 +57,13 @@ async function handler(req: NextRequest) {
       
       // If we failed to publish, just increment attempt count so we don't retry forever
       const newAttemptCount = msg.attemptCount + 1;
-      const nextStatus = newAttemptCount >= 5 ? "failed" : "pending";
+      const nextStatus: "failed" | "pending" = newAttemptCount >= 5 ? "failed" : "pending";
       
       await db.update(whatsappMessages)
         .set({ 
           attemptCount: newAttemptCount, 
           lastAttemptAt: new Date(),
-          status: nextStatus as any
+          status: nextStatus
         })
         .where(eq(whatsappMessages.id, msg.id));
     }

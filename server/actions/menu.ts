@@ -7,7 +7,8 @@ import { eq, ilike, and, desc, sql, inArray } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { deleteImageFromR2 } from "@/lib/s3";
+import { deleteTenantAsset } from "@/lib/s3";
+import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
 import { z } from "zod";
 
 const slugify = (text: string) =>
@@ -145,6 +146,9 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
     const parsed = menuItemSchema.safeParse(data);
     if (!parsed.success) return { success: false, error: "Invalid menu item details." };
     data = parsed.data;
+    if (data.imageUrl && !isVerifiedTenantAssetUrl(data.imageUrl, session.restaurantId)) {
+      return { success: false, error: "Menu image must belong to this restaurant." };
+    }
     if (itemId && !z.string().uuid().safeParse(itemId).success) return { success: false, error: "Invalid menu item." };
     const category = await db.query.categories.findFirst({
       columns: { id: true },
@@ -198,7 +202,8 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
         menuItemId: savedItemId, name: addOn.name, price: addOn.price, isAvailable: addOn.isAvailable,
       })));
     });
-    if (obsoleteImageUrl) deleteImageFromR2(obsoleteImageUrl).catch(console.error);
+    const obsoleteKey = obsoleteImageUrl ? getVerifiedTenantAssetKey(obsoleteImageUrl, session.restaurantId) : null;
+    if (obsoleteKey) deleteTenantAsset({ restaurantId: session.restaurantId, key: obsoleteKey }).catch(console.error);
 
     revalidatePath("/admin/menu");
     await invalidatePublicMenu(session.restaurantId!);
@@ -251,7 +256,8 @@ export async function deleteMenuItem(itemId: string) {
     await db.delete(menuItems).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
     
     if (existing?.imageUrl) {
-      deleteImageFromR2(existing.imageUrl).catch(console.error);
+      const key = getVerifiedTenantAssetKey(existing.imageUrl, session.restaurantId);
+      if (key) deleteTenantAsset({ restaurantId: session.restaurantId, key }).catch(console.error);
     }
 
     revalidatePath("/admin/menu");

@@ -40,7 +40,7 @@ interface Props {
     location?: string | null;
     phoneNumber?: string | null;
     contactEmail?: string | null;
-    socialLinks?: Record<string, string> | null;
+    socialLinks?: RestaurantProfileInput["socialLinks"];
     contactName?: string | null;
     baseDeliveryFee?: number | null;
     baseDeliveryDistanceKm?: string | null;
@@ -87,10 +87,10 @@ export function RestaurantProfileForm({ initialData }: Props) {
       phoneNumber: initialData.phoneNumber || initialData.contactPhone || "",
       contactEmail: initialData.contactEmail || "",
       socialLinks: {
-        facebook: (initialData.socialLinks as Record<string, string>)?.facebook || "",
-        instagram: (initialData.socialLinks as Record<string, string>)?.instagram || "",
-        whatsapp: (initialData.socialLinks as Record<string, string>)?.whatsapp || "",
-        tiktok: (initialData.socialLinks as Record<string, string>)?.tiktok || "",
+        facebook: initialData.socialLinks?.facebook || "",
+        instagram: initialData.socialLinks?.instagram || "",
+        whatsapp: initialData.socialLinks?.whatsapp || "",
+        tiktok: initialData.socialLinks?.tiktok || "",
       },
       contactName: initialData.contactName || "",
       contactPhone: initialData.contactPhone || "",

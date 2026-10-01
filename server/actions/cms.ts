@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
-import { requireRole } from "@/lib/auth/session";
+import { requireManagerPermission, requireRole } from "@/lib/auth/session";
 import { activityLog } from "@/database/schema";
 import { z } from "zod";
 
@@ -50,7 +50,7 @@ const defaultReceiptSettings: ReceiptSettings = {
 
 export async function getReceiptSettings(): Promise<{ data: ReceiptSettings | null; restaurant: RestaurantInfo | null; error?: string }> {
   try {
-    const session = await requireRole(["admin"]);
+    const session = await requireManagerPermission("orders", "read");
     if (!session.restaurantId) return { data: null, restaurant: null, error: "Unauthorized" };
 
     const result = await db
@@ -102,6 +102,7 @@ export async function updateReceiptSettings(input: unknown): Promise<{ success: 
       if (!updated) throw new Error("Restaurant not found.");
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: "receipt.settings_updated",
         targetType: "restaurant",
         targetId: updated.id,

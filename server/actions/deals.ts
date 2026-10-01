@@ -5,7 +5,8 @@ import { deals, dealSlots, menuItems, categories, itemVariants } from "@/databas
 import { eq, and, gte, lte, or, isNull, inArray } from "drizzle-orm";
 import { revalidatePath, unstable_cache, updateTag } from "next/cache";
 import { requireManagerPermission, getSession } from "@/lib/auth/session";
-import { deleteImageFromR2 } from "@/lib/s3";
+import { deleteTenantAsset } from "@/lib/s3";
+import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
 import { z } from "zod";
 
 const dealSlotSchema = z.object({
@@ -209,6 +210,9 @@ export async function createDeal(data: {
     const parsed = createDealSchema.safeParse(data);
     if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid deal details." };
     data = parsed.data;
+    if (data.imageUrl && !isVerifiedTenantAssetUrl(data.imageUrl, session.restaurantId)) {
+      return { success: false, error: "Deal image must belong to this restaurant." };
+    }
     await validateSlotOwnership(session.restaurantId, parsed.data.slots);
 
     const result = await db.transaction(async (tx) => {
@@ -288,6 +292,9 @@ export async function updateDeal(
     const parsed = updateDealSchema.safeParse(data);
     if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid deal details." };
     data = parsed.data;
+    if (data.imageUrl && !isVerifiedTenantAssetUrl(data.imageUrl, session.restaurantId)) {
+      return { success: false, error: "Deal image must belong to this restaurant." };
+    }
     if (!z.string().uuid().safeParse(id).success) return { success: false, error: "Invalid deal." };
     if (parsed.data.slots) await validateSlotOwnership(session.restaurantId, parsed.data.slots);
 
@@ -340,7 +347,8 @@ export async function updateDeal(
       return updatedDeal;
     });
 
-    if (imageToDelete) deleteImageFromR2(imageToDelete).catch(console.error);
+    const obsoleteKey = imageToDelete ? getVerifiedTenantAssetKey(imageToDelete, session.restaurantId) : null;
+    if (obsoleteKey) deleteTenantAsset({ restaurantId: session.restaurantId, key: obsoleteKey }).catch(console.error);
 
     revalidatePath("/admin/deals");
     updateTag(`public-deals-${session.restaurantId}`);
@@ -365,7 +373,8 @@ export async function deleteDeal(id: string) {
     await db.update(deals).set({ isArchived: true, isActive: false }).where(and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId)));
     
     if (existing?.imageUrl) {
-      deleteImageFromR2(existing.imageUrl).catch(console.error);
+      const key = getVerifiedTenantAssetKey(existing.imageUrl, session.restaurantId);
+      if (key) deleteTenantAsset({ restaurantId: session.restaurantId, key }).catch(console.error);
     }
     
     revalidatePath("/admin/deals");

@@ -11,7 +11,7 @@ import { Loader2, Megaphone, MessageSquareWarning } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { z } from "zod";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 
@@ -34,7 +34,7 @@ export function BroadcastDialog({ children }: { children: React.ReactNode }) {
     },
   });
 
-  const messageText = form.watch("messageText");
+  const messageText = useWatch({ control: form.control, name: "messageText" });
 
   const onSubmit = async (data: BroadcastFormValues) => {
     try {
@@ -52,8 +52,8 @@ export function BroadcastDialog({ children }: { children: React.ReactNode }) {
       setIsOpen(false);
       form.reset();
       router.refresh();
-    } catch (err: any) {
-      toast.error(err.message || "Failed to queue broadcast");
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to queue broadcast");
     }
   };
 

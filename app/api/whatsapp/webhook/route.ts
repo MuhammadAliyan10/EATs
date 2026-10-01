@@ -3,6 +3,7 @@ import crypto from "crypto";
 import { db } from "@/database/db";
 import { whatsappMessages } from "@/database/schema";
 import { Client } from "@upstash/qstash";
+import { z } from "zod";
 
 const qstashClient = new Client({ token: process.env.QSTASH_TOKEN || "" });
 
@@ -28,8 +29,10 @@ export async function POST(req: NextRequest) {
   const rawBody = await req.text();
   const signature = req.headers.get("x-hub-signature-256");
 
-  // Validate Signature if APP_SECRET is set
-  if (APP_SECRET && signature) {
+  if (!APP_SECRET || !signature) {
+    return new NextResponse("Webhook authentication is not configured", { status: 503 });
+  }
+  {
     const expectedSignature = `sha256=${crypto
       .createHmac("sha256", APP_SECRET)
       .update(rawBody, "utf8")
@@ -41,12 +44,23 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  let body;
+  let rawPayload: unknown;
   try {
-    body = JSON.parse(rawBody);
-  } catch (e) {
+    rawPayload = JSON.parse(rawBody);
+  } catch {
     return new NextResponse("Invalid JSON", { status: 400 });
   }
+  const webhookSchema = z.object({
+    object: z.literal("whatsapp_business_account"),
+    entry: z.array(z.object({ changes: z.array(z.object({ value: z.object({
+      messages: z.array(z.object({ from: z.string().min(1), id: z.string().min(1) }).passthrough()).optional(),
+      contacts: z.array(z.unknown()).optional(),
+      metadata: z.object({ phone_number_id: z.string().min(1) }).optional(),
+    }).passthrough() }).passthrough()) }).passthrough()).max(100),
+  }).passthrough();
+  const parsedBody = webhookSchema.safeParse(rawPayload);
+  if (!parsedBody.success) return new NextResponse("Invalid webhook payload", { status: 400 });
+  const body = parsedBody.data;
 
   // Handle WhatsApp messages
   if (body.object === "whatsapp_business_account") {
@@ -69,18 +83,17 @@ export async function POST(req: NextRequest) {
               status: "pending",
               payload: message,
             });
-          } catch (error: any) {
+          } catch (error: unknown) {
             // Check for duplicate key constraint (Neon wraps it in error.cause)
-            const isDuplicate = 
-              error.code === "23505" || 
-              error.message?.includes("duplicate key") ||
-              error.cause?.code === "23505";
+            const details = error && typeof error === "object" ? error as { code?: unknown; message?: unknown; cause?: { code?: unknown } } : {};
+            const isDuplicate = details.code === "23505" ||
+              (typeof details.message === "string" && details.message.includes("duplicate key")) ||
+              details.cause?.code === "23505";
 
             if (isDuplicate) {
-              console.log("[WhatsApp Webhook] Duplicate test message blocked:", messageId);
               continue; // Skip processing this duplicate
             }
-            console.error("[WhatsApp Webhook] DB error on insert:", error);
+            console.error("[WhatsApp Webhook] Failed to persist an inbound message.");
           }
 
           // Process via QStash Background Job
@@ -99,8 +112,8 @@ export async function POST(req: NextRequest) {
               // Give a custom deduplication ID based on Meta message ID as extra safety (QStash deduplicates for 10 min)
               deduplicationId: `msg_${messageId}`,
             });
-          } catch (qError) {
-            console.error("[WhatsApp Webhook] QStash publish error:", qError);
+          } catch {
+            console.error("[WhatsApp Webhook] Failed to enqueue an inbound message.");
             // Even if QStash fails, we must return 200 to Meta or it will retry indefinitely. 
             // In a strict environment, we'd alert here.
           }

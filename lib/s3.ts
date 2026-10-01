@@ -1,4 +1,5 @@
-import { S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { assertTenantAssetKey } from "@/lib/storage/tenant-assets";
 
 if (!process.env.R2_ACCOUNT_ID) throw new Error("R2_ACCOUNT_ID is missing");
 if (!process.env.R2_ACCESS_KEY_ID) throw new Error("R2_ACCESS_KEY_ID is missing");
@@ -19,32 +20,8 @@ export const s3Client = new S3Client({
 
 export const R2_BUCKET_NAME = process.env.R2_BUCKET_NAME || (process.env.R2_ACCOUNT_ID!.includes('/') ? process.env.R2_ACCOUNT_ID!.split('/').pop() : "");
 
-import { DeleteObjectCommand } from "@aws-sdk/client-s3";
-
-export async function deleteImageFromR2(fileUrl: string) {
-  if (!fileUrl) return;
-  const publicUrlBase = process.env.NEXT_PUBLIC_R2_PUBLIC_URL;
-  if (!publicUrlBase || !fileUrl.startsWith(publicUrlBase)) {
-    return; // Not an R2 image managed by us
-  }
-  
-  // Extract key by removing the public URL base and the leading slash
-  const key = fileUrl.replace(publicUrlBase, "").replace(/^\//, "");
-  
-  const bucketName = process.env.R2_BUCKET_NAME || (process.env.R2_ACCOUNT_ID!.includes('/') ? process.env.R2_ACCOUNT_ID!.split('/').pop() : "");
-
-  if (!bucketName) {
-    console.error("Missing R2 bucket name for deletion");
-    return;
-  }
-
-  try {
-    const command = new DeleteObjectCommand({
-      Bucket: bucketName,
-      Key: key,
-    });
-    await s3Client.send(command);
-  } catch (error) {
-    console.error("Failed to delete image from R2:", error);
-  }
+export async function deleteTenantAsset(input: { restaurantId: string; key: string }): Promise<void> {
+  const key = assertTenantAssetKey(input.restaurantId, input.key);
+  if (!R2_BUCKET_NAME) throw new Error("R2 bucket name is missing.");
+  await s3Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET_NAME, Key: key }));
 }

@@ -3,14 +3,16 @@
 import { db } from "@/database/db";
 import { orders } from "@/database/schema";
 import { requireRider } from "@/lib/auth/session";
-import { eq, and, desc, inArray } from "drizzle-orm";
+import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 
 export async function getRiderActiveOrders() {
   const session = await requireRider();
   try {
     const data = await db.query.orders.findMany({
       where: and(
+        eq(orders.restaurantId, session.restaurantId!),
         // Admins see all assigned orders, riders see only theirs
         session.role === "admin" ? undefined : eq(orders.riderId, session.id),
         eq(orders.orderType, "delivery"),
@@ -31,26 +33,24 @@ export async function getRiderActiveOrders() {
 
 export async function markOrderDelivered(orderId: string, paymentMethod: string) {
   const session = await requireRider();
+  const parsed = z.object({ orderId: z.string().min(1).max(12), paymentMethod: z.enum(["cod", "cash", "card", "jazzcash", "easypaisa", "bank"]) }).safeParse({ orderId, paymentMethod: paymentMethod.toLowerCase() });
+  if (!parsed.success) return { success: false, error: "Invalid delivery update." };
   try {
-    const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
-    if (existingOrderArr.length === 0) throw new Error("Order not found");
-    const order = existingOrderArr[0];
-
-    // Security Check: Only the assigned rider (or admin) can complete it
-    if (session.role === "rider" && order.riderId !== session.id) {
-      throw new Error("UNAUTHORIZED: You are not assigned to this order.");
-    }
-
-    const payload: any = {
-      status: "delivered",
-      updatedAt: new Date(),
-    };
-
-    if (paymentMethod === "COD") {
-      payload.paymentStatus = "collected_by_rider";
-    }
-
-    await db.update(orders).set(payload).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!)));
+    const selectedMethod = ({ cod: "COD", cash: "Cash", card: "Card", jazzcash: "JazzCash", easypaisa: "EasyPaisa", bank: "Bank" } as const)[parsed.data.paymentMethod];
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`register:${session.restaurantId}`}))`);
+      const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1).for("update");
+      if (!order) throw new Error("Order not found");
+      if (session.role === "rider" && order.riderId !== session.id) throw new Error("UNAUTHORIZED: You are not assigned to this order.");
+      if (!["ready_for_pickup", "out_for_delivery"].includes(order.status)) throw new Error("This order is not ready to be marked delivered.");
+      const isCash = selectedMethod === "COD" || selectedMethod === "Cash";
+      const alreadySettled = order.paymentStatus === "paid" || order.paymentStatus === "refunded";
+      await tx.update(orders).set({
+        status: "delivered", paymentMethod: alreadySettled ? order.paymentMethod : selectedMethod,
+        paymentStatus: alreadySettled ? order.paymentStatus : isCash ? "collected_by_rider" : order.paymentStatus,
+        updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`,
+      }).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!), eq(orders.orderVersion, order.orderVersion)));
+    });
 
     revalidatePath("/rider");
     return { success: true };

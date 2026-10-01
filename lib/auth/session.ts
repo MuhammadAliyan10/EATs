@@ -5,6 +5,7 @@ import { hasPermission, type RBACMatrix, type RBACDomain, type RBACAction } from
 import { db } from "@/database/db";
 import { platformAdmins, restaurants, users } from "@/database/schema";
 import { eq } from "drizzle-orm";
+import { parseSessionClaims } from "./session-payload";
 
 export type PlatformRole = "super-admin";
 export type TenantRole = "admin" | "manager" | "kitchen" | "waiter" | "rider" | "customer";
@@ -63,7 +64,7 @@ export async function signToken(payload: SessionPayload): Promise<string> {
 export async function verifyToken(token: string): Promise<SessionPayload | null> {
   try {
     const { payload } = await jwtVerify(token, getJwtKey(), { algorithms: ["HS256"] });
-    return payload as unknown as SessionPayload;
+    return parseSessionClaims(payload);
   } catch {
     return null;
   }
@@ -156,7 +157,7 @@ export async function requireSuperAdmin(): Promise<PlatformSession> {
   if (session.role !== "super-admin") {
     throw new Error(`UNAUTHORIZED: Role '${session.role}' is not permitted.`);
   }
-  return session as PlatformSession;
+  return session;
 }
 
 /** Convenience — kitchen staff */

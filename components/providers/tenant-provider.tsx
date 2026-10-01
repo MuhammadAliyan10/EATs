@@ -2,8 +2,6 @@
 
 import { createContext, useContext, useMemo, ReactNode } from "react";
 
-import { useParams } from "next/navigation";
-
 interface TenantContextType {
   restaurantId: string;
 }
@@ -12,12 +10,11 @@ const TenantContext = createContext<TenantContextType | undefined>(undefined);
 
 export function TenantProvider({
   children,
+  restaurantId,
 }: {
   children: ReactNode;
+  restaurantId: string;
 }) {
-  const params = useParams();
-  const restaurantId = params.restaurantId as string || "";
-
   const contextValue = useMemo<TenantContextType>(
     () => ({ restaurantId }),
     [restaurantId]

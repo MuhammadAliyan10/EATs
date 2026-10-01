@@ -12,26 +12,8 @@ import { getCachedStoreAvailability } from "@/lib/storefront/store-availability"
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { deleteSession } from "@/lib/auth/session";
 import { z } from "zod";
-
-function isRestaurantProfileAsset(url: string, restaurantId: string): boolean {
-  const publicUrl = process.env.NEXT_PUBLIC_R2_PUBLIC_URL;
-  if (!publicUrl) return false;
-
-  try {
-    const asset = new URL(url);
-    const base = new URL(publicUrl);
-    const basePath = base.pathname.replace(/\/+$/, "");
-    const prefix = `${basePath}/tenants/${restaurantId}/restaurant/`;
-    const fileName = asset.pathname.startsWith(prefix) ? asset.pathname.slice(prefix.length) : "";
-
-    return asset.origin === base.origin
-      && !asset.search
-      && !asset.hash
-      && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(jpg|png|webp|avif)$/i.test(fileName);
-  } catch {
-    return false;
-  }
-}
+import { deleteTenantAsset } from "@/lib/s3";
+import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
 
 export async function getStoreStatus(restaurantId?: string) {
   const tenantId = restaurantId ?? (await getSession())?.restaurantId ?? STORE_CONSTANTS.RESTAURANT_ID;
@@ -63,6 +45,7 @@ export async function toggleStoreStatus(isOpen: boolean) {
       }
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: isOpen ? "store.orders_enabled" : "store.orders_disabled",
         targetType: "restaurant",
         targetId: session.restaurantId!,
@@ -100,6 +83,7 @@ export async function pauseStoreFor(minutes: number) {
       });
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: "store.orders_paused",
         targetType: "restaurant",
         targetId: session.restaurantId!,
@@ -134,6 +118,7 @@ export async function saveBusinessHours(input: unknown) {
       });
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: "store.business_hours_updated",
         targetType: "restaurant",
         targetId: session.restaurantId!,
@@ -225,6 +210,7 @@ export async function bulkUpdateSettings(input: unknown) {
       if (changedFields.length > 0) {
         await tx.insert(activityLog).values({
           userId: session.id,
+          restaurantId: session.restaurantId,
           action: "store.settings_updated",
           targetType: "restaurant",
           targetId: session.restaurantId!,
@@ -250,8 +236,9 @@ export async function updateRestaurantProfile(input: unknown) {
     if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid restaurant profile." };
     const data = parsed.data;
 
-    if (data.menuImages.some((url) => !isRestaurantProfileAsset(url, session.restaurantId!))) {
-      return { success: false, error: "Menu images must be uploaded to this restaurant's secure image storage." };
+    const profileAssets = [...data.menuImages, ...(data.logoUrl ? [data.logoUrl] : []), ...(data.bannerUrl ? [data.bannerUrl] : [])];
+    if (profileAssets.some((url) => !isVerifiedTenantAssetUrl(url, session.restaurantId))) {
+      return { success: false, error: "Profile images must be uploaded to this restaurant's secure image storage." };
     }
 
     const [existing] = await db.select({
@@ -293,13 +280,11 @@ export async function updateRestaurantProfile(input: unknown) {
       ...(data.logoUrl ? [data.logoUrl] : []),
       ...(data.bannerUrl ? [data.bannerUrl] : []),
     ]);
-    const removedMenuImages = existing.menuImages.filter((url) =>
-      !retainedAssets.has(url) && isRestaurantProfileAsset(url, session.restaurantId!),
-    );
-    if (removedMenuImages.length > 0) {
-      const { deleteImageFromR2 } = await import("@/lib/s3");
-      await Promise.all(removedMenuImages.map(deleteImageFromR2));
-    }
+    const previousAssets = [...existing.menuImages, ...(existing.logoUrl ? [existing.logoUrl] : []), ...(existing.bannerUrl ? [existing.bannerUrl] : [])];
+    const removedKeys = previousAssets.filter((url) => !retainedAssets.has(url))
+      .map((url) => getVerifiedTenantAssetKey(url, session.restaurantId))
+      .filter((key): key is string => key !== null);
+    await Promise.all(removedKeys.map((key) => deleteTenantAsset({ restaurantId: session.restaurantId!, key })));
 
     updateTag("restaurants");
     updateTag(`restaurant-theme-${session.restaurantId}`);
@@ -388,6 +373,7 @@ export async function changeAdminPassword(input: unknown) {
       }).where(and(eq(users.id, session.id), eq(users.restaurantId, session.restaurantId), eq(users.role, "admin")));
       await tx.insert(activityLog).values({
         userId: session.id,
+        restaurantId: session.restaurantId,
         action: "admin.password_changed",
         targetType: "user",
         targetId: session.id,

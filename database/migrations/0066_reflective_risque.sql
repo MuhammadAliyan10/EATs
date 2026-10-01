@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "financial_events_one_payment_per_order_unique" ON "financial_events" USING btree ("restaurant_id","order_id") WHERE type = 'payment' AND order_id IS NOT NULL;

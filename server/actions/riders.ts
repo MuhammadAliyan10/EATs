@@ -1,9 +1,9 @@
 "use server";
 
 import { db } from "@/database/db";
-import { users, riderProfiles, orders } from "@/database/schema";
+import { users, riderProfiles, orders, registerShifts, financialEvents } from "@/database/schema";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { eq, sql, and, count, isNotNull, notInArray } from "drizzle-orm";
+import { eq, sql, and, count, isNotNull, notInArray, inArray } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { getDatabaseErrorDetails } from "@/lib/db-error";
@@ -98,17 +98,41 @@ export async function settleRiderCash(riderUserId: string) {
   const session = await requireManagerPermission("finance", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    await db.execute(sql`
-      UPDATE orders 
-      SET payment_status = 'paid', updated_at = NOW() 
-      WHERE restaurant_id = ${session.restaurantId} AND rider_id = ${riderUserId} AND payment_status = 'collected_by_rider'
-    `);
+    if (!z.string().uuid().safeParse(riderUserId).success) return { success: false, error: "Invalid rider." };
+    const settlement = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`register:${session.restaurantId}`}))`);
+      const [rider] = await tx.select({ id: users.id }).from(users).where(and(
+        eq(users.id, riderUserId), eq(users.restaurantId, session.restaurantId!), eq(users.role, "rider"),
+      )).limit(1);
+      if (!rider) throw new Error("Rider not found.");
+      const [shift] = await tx.select({ id: registerShifts.id }).from(registerShifts).where(and(
+        eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open"),
+      )).limit(1);
+      if (!shift) throw new Error("Open the register before settling rider cash.");
+      const eligible = await tx.select({ id: orders.id, totalAmount: orders.totalAmount, paymentMethod: orders.paymentMethod })
+        .from(orders).where(and(
+          eq(orders.restaurantId, session.restaurantId!), eq(orders.riderId, riderUserId),
+          eq(orders.paymentStatus, "collected_by_rider"), eq(orders.orderType, "delivery"),
+          inArray(orders.paymentMethod, ["Cash", "COD"]),
+        )).orderBy(orders.id).for("update");
+      for (const order of eligible) {
+        if (order.totalAmount > 0) await tx.insert(financialEvents).values({
+          restaurantId: session.restaurantId!, orderId: order.id, shiftId: shift.id,
+          type: "payment", direction: "in", amount: order.totalAmount, paymentMethod: "Cash",
+          idempotencyKey: `rider-cash-settlement:${order.id}`, recordedBy: session.id,
+        }).onConflictDoNothing();
+      }
+      if (eligible.length) await tx.update(orders).set({ paymentStatus: "paid", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+        .where(and(eq(orders.restaurantId, session.restaurantId!), inArray(orders.id, eligible.map((order) => order.id)), eq(orders.paymentStatus, "collected_by_rider")));
+      return { count: eligible.length, amount: eligible.reduce((sum, order) => sum + order.totalAmount, 0) };
+    });
     
     revalidatePath("/admin/riders");
-    return { success: true };
+    revalidatePath("/admin/finance");
+    return { success: true, settledCount: settlement.count, settledAmount: settlement.amount };
   } catch (error) {
     console.error("Failed to settle rider cash:", error);
-    return { success: false, error: "Failed to settle cash." };
+    return { success: false, error: error instanceof Error && (error.message === "Rider not found." || error.message.startsWith("Open the register")) ? error.message : "Failed to settle cash." };
   }
 }
 

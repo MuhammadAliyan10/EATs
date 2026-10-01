@@ -12,6 +12,7 @@ interface KanbanColumnProps {
   restaurantId: string;
   role: "admin" | "manager" | "kitchen" | "cashier";
   onStatusChange: (id: string, status: OrderStatus) => void;
+  pendingOrderIds?: ReadonlySet<string>;
 }
 
 const statusConfig: Record<string, { label: string; color: string; borderColor: string }> = {
@@ -24,7 +25,7 @@ const statusConfig: Record<string, { label: string; color: string; borderColor: 
   delivered: { label: "Completed / Delivered", color: "bg-zinc-200 dark:bg-zinc-800/50 text-zinc-700 dark:text-zinc-300", borderColor: "border-zinc-500 dark:border-zinc-500" },
 };
 
-export function KanbanColumn({ status, orders, restaurantId, role, onStatusChange }: KanbanColumnProps) {
+export function KanbanColumn({ status, orders, restaurantId, role, onStatusChange, pendingOrderIds }: KanbanColumnProps) {
   const { setNodeRef, isOver } = useDroppable({
     id: status,
   });
@@ -55,7 +56,7 @@ export function KanbanColumn({ status, orders, restaurantId, role, onStatusChang
       >
         <SortableContext items={orders.map(o => o.id)} strategy={verticalListSortingStrategy}>
           {orders.map((order) => (
-            <KanbanCard key={order.id} order={order} restaurantId={restaurantId} role={role} onStatusChange={onStatusChange} />
+            <KanbanCard key={order.id} order={order} restaurantId={restaurantId} role={role} onStatusChange={onStatusChange} isStatusPending={pendingOrderIds?.has(order.id)} />
           ))}
         </SortableContext>
         

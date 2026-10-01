@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { PageHeader } from "@/components/shared/page-header";
 import { LiveOrdersBoard } from "@/components/features/admin/orders/kanban-board";
 import { getSession } from "@/lib/auth/session";
 

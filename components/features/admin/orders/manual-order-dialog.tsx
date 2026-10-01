@@ -20,13 +20,14 @@ import type { InferSelectModel } from "drizzle-orm";
 import Image from "next/image";
 import { z } from "zod";
 import { toast } from "sonner";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useSession } from "@/lib/auth/session-context";
 import { useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Form } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
+import { isValidPakistaniMobile } from "@/lib/phone-validation";
+import { Skeleton } from "@/components/ui/skeleton";
 
 // Derive the POS deal shapes from the server action's typed Drizzle result.
 type PublicDealsResult = Awaited<ReturnType<typeof getPublicDeals>>;
@@ -49,8 +50,8 @@ function hasAddOnName(value: unknown): value is { name: string } {
 const manualOrderSchema = z.object({
   orderType: z.enum(["delivery", "pickup", "dine_in"]),
   customerPhone: z.string().optional().refine(
-    (val) => !val || val.trim() === "" || /^(03|923|\+923)[0-9]{9}$/.test(val.trim().replace(/\s+/g, '')),
-    { message: "Phone must be in format 03XXXXXXXXX or 923XXXXXXXXX" }
+    (val) => !val || val.trim() === "" || isValidPakistaniMobile(val),
+    { message: "Enter a valid Pakistani mobile number (03…, 923…, or +92…)." }
   ),
   customerName: z.string().trim().max(120).optional(),
   deliveryAddress: z.string().trim().max(1000).optional(),
@@ -176,8 +177,6 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [rightTab, setRightTab] = useState<"menu" | "deals">("menu");
-  const [pendingTableId, setPendingTableId] = useState<string | null>(null);
-  const [splitCheckModalOpen, setSplitCheckModalOpen] = useState(false);
   const [discountType, setDiscountType] = useState<"flat" | "percent">("percent");
   /** IDs of existing order_items the user wants to remove. */
   const [itemsToRemove, setItemsToRemove] = useState<Set<string>>(new Set());
@@ -312,7 +311,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   }, [isOpen, existingOrder, defaultTableId, defaultTableNumber, form]);
 
   // Data Fetching
-  const { data: menuData, isLoading: isMenuLoading } = useQuery({
+  const { data: menuData, isLoading: isMenuLoading, isError: isMenuError, refetch: retryMenu } = useQuery({
     queryKey: ["pos-menu", session?.restaurantId],
     queryFn: async () => {
       const res = await getPOSMenuData();
@@ -321,9 +320,10 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     },
     enabled: isOpen,
     staleTime: 5 * 60 * 1000,
+    retry: false,
   });
 
-  const { data: dealsData, isLoading: isDealsLoading } = useQuery({
+  const { data: dealsData, isLoading: isDealsLoading, isError: isDealsError, refetch: retryDeals } = useQuery({
     queryKey: ["pos-deals", session?.restaurantId],
     queryFn: async () => {
       const res = await getPublicDeals();
@@ -332,28 +332,31 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     },
     enabled: isOpen,
     staleTime: 1000 * 60 * 5,
+    retry: false,
   });
 
-  const { data: staffWaiters } = useQuery({
+  const { data: staffWaiters, isLoading: isWaitersLoading, isError: isWaitersError, refetch: retryWaiters } = useQuery({
     queryKey: ["pos-staff", session?.restaurantId],
     queryFn: async () => {
       const res = await getStaffWaiters();
       if (!res.success) throw new Error(res.error);
       return res.data;
     },
-    enabled: isOpen,
+    enabled: isOpen && !existingOrder && orderType === "dine_in",
     staleTime: 1000 * 60 * 5,
+    retry: false,
   });
 
-  const { data: tablesData } = useQuery({
+  const { data: tablesData, isLoading: isTablesLoading, isError: isTablesError, refetch: retryTables } = useQuery({
     queryKey: ["pos-tables", session?.restaurantId],
     queryFn: async () => {
       const res = await getTablesWithStatus();
       if (!res.success) throw new Error(res.error);
       return res.data;
     },
-    enabled: isOpen,
+    enabled: isOpen && !existingOrder && orderType === "dine_in",
     staleTime: 1000 * 60 * 5,
+    retry: false,
   });
 
   // Derived Values
@@ -389,10 +392,13 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
 
   // Computed valid state
   const isFormValid = useMemo(() => {
+    if (existingOrder) return true;
     if (orderType === "dine_in") {
-      return (tableId?.trim() || "") !== "" && (waiterId?.trim() || "") !== "" && (customerName?.trim() || "") !== "";
+      const table = tablesData?.find(candidate => candidate.id === tableId);
+      const waiter = staffWaiters?.find(candidate => candidate.id === waiterId);
+      return !isTablesLoading && !isTablesError && !!table && !table.isOccupied && !isWaitersLoading && !isWaitersError && !!waiter && (customerName?.trim() || "") !== "";
     }
-    const isValidPhone = !!customerPhone && /^03[0-9]{9}$/.test(customerPhone.trim());
+    const isValidPhone = !!customerPhone && isValidPakistaniMobile(customerPhone);
     if (orderType === "delivery") {
       return (customerName?.trim() || "") !== "" && isValidPhone && (deliveryAddress?.trim() || "") !== "";
     }
@@ -400,7 +406,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       return (customerName?.trim() || "") !== "" && isValidPhone;
     }
     return false;
-  }, [orderType, tableId, waiterId, customerName, customerPhone, deliveryAddress]);
+  }, [existingOrder, orderType, tableId, waiterId, customerName, customerPhone, deliveryAddress, tablesData, staffWaiters, isTablesLoading, isTablesError, isWaitersLoading, isWaitersError]);
 
   const handleTableChange = (selectedId: string) => {
     if (!selectedId) {
@@ -410,8 +416,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     }
     const table = tablesData?.find(t => t.id === selectedId);
     if (table?.isOccupied && !existingOrder) {
-      setPendingTableId(selectedId);
-      setSplitCheckModalOpen(true);
+      toast.error("That table already has an active order. Choose a free table.");
+      form.setValue("tableId", "");
+      form.setValue("tableNumber", "");
     } else {
       form.setValue("tableId", selectedId);
       form.setValue("tableNumber", table?.name || "");
@@ -760,6 +767,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         setCashTendered("");
         setItemsToRemove(new Set());
         queryClient.invalidateQueries({ queryKey: ["live-orders", session?.restaurantId] });
+        if (!existingOrder && orderType === "dine_in") {
+          queryClient.invalidateQueries({ queryKey: ["pos-tables", session?.restaurantId] });
+        }
 
         const added = data.items.length;
         const removed = itemsToRemove.size;
@@ -877,14 +887,11 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                           onValueChange={handleTableChange} 
                           disabled={!!existingOrder}
                         >
-                          <SelectTrigger className="h-10 w-full bg-background shadow-none">
-                            <SelectValue placeholder="Select Table" />
+                          <SelectTrigger className="h-10 w-full bg-background shadow-none" disabled={!!existingOrder || isTablesLoading || isTablesError || !tablesData?.some(table => !table.isOccupied)}>
+                            <SelectValue placeholder={isTablesLoading ? "Loading tables…" : isTablesError ? "Tables unavailable" : "Select a free table"} />
                           </SelectTrigger>
                           <SelectContent>
-                            {(() => {
-                              if (!tablesData?.length) {
-                                return <SelectItem value="__no_active_tables__" disabled>No active tables. Add a table in Table Management.</SelectItem>;
-                              }
+                            {tablesData?.length ? (() => {
                               const groupedTables = new Map<string, { name: string; tables: NonNullable<typeof tablesData> }>();
                               for (const table of tablesData ?? []) {
                                 const group = groupedTables.get(table.categoryId) ?? { name: table.categoryName, tables: [] };
@@ -896,16 +903,20 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                                 .map(([categoryId, group]) => (
                                   <SelectGroup key={categoryId}>
                                     <SelectLabel className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{group.name}</SelectLabel>
-                                    {group.tables.map((table) => (
+                                    {group.tables.filter(table => !table.isOccupied).map((table) => (
                                       <SelectItem key={table.id} value={table.id}>
-                                        {table.name}{table.isOccupied ? " · Occupied" : ""}
+                                        {table.name}
                                       </SelectItem>
                                     ))}
                                   </SelectGroup>
                                 ));
-                            })()}
+                            })() : null}
                           </SelectContent>
                         </Select>
+                        {isTablesLoading && <Skeleton className="h-4 w-32" />}
+                        {isTablesError && <div className="flex items-center justify-between text-xs text-destructive"><span>Couldn’t load tables.</span><Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => void retryTables()}>Retry</Button></div>}
+                        {!isTablesLoading && !isTablesError && tablesData?.length === 0 && <p className="text-xs text-muted-foreground">No active tables. Add a table in Table Management.</p>}
+                        {!isTablesLoading && !isTablesError && tablesData?.length && !tablesData.some(table => !table.isOccupied) ? <p className="text-xs text-muted-foreground">All tables are occupied. Choose another order type or free a table.</p> : null}
                       </div>
                       <div className="space-y-1.5">
                         <Label>Waiter <span className="text-destructive">*</span></Label>
@@ -914,8 +925,8 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                           onValueChange={val => form.setValue("waiterId", val || "")} 
                           disabled={!!existingOrder}
                         >
-                          <SelectTrigger className="h-10 w-full bg-background shadow-none">
-                            <SelectValue placeholder="Select Waiter" />
+                          <SelectTrigger className="h-10 w-full bg-background shadow-none" disabled={!!existingOrder || isWaitersLoading || isWaitersError || !staffWaiters?.length}>
+                            <SelectValue placeholder={isWaitersLoading ? "Loading waiters…" : isWaitersError ? "Waiters unavailable" : "Select Waiter"} />
                           </SelectTrigger>
                           <SelectContent>
                             {staffWaiters?.map(staff => (
@@ -925,6 +936,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                             ))}
                           </SelectContent>
                         </Select>
+                        {isWaitersLoading && <Skeleton className="h-4 w-32" />}
+                        {isWaitersError && <div className="flex items-center justify-between text-xs text-destructive"><span>Couldn’t load waiters.</span><Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => void retryWaiters()}>Retry</Button></div>}
+                        {!isWaitersLoading && !isWaitersError && staffWaiters?.length === 0 && <p className="text-xs text-muted-foreground">No active waiters available.</p>}
                       </div>
                     </div>
                   )}
@@ -933,23 +947,20 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                       <Label>Customer Phone {orderType !== "dine_in" && <span className="text-destructive">*</span>}</Label>
                       <Input
                         value={customerPhone}
-                        onChange={e => {
-                          const v = e.target.value.replace(/[^0-9]/g, "").slice(0, 11);
-                          form.setValue("customerPhone", v);
-                        }}
+                        onChange={e => form.setValue("customerPhone", e.target.value)}
                         placeholder="03XXXXXXXXX"
                         className={cn(
                           "h-10 w-full bg-background shadow-none",
-                          customerPhone && customerPhone.length > 0 && !/^03[0-9]{9}$/.test(customerPhone)
+                          customerPhone && customerPhone.length > 0 && !isValidPakistaniMobile(customerPhone)
                             ? "border-rose-400 focus-visible:ring-rose-400"
                             : ""
                         )}
                         disabled={!!existingOrder}
-                        maxLength={11}
+                        maxLength={20}
                         inputMode="numeric"
                       />
-                      {customerPhone && customerPhone.length > 0 && !/^03[0-9]{9}$/.test(customerPhone) && (
-                        <p className="text-[10px] text-rose-500 font-semibold mt-0.5">Must start with 03 and be 11 digits</p>
+                      {customerPhone && customerPhone.length > 0 && !isValidPakistaniMobile(customerPhone) && (
+                        <p className="text-[10px] text-rose-500 font-semibold mt-0.5">Enter a valid Pakistani mobile number.</p>
                       )}
                     </div>
                     <div className="space-y-1.5">
@@ -1288,6 +1299,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                 <Loader2 className="h-8 w-8 animate-spin text-primary" />
               </div>
             )}
+            {isMenuError && <div role="alert" className="absolute inset-x-4 top-4 z-20 flex items-center justify-between border bg-background p-3 text-sm"><span>Couldn’t load menu items.</span><Button type="button" size="sm" variant="outline" onClick={() => void retryMenu()}>Retry</Button></div>}
 
             {/* Right panel tab switcher */}
             <div className="p-4 border-b bg-background shrink-0 space-y-3">
@@ -1415,12 +1427,14 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                   </div>
                 )}
 
-                {!isDealsLoading && (!dealsData || dealsData.length === 0) && (
+                {isDealsError && <div role="alert" className="flex items-center justify-between border p-3 text-sm"><span>Couldn’t load deals.</span><Button type="button" size="sm" variant="outline" onClick={() => void retryDeals()}>Retry</Button></div>}
+
+                {!isDealsLoading && !isDealsError && (!dealsData || dealsData.length === 0) && (
                   <div className="text-center py-20 text-muted-foreground">No active deals available.</div>
                 )}
 
                 {/* Deal list or deal slot builder */}
-                {!isDealsLoading && dealsData && dealsData.length > 0 && !configDeal && (
+                {!isDealsLoading && !isDealsError && dealsData && dealsData.length > 0 && !configDeal && (
                   <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-20">
                     {dealsData.map((deal) => (
                       <button
@@ -1831,29 +1845,6 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       </Dialog>
     </Dialog>
 
-    <AlertDialog open={splitCheckModalOpen} onOpenChange={setSplitCheckModalOpen}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Table is Occupied</AlertDialogTitle>
-          <AlertDialogDescription>
-            The selected table currently has an active order. Are you creating a split check / separate bill for this table?
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel onClick={() => setPendingTableId(null)}>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={() => {
-            if (pendingTableId) {
-              form.setValue("tableId", pendingTableId || "");
-              const table = tablesData?.find(t => t.id === pendingTableId);
-              form.setValue("tableNumber", table?.name || "");
-            }
-            setSplitCheckModalOpen(false);
-          }}>
-            Yes, Continue
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
     </>
   );
 }

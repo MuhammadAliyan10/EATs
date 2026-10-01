@@ -60,6 +60,18 @@ const restaurantKeywordsSchema = z.array(z.string().trim().min(1, "Keyword canno
   .transform(normalizeRestaurantKeywords)
   .pipe(z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use letters, numbers, and single hyphens only.").max(40)).max(5));
 
+const httpUrlOrEmpty = z.string().trim().max(500).refine((value) => {
+  if (!value) return true;
+  try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; }
+}, "Enter a valid http or https URL.");
+
+export const socialLinksSchema = z.object({
+  facebook: httpUrlOrEmpty.optional(),
+  instagram: httpUrlOrEmpty.optional(),
+  whatsapp: httpUrlOrEmpty.optional(),
+  tiktok: httpUrlOrEmpty.optional(),
+}).strict();
+
 export const restaurantProfileSchema = z.object({
   logoUrl: z.string().url().nullable().optional(),
   bannerUrl: z.string().url().nullable().optional(),
@@ -70,7 +82,7 @@ export const restaurantProfileSchema = z.object({
   location: z.string().trim().max(300).nullable().optional(),
   phoneNumber: z.string().trim().max(20).nullable().optional(),
   contactEmail: z.union([z.string().trim().email().max(255), z.literal(""), z.null()]).optional(),
-  socialLinks: z.record(z.string(), z.string().trim().max(500)).nullable().optional(),
+  socialLinks: socialLinksSchema.nullable().optional(),
   contactName: z.string().trim().max(120).nullable().optional(),
   contactPhone: z.string().trim().max(20).nullable().optional(),
   baseDeliveryFee: z.coerce.number().int().min(0).max(100000).nullable().optional(),
