@@ -458,3 +458,15 @@ input::-webkit-inner-spin-button {
 input[type=number] {
   -moz-appearance: textfield;
 }
+
+/* Super Admin Select triggers match the shadcn Input size and keep the
+   chevron comfortably inset across every Super Admin page. */
+.super-admin-theme [data-slot="select-trigger"] {
+  box-sizing: border-box;
+  height: 2rem;
+  padding-right: 1rem;
+}
+
+.super-admin-theme [data-slot="select-trigger"].h-10 {
+  height: 2.5rem;
+}

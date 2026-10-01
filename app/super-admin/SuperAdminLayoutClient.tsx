@@ -28,7 +28,7 @@ export function SuperAdminLayoutClient({
   return (
     <SessionProvider session={session}>
       <SidebarProvider defaultOpen={defaultOpen}>
-        <div className="admin-theme flex w-full min-h-screen">
+        <div className="admin-theme super-admin-theme flex w-full min-h-screen">
           <SuperAdminSidebar session={session} />
           <main className="flex-1 flex flex-col min-h-screen bg-background w-full overflow-hidden">
             <header className="md:hidden flex h-14 items-center border-b bg-muted/20 px-4 shrink-0">

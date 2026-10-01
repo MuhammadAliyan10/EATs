@@ -1,309 +1,90 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getPlatformRevenueStats } from "@/server/actions/super-admin/finance";
+import { Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Line, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Activity, Banknote, Building2, CalendarDays, Printer, RefreshCw, ShoppingBag, TrendingUp } from "lucide-react";
+import { format, parseISO } from "date-fns";
 import { PageHeader } from "@/components/shared/page-header";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { formatCurrency } from "@/lib/utils";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { RefreshButton } from "../../_components/refresh-button";
-import { cn } from "@/lib/utils";
-import Link from "next/link";
-import { format, parseISO, formatDistanceToNow } from "date-fns";
-import { DollarSign, TrendingUp, Wallet, Banknote, ArrowUpRight, ArrowDownRight, ArrowRight, ShieldCheck } from "lucide-react";
-import { 
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
-} from "recharts";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { formatCurrency } from "@/lib/utils";
+import { getPlatformRevenueStats, type RevenueFilters } from "@/server/actions/super-admin/finance";
 
-const PERIOD_OPTIONS = [
-  { label: "7D",  days: 7 },
-  { label: "30D", days: 30 },
-  { label: "90D", days: 90 },
+const rangeOptions: { value: NonNullable<RevenueFilters["range"]>; label: string }[] = [
+  { value: "today", label: "Today" }, { value: "yesterday", label: "Yesterday" }, { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" }, { value: "this_month", label: "This month" }, { value: "last_month", label: "Last month" },
+  { value: "90d", label: "90 days" }, { value: "this_year", label: "This year" }, { value: "custom", label: "Custom" },
 ];
+const chartPalette = ["#FDBA74", "#93C5FD", "#86EFAC", "#C4B5FD", "#FDA4AF", "#67E8F9", "#FDE68A", "#99F6E4", "#CBD5E1", "#D8B4FE"];
+const colors = { gmv: "#FDBA74", revenue: "#60A5FA", refund: "#FDA4AF", payment: chartPalette };
+type TabName = "overview" | "restaurants" | "cities" | "payments";
 
-function KpiDeltaCard({
-  title, current, formatted, delta, sub, icon: Icon, color, invertDelta,
-}: {
-  title: string; current: number; formatted: string; delta?: number; sub: string; icon: any; color: string; invertDelta?: boolean;
-}) {
-  const positive = invertDelta ? (delta ?? 0) < 0 : (delta ?? 0) > 0;
-  const DeltaIcon = positive ? ArrowUpRight : ArrowDownRight;
-
-  return (
-    <Card className="overflow-hidden">
-      <CardContent className="p-5">
-        <div className="flex items-start justify-between">
-          <div className="space-y-1 flex-1">
-            <p className="text-xs font-medium text-zinc-500 uppercase tracking-wide">{title}</p>
-            <p className="text-2xl font-bold text-zinc-900">{formatted}</p>
-            <p className="text-[11px] text-zinc-400">{sub}</p>
-          </div>
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${color}`}>
-            <Icon className="w-5 h-5" />
-          </div>
-        </div>
-        {delta !== undefined && delta !== 0 && (
-          <div className={`mt-3 inline-flex items-center gap-1 text-xs font-semibold px-2 py-1 rounded-full ${positive ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}`}>
-            <DeltaIcon className="w-3 h-3" />
-            {Math.abs(delta).toFixed(1)}% vs prev period
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function CustomTooltip({ active, payload, label }: any) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="bg-white border border-zinc-200 rounded-xl shadow-lg p-3 text-sm">
-      <p className="font-medium text-zinc-700 mb-2">{format(parseISO(label), "MMM dd, yyyy")}</p>
-      {payload.map((p: any, i: number) => (
-        <div key={i} className="flex items-center justify-between gap-4 mt-1">
-          <span className="flex items-center gap-1.5 text-zinc-500">
-            <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: p.color }} />
-            {p.name}
-          </span>
-          <span className="font-semibold text-zinc-900">{formatCurrency(p.value)}</span>
-        </div>
-      ))}
-    </div>
-  );
+function Pkr({ value }: { value: number }) { return <>{formatCurrency(value)}</>; }
+function Percentage({ value }: { value: number | null }) { return <>{value === null ? "No prior-period baseline" : value === 100 ? "New vs zero baseline" : `${value > 0 ? "+" : ""}${value.toFixed(1)}% vs previous period`}</>; }
+function DateFilter({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const selected = value ? parseISO(value) : undefined;
+  return <Popover><PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-10 justify-between gap-2 px-3 text-sm font-normal">
+    <span>{selected ? format(selected, "dd/MM/yyyy") : label}</span><CalendarDays className="size-4 shrink-0 text-muted-foreground" />
+  </Button></PopoverTrigger><PopoverContent align="start" className="w-auto p-0"><Calendar mode="single" selected={selected} onSelect={(date) => onChange(date ? format(date, "yyyy-MM-dd") : "")} /></PopoverContent></Popover>;
 }
 
 export function FinanceClient() {
-  const [period, setPeriod] = useState(30);
-
-  const { data, isLoading } = useQuery({
-    queryKey: ["super-admin", "finance", "revenue", period],
-    queryFn: () => getPlatformRevenueStats(period),
-    staleTime: 2 * 60 * 1000,
-    refetchInterval: 5 * 60 * 1000,
-  });
-
-  if (isLoading || !data) return <FinanceSkeleton />;
-
-  const { kpis, chartData, tenantPerformance, recentLedger } = data;
-
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <PageHeader 
-          heading="Financial Command Center" 
-          description="Track platform earnings, tenant payouts, and ledger settlements."
-        />
-        <div className="flex items-center gap-2">
-          <div className="flex items-center border rounded-lg overflow-hidden">
-            {PERIOD_OPTIONS.map(opt => (
-              <button
-                key={opt.days}
-                onClick={() => setPeriod(opt.days)}
-                className={cn(
-                  "px-3 py-1.5 text-xs font-medium transition-colors",
-                  period === opt.days ? "bg-zinc-900 text-white" : "text-zinc-500 hover:bg-zinc-50"
-                )}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          <RefreshButton queryKey={["super-admin", "finance", "revenue", period]} />
-        </div>
-      </div>
-
-      {/* KPIs */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiDeltaCard
-          title="Gross Merchandise Value"
-          current={kpis.currentGmv}
-          formatted={formatCurrency(kpis.currentGmv)}
-          delta={kpis.gmvDelta}
-          sub={`vs ${formatCurrency(kpis.prevGmv)} prev period`}
-          icon={TrendingUp}
-          color="bg-indigo-100 text-indigo-600"
-        />
-        <KpiDeltaCard
-          title="Platform Revenue (Cut)"
-          current={kpis.currentPlatformRevenue}
-          formatted={formatCurrency(kpis.currentPlatformRevenue)}
-          delta={kpis.platformRevDelta}
-          sub={`Commissions & Fees extracted`}
-          icon={Banknote}
-          color="bg-emerald-100 text-emerald-600"
-        />
-        <KpiDeltaCard
-          title="Restaurant Net Earnings"
-          current={kpis.currentRestaurantEarnings}
-          formatted={formatCurrency(kpis.currentRestaurantEarnings)}
-          delta={kpis.restaurantEarningsDelta}
-          sub={`Total cleared for tenants`}
-          icon={Wallet}
-          color="bg-amber-100 text-amber-600"
-        />
-        <KpiDeltaCard
-          title="Pending Settlements"
-          current={kpis.totalPendingSettlements}
-          formatted={formatCurrency(kpis.totalPendingSettlements)}
-          sub="Total unpaid balance across tenants"
-          icon={DollarSign}
-          color="bg-rose-100 text-rose-600"
-        />
-      </div>
-
-      {/* Main Chart */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Revenue Split Over Time</CardTitle>
-          <CardDescription>Daily comparison of Platform Cut vs Restaurant Earnings</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ResponsiveContainer width="100%" height={350}>
-            <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="fillPlatform" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#10b981" stopOpacity={0.0} />
-                </linearGradient>
-                <linearGradient id="fillResto" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4e4e7" />
-              <XAxis 
-                dataKey="date" 
-                tickFormatter={(val) => format(parseISO(val), "MMM dd")}
-                axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#71717a" }} dy={10}
-              />
-              <YAxis 
-                tickFormatter={(val) => `${(val / 1000).toFixed(0)}k`} 
-                axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#71717a" }} dx={-10}
-              />
-              <Tooltip content={<CustomTooltip />} />
-              <Legend wrapperStyle={{ fontSize: 12, paddingTop: 10 }} />
-              <Area type="monotone" dataKey="restaurant" name="Restaurant Earnings" stroke="#f59e0b" strokeWidth={2} fill="url(#fillResto)" stackId="1" />
-              <Area type="monotone" dataKey="platform" name="Platform Revenue" stroke="#10b981" strokeWidth={3} fill="url(#fillPlatform)" stackId="1" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </CardContent>
-      </Card>
-
-      {/* Data Tables */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        
-        {/* Tenant Performance */}
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <div>
-              <CardTitle>Per-Tenant Financials</CardTitle>
-              <CardDescription>Earnings split and outstanding balances for {period} days</CardDescription>
-            </div>
-            <Button variant="outline" size="sm" asChild>
-              <Link href="/super-admin/finance/settlements">Run Settlements <ArrowRight className="ml-2 w-4 h-4" /></Link>
-            </Button>
-          </CardHeader>
-          <CardContent className="p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="text-xs text-zinc-500 uppercase bg-zinc-50 border-b">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Tenant</th>
-                    <th className="px-4 py-3 font-medium text-right">GMV</th>
-                    <th className="px-4 py-3 font-medium text-right">Platform Cut</th>
-                    <th className="px-4 py-3 font-medium text-right">Net Earnings</th>
-                    <th className="px-4 py-3 font-medium text-right">Ledger Balance</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {tenantPerformance.slice(0, 8).map(tenant => (
-                    <tr key={tenant.name} className="hover:bg-zinc-50/50">
-                      <td className="px-4 py-3 font-medium text-zinc-900">{tenant.name}</td>
-                      <td className="px-4 py-3 text-right">{formatCurrency(tenant.gmv)}</td>
-                      <td className="px-4 py-3 text-right font-medium text-emerald-600">{formatCurrency(tenant.platformCut)}</td>
-                      <td className="px-4 py-3 text-right">{formatCurrency(tenant.net)}</td>
-                      <td className={`px-4 py-3 text-right font-bold tabular-nums ${tenant.balance > 0 ? "text-rose-600" : tenant.balance < 0 ? "text-emerald-600" : "text-zinc-400"}`}>
-                        {tenant.balance > 0 ? "Owed " : tenant.balance < 0 ? "Owes " : ""}
-                        {formatCurrency(Math.abs(tenant.balance))}
-                      </td>
-                    </tr>
-                  ))}
-                  {tenantPerformance.length === 0 && (
-                    <tr><td colSpan={5} className="px-4 py-8 text-center text-zinc-500">No financial data available for this period.</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-            {tenantPerformance.length > 8 && (
-              <div className="px-4 py-3 border-t">
-                <Button variant="ghost" size="sm" className="w-full text-xs" asChild>
-                  <Link href="/super-admin/finance/settlements">View all balances</Link>
-                </Button>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Ledger Feed */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle>Recent Ledger Feed</CardTitle>
-            <CardDescription>Latest financial transactions</CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <div className="divide-y">
-              {recentLedger.map(event => (
-                <div key={event.id} className="flex items-start justify-between px-4 py-3 hover:bg-zinc-50/50">
-                  <div className="min-w-0 pr-4">
-                    <p className="text-xs font-semibold text-zinc-800 truncate">
-                      {event.restaurant?.name ?? "Platform"}
-                    </p>
-                    <p className="text-[10px] text-zinc-500 mt-0.5 break-words">
-                      {event.description}
-                    </p>
-                    <p className="text-[10px] text-zinc-400 mt-1 flex items-center gap-1">
-                      {event.createdAt ? formatDistanceToNow(new Date(event.createdAt), { addSuffix: true }) : ""}
-                      {event.entryType && (
-                        <span className="bg-zinc-100 text-zinc-600 px-1.5 py-0.5 rounded text-[8px] uppercase">
-                          {event.entryType.replace("_", " ")}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                  <div className={`text-xs font-bold tabular-nums shrink-0 mt-0.5 ${event.amount > 0 ? "text-emerald-600" : "text-red-600"}`}>
-                    {event.amount > 0 ? "+" : ""}{formatCurrency(event.amount)}
-                  </div>
-                </div>
-              ))}
-              {recentLedger.length === 0 && (
-                <div className="px-4 py-8 text-center text-zinc-400 text-sm">No ledger events.</div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-      </div>
+  const [filters, setFilters] = useState<RevenueFilters>({ range: "30d", plan: "all", paymentMethod: "all", fulfillment: "all" });
+  const [restaurantInput, setRestaurantInput] = useState("");
+  const [tab, setTab] = useState<TabName>("overview");
+  useEffect(() => { const timer = setTimeout(() => setFilters((current) => ({ ...current, restaurant: restaurantInput })), 300); return () => clearTimeout(timer); }, [restaurantInput]);
+  const query = useQuery({ queryKey: ["super-admin", "finance", "revenue", filters], queryFn: () => getPlatformRevenueStats(filters), staleTime: 3 * 60_000 });
+  const data = query.data;
+  const set = (key: keyof RevenueFilters, value: string) => setFilters((current) => ({ ...current, [key]: value, ...(key === "range" && value !== "custom" ? { from: undefined, to: undefined } : {}) }));
+  if (query.isLoading) return <FinanceSkeleton />;
+  return <div className="space-y-5 print:space-y-3">
+    <div className="flex flex-wrap items-start justify-between gap-3 print:hidden"><PageHeader heading="Revenue" description="Delivered order GMV and recorded platform fee revenue, reported separately." /><div className="flex gap-2"><Button variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}><RefreshCw className={`mr-2 h-4 w-4 ${query.isFetching ? "animate-spin" : ""}`} />Refresh</Button><Button variant="outline" onClick={() => window.print()}><Printer className="mr-2 h-4 w-4" />Print report</Button></div></div>
+    <div className="flex flex-wrap items-center gap-2 print:hidden"><Select value={filters.range} onValueChange={(value) => set("range", value)}><SelectTrigger aria-label="Date range" className="h-10 data-[size=default]:h-10 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent>{rangeOptions.map((item) => <SelectItem value={item.value} key={item.value}>{item.label}</SelectItem>)}</SelectContent></Select>
+      {filters.range === "custom" && <><DateFilter label="From" value={filters.from ?? ""} onChange={(value) => set("from", value)} /><DateFilter label="To" value={filters.to ?? ""} onChange={(value) => set("to", value)} /></>}
+      <Select value={filters.city || "all"} onValueChange={(value) => set("city", value === "all" ? "" : value)}><SelectTrigger aria-label="City" className="h-10 data-[size=default]:h-10 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{data?.citiesFilter.map((city) => <SelectItem key={city.slug} value={city.slug}>{city.name}</SelectItem>)}</SelectContent></Select>
+      <Input aria-label="Restaurant name filter" placeholder="Restaurant name" value={restaurantInput} onChange={(e) => setRestaurantInput(e.target.value)} className="h-10 w-full sm:w-44" />
+      <Select value={filters.plan} onValueChange={(value) => set("plan", value)}><SelectTrigger aria-label="Restaurant plan" className="h-10 data-[size=default]:h-10 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All plans</SelectItem><SelectItem value="starter">Starter</SelectItem><SelectItem value="pro">Pro</SelectItem><SelectItem value="enterprise">Enterprise</SelectItem></SelectContent></Select>
+      <Select value={filters.paymentMethod} onValueChange={(value) => set("paymentMethod", value)}><SelectTrigger aria-label="Payment method" className="h-10 data-[size=default]:h-10 w-full sm:w-auto sm:min-w-40 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All payment methods</SelectItem>{["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"].map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent></Select>
+      <Select value={filters.fulfillment} onValueChange={(value) => set("fulfillment", value)}><SelectTrigger aria-label="Fulfillment type" className="h-10 data-[size=default]:h-10 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All fulfillment</SelectItem><SelectItem value="delivery">Delivery</SelectItem><SelectItem value="pickup">Pickup</SelectItem><SelectItem value="dine_in">Dine-in</SelectItem></SelectContent></Select>
     </div>
-  );
+    {query.isError ? <Card><CardContent className="p-10 text-center"><p className="font-medium">Unable to load financial data. No amounts are shown as zero.</p><Button className="mt-3" variant="outline" onClick={() => void query.refetch()}>Retry</Button></CardContent></Card> : data && <>
+      <p className="text-xs text-muted-foreground">{new Intl.DateTimeFormat("en-PK", { timeZone: "Asia/Karachi", dateStyle: "medium" }).format(new Date(data.period.start))} – {new Intl.DateTimeFormat("en-PK", { timeZone: "Asia/Karachi", dateStyle: "medium" }).format(new Date(new Date(data.period.end).getTime() - 1))} · Asia/Karachi</p>
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 print:grid-cols-3">
+        <Kpi title="Gross order value (GMV)" value={<Pkr value={data.kpis.gmv} />} detail={<Percentage value={data.kpis.gmvChangePct} />} icon={<ShoppingBag className="h-4 w-4 text-orange-600" />} />
+        <Kpi title="Platform Revenue" value={<Pkr value={data.kpis.platformRevenue} />} detail={<Percentage value={data.kpis.platformRevenueChangePct} />} icon={<Banknote className="h-4 w-4 text-emerald-700" />} />
+        <Kpi title="Completed orders" value={data.kpis.completedOrders.toLocaleString()} detail="Delivered orders in selected period" icon={<Activity className="h-4 w-4 text-blue-600" />} />
+        <Kpi title="Average order value" value={data.kpis.averageOrderValue === null ? "—" : <Pkr value={data.kpis.averageOrderValue} />} detail="GMV ÷ delivered orders, integer PKR" icon={<TrendingUp className="h-4 w-4 text-violet-600" />} />
+        <Kpi title="Refunds recorded" value={<Pkr value={data.kpis.refunds} />} detail={`${data.kpis.adjustmentIn.toLocaleString()} PKR adjustment in · ${data.kpis.adjustmentOut.toLocaleString()} PKR out`} icon={<Banknote className="h-4 w-4 text-rose-600" />} />
+        <Kpi title="Revenue-generating restaurants" value={data.kpis.activeRevenueRestaurants.toLocaleString()} detail="Distinct restaurants with delivered orders" icon={<Building2 className="h-4 w-4 text-slate-600" />} />
+      </section>
+      {data.kpis.legacyPaidOrdersMissingEvents > 0 && <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{data.kpis.legacyPaidOrdersMissingEvents} legacy paid orders have no immutable payment event. They are excluded from payment mix and are not fabricated into ledger history.</div>}
+      {data.kpis.deliveredOrdersMissingFeeEntries > 0 && <div className="rounded-md border border-rose-300 bg-rose-50 p-3 text-sm text-rose-950">{data.kpis.deliveredOrdersMissingFeeEntries} delivered orders in this report have no recorded commission or fixed-fee ledger entry. Platform Revenue and restaurant balances are therefore incomplete; no fee is estimated from current settings.</div>}
+      <Tabs value={tab} onValueChange={(value) => setTab(value as TabName)}>
+        <TabsList className="print:hidden"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="restaurants">Restaurants</TabsTrigger><TabsTrigger value="cities">Cities</TabsTrigger><TabsTrigger value="payments">Payments</TabsTrigger></TabsList>
+        <TabsContent value="overview" className="space-y-4">
+          <Card><CardHeader><CardTitle>GMV and recorded Platform Revenue</CardTitle><CardDescription>GMV uses delivered order creation time; platform fees use their ledger recorded time. All buckets use Asia/Karachi.</CardDescription></CardHeader><CardContent><p className="mb-2 text-xs text-muted-foreground"><span className="font-medium text-orange-600">Orange bars</span>: GMV · <span className="font-medium text-blue-600">Blue line</span>: recorded commission and fixed-fee entries</p>{data.chartData.length ? <ResponsiveContainer width="100%" height={320}><ComposedChart data={data.chartData}><CartesianGrid strokeDasharray="3 3" vertical={false} /><XAxis dataKey="date" tickFormatter={(v) => new Date(`${v.replace(" ", "T")}+05:00`).toLocaleDateString("en-PK", { month: "short", day: "numeric", timeZone: "Asia/Karachi" })} /><YAxis tickFormatter={(v) => `${Math.round(v / 1000)}k`} /><Tooltip formatter={(value, name) => [formatCurrency(Number(value ?? 0)), name]} /><Legend /><Bar dataKey="gmv" name="GMV" fill={colors.gmv} radius={[3, 3, 0, 0]} /><Line dataKey="platformRevenue" name="Platform Revenue" stroke={colors.revenue} strokeWidth={3} dot={false} /></ComposedChart></ResponsiveContainer> : <Empty>No orders or fee entries in this range.</Empty>}</CardContent></Card>
+          <div className="grid gap-4 lg:grid-cols-2"><Breakdown title="Fulfillment mix" description="Delivered order GMV and count." data={data.fulfillment.map((row) => ({ name: row.type.replace("_", " "), value: row.gmv, count: row.count }))} /><Card><CardHeader><CardTitle>Refunds and adjustments</CardTitle><CardDescription>Immutable financial events, by recorded time.</CardDescription></CardHeader><CardContent className="space-y-3 text-sm"><LineItem label={`Refunds out · ${data.kpis.refundEvents} events`} value={formatCurrency(data.kpis.refunds)} /><LineItem label={`Adjustment money in · ${data.kpis.adjustmentInEvents} events`} value={formatCurrency(data.kpis.adjustmentIn)} /><LineItem label={`Adjustment money out · ${data.kpis.adjustmentOutEvents} events`} value={formatCurrency(data.kpis.adjustmentOut)} /><p className="text-xs text-muted-foreground">These register events are shown separately and are not netted against platform fee revenue.</p></CardContent></Card></div>
+        </TabsContent>
+        <TabsContent value="restaurants" className="space-y-4"><div className="grid gap-4 lg:grid-cols-2"><ContributionChart title="GMV by restaurant" data={data.restaurants.map((row) => ({ name: row.name, value: row.gmv }))} /><ContributionChart title="Recorded platform fees by restaurant" data={data.restaurants.map((row) => ({ name: row.name, value: row.platformRevenue }))} /></div><Card><CardHeader><CardTitle>Top restaurants by GMV</CardTitle><CardDescription>Top 10 delivered-order contributors; fee revenue is from recorded tenant billing entries.</CardDescription></CardHeader><CardContent><SimpleTable headers={["Restaurant", "City", "Orders", "GMV", "AOV", "Recorded fees"]} rows={data.restaurants.map((row) => [row.name, row.city, row.orders.toLocaleString(), formatCurrency(row.gmv), row.averageOrderValue === null ? "—" : formatCurrency(row.averageOrderValue), formatCurrency(row.platformRevenue)])} /></CardContent></Card></TabsContent>
+        <TabsContent value="cities" className="space-y-4"><ContributionChart title="GMV by city" data={data.cities.map((row) => ({ name: row.name, value: row.gmv }))} /><Card><CardHeader><CardTitle>City contribution</CardTitle><CardDescription>Restaurant counts reflect currently active restaurants with delivered orders in the selected range.</CardDescription></CardHeader><CardContent><SimpleTable headers={["City", "Active restaurants", "Orders", "GMV", "AOV", "Recorded fees"]} rows={data.cities.map((row) => [row.name, row.activeRestaurants.toLocaleString(), row.orders.toLocaleString(), formatCurrency(row.gmv), row.averageOrderValue === null ? "—" : formatCurrency(row.averageOrderValue), formatCurrency(row.platformRevenue)])} /></CardContent></Card></TabsContent>
+        <TabsContent value="payments"><div className="grid gap-4 lg:grid-cols-2"><Card><CardHeader><CardTitle>Recorded inbound payment mix</CardTitle><CardDescription>Only immutable payment events; does not infer missing legacy payments.</CardDescription></CardHeader><CardContent>{data.payments.length ? <ResponsiveContainer width="100%" height={300}><PieChart><Pie data={data.payments} dataKey="amount" nameKey="method" outerRadius={100} label={(entry) => entry.name}>{data.payments.map((row, i) => <Cell key={row.method} fill={colors.payment[i % colors.payment.length]} />)}</Pie><Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} /><Legend /></PieChart></ResponsiveContainer> : <Empty>No inbound payment events in this range.</Empty>}</CardContent></Card><Card><CardHeader><CardTitle>Payment methods</CardTitle><CardDescription>Event count, integer PKR amount, and share of recorded inbound amount.</CardDescription></CardHeader><CardContent><SimpleTable headers={["Method", "Events", "Amount", "Share"]} rows={data.payments.map((row) => [row.method, row.count.toLocaleString(), formatCurrency(row.amount), `${row.sharePct.toFixed(1)}%`])} /></CardContent></Card></div></TabsContent>
+      </Tabs>
+      <p className="text-xs text-muted-foreground">{data.dataNotes.join(" ")}</p>
+    </>}
+  </div>;
 }
 
-function FinanceSkeleton() {
-  return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center pb-4">
-        <div className="space-y-2"><Skeleton className="h-8 w-64" /><Skeleton className="h-4 w-96" /></div>
-        <Skeleton className="h-9 w-40" />
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {[1, 2, 3, 4].map(i => <Card key={i}><CardContent className="p-5"><Skeleton className="h-24 w-full" /></CardContent></Card>)}
-      </div>
-      <Card><CardContent className="p-5"><Skeleton className="h-[350px] w-full" /></CardContent></Card>
-      <div className="grid gap-6 lg:grid-cols-3">
-        <Card className="lg:col-span-2"><CardContent className="p-5"><Skeleton className="h-[400px] w-full" /></CardContent></Card>
-        <Card><CardContent className="p-5"><Skeleton className="h-[400px] w-full" /></CardContent></Card>
-      </div>
-    </div>
-  );
-}
+function Kpi({ title, value, detail, icon }: { title: string; value: React.ReactNode; detail: React.ReactNode; icon: React.ReactNode }) { return <Card><CardContent className="p-4"><div className="flex items-center justify-between"><p className="text-sm text-muted-foreground">{title}</p>{icon}</div><p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p><p className="mt-1 text-xs text-muted-foreground">{detail}</p></CardContent></Card>; }
+function LineItem({ label, value }: { label: string; value: string }) { return <div className="flex justify-between gap-4 border-b pb-2"><span>{label}</span><strong className="tabular-nums">{value}</strong></div>; }
+function Empty({ children }: { children: React.ReactNode }) { return <div className="grid h-48 place-items-center text-center text-sm text-muted-foreground">{children}</div>; }
+function Breakdown({ title, description, data }: { title: string; description: string; data: { name: string; value: number; count: number }[] }) { return <Card><CardHeader><CardTitle>{title}</CardTitle><CardDescription>{description}</CardDescription></CardHeader><CardContent>{data.length ? <ResponsiveContainer width="100%" height={260}><BarChart data={data} layout="vertical" margin={{ left: 12 }}><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" tickFormatter={(v) => `${Math.round(v / 1000)}k`} /><YAxis type="category" dataKey="name" width={75} /><Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} /><Bar dataKey="value" name="GMV" radius={[0, 4, 4, 0]}>{data.map((row, index) => <Cell key={row.name} fill={chartPalette[index % chartPalette.length]} />)}</Bar></BarChart></ResponsiveContainer> : <Empty>No fulfillment data for this period.</Empty>}</CardContent></Card>; }
+function ContributionChart({ title, data }: { title: string; data: { name: string; value: number }[] }) { const visibleData = data.filter((item) => item.value > 0); return <Card><CardHeader><CardTitle>{title}</CardTitle><CardDescription>Top 10 for the selected filter and period.</CardDescription></CardHeader><CardContent>{visibleData.length ? <ResponsiveContainer width="100%" height={280}><BarChart data={visibleData} layout="vertical" margin={{ left: 12, right: 12 }}><CartesianGrid strokeDasharray="3 3" horizontal={false} /><XAxis type="number" tickFormatter={(value) => `${Math.round(value / 1000)}k`} /><YAxis type="category" dataKey="name" width={110} tick={{ fontSize: 11 }} /><Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} /><Bar dataKey="value" name="PKR" radius={[0, 4, 4, 0]}>{visibleData.map((row, index) => <Cell key={row.name} fill={chartPalette[index % chartPalette.length]} />)}</Bar></BarChart></ResponsiveContainer> : <Empty>No contribution data for this period.</Empty>}</CardContent></Card>; }
+function SimpleTable({ headers, rows }: { headers: string[]; rows: string[][] }) { return <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-sm"><thead><tr className="border-b text-left text-xs text-muted-foreground">{headers.map((header) => <th className="p-2" key={header}>{header}</th>)}</tr></thead><tbody className="divide-y">{rows.map((row, i) => <tr key={`${row[0]}-${i}`}>{row.map((cell, j) => <td key={j} className={`p-2 ${j > 1 ? "tabular-nums" : ""}`}>{cell}</td>)}</tr>)}{rows.length === 0 && <tr><td colSpan={headers.length} className="p-8 text-center text-muted-foreground">No data for this period.</td></tr>}</tbody></table></div>; }
+function FinanceSkeleton() { return <div className="space-y-5"><Skeleton className="h-12 w-72" /><Skeleton className="h-10 w-full" /><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-28" />)}</div><Skeleton className="h-96 w-full" /></div>; }

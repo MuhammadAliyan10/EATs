@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
-import { SuperAdminSectionShell } from "@/app/super-admin/_components/section-shell";
+import { PlatformOrdersClient } from "./_components/platform-orders-client";
 
-export const metadata: Metadata = { title: "Platform Orders" };
+export const metadata: Metadata = {
+  title: "Platform Orders",
+  description: "Search and investigate orders across Eats restaurants.",
+};
 
 export default function PlatformOrdersPage() {
-  return <SuperAdminSectionShell title="Platform Orders" description="Review orders across all restaurants." />;
+  return <PlatformOrdersClient />;
 }
