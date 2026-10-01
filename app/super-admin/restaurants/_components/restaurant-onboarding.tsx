@@ -67,7 +67,7 @@ export function RestaurantOnboarding({ cities }: { cities: string[] }) {
     if (step === 1 && form.features.onlineStore && (form.features.dineIn || form.features.pickup || form.features.delivery) && (Number(form.latitude) === 0 && Number(form.longitude) === 0)) { toast.error("Enter map coordinates for an order-enabled restaurant."); return; }
     if (step < 2) setStep(step + 1);
   }
-  return <div className="mx-auto max-w-5xl space-y-6">
+  return <div className="space-y-6 pb-8">
     <div><Button asChild variant="ghost" size="sm" className="mb-2"><Link href="/super-admin/restaurants"><ArrowLeft className="mr-2 size-4" />All Restaurants</Link></Button><div className="flex flex-wrap items-end justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight">Add Restaurant</h1><p className="mt-1 text-sm text-muted-foreground">Create the tenant, initial admin and platform configuration together.</p></div><Badge variant="outline">Step {step + 1} of 3</Badge></div></div>
     <div className="grid grid-cols-3 gap-2">{sections.map((label, index) => <div key={label} className={`border-b-2 py-2 text-sm ${index === step ? "border-primary font-medium text-foreground" : index < step ? "border-emerald-500 text-muted-foreground" : "border-muted text-muted-foreground"}`}><span className="mr-2 inline-flex size-5 items-center justify-center rounded-full bg-muted text-xs">{index < step ? <Check className="size-3" /> : index + 1}</span>{label}</div>)}</div>
     {step === 0 && <Card><CardHeader><CardTitle>Business identity</CardTitle><CardDescription>Set the public identity and where the restaurant operates.</CardDescription></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">

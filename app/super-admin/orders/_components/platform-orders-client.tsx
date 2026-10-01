@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/utils";
 
@@ -48,13 +49,18 @@ function fulfillmentLabel(value: OrderRow["fulfillment"]): string {
   return value === "dine_in" ? "Dine in" : value === "pickup" ? "Pickup" : "Delivery";
 }
 
-function FilterSelect({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: React.ReactNode }) {
-  return <label className="grid min-w-0 gap-1.5 text-xs font-medium text-muted-foreground">
-    <span>{label}</span>
-    <select value={value} onChange={(event) => onChange(event.target.value)} className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {children}
-    </select>
-  </label>;
+function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[] }) {
+  return <div className="space-y-1.5">
+    <Label className="text-xs text-muted-foreground">{label}</Label>
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className="h-9 w-full bg-background"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  </div>;
 }
 
 export function PlatformOrdersClient() {
@@ -129,29 +135,38 @@ export function PlatformOrdersClient() {
         <div className="space-y-1.5">
           <Label htmlFor="platform-order-search" className="text-xs text-muted-foreground">Search order, customer, phone or restaurant</Label>
           <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input id="platform-order-search" value={searchInput} onChange={(event) => { setSearchInput(event.target.value); setFilters((current) => ({ ...current, page: 1 })); }} placeholder="Order number or at least 2 characters" className="pl-9" />
+            <Input id="platform-order-search" value={searchInput} onChange={(event) => { setSearchInput(event.target.value); setFilters((current) => ({ ...current, page: 1 })); }} placeholder="Order number or at least 2 characters" className="h-9 pl-9" />
           </div>
           {searchInput.length === 1 && <p className="text-[11px] text-muted-foreground">Enter one more character to search.</p>}
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="platform-order-restaurant" className="text-xs text-muted-foreground">Restaurant</Label>
           <div className="relative"><Store className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input id="platform-order-restaurant" value={restaurantInput} onChange={(event) => { setRestaurantInput(event.target.value); setFilters((current) => ({ ...current, page: 1 })); }} placeholder="Filter by restaurant" className="pl-9" />
+            <Input id="platform-order-restaurant" value={restaurantInput} onChange={(event) => { setRestaurantInput(event.target.value); setFilters((current) => ({ ...current, page: 1 })); }} placeholder="Filter by restaurant" className="h-9 pl-9" />
           </div>
           {restaurantInput.length === 1 && <p className="text-[11px] text-muted-foreground">Enter one more character to filter.</p>}
         </div>
-        <FilterSelect label="City" value={filters.city ?? "all"} onChange={(value) => updateFilter("city", value)}>
-          <option value="all">All cities</option>{data?.cities.map((city) => <option key={city.slug} value={city.slug}>{city.name}</option>)}
-        </FilterSelect>
-        <FilterSelect label="Status" value={filters.status ?? "all"} onChange={(value) => updateFilter("status", value as PlatformOrderFilters["status"])}>
-          <option value="all">All statuses</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </FilterSelect>
-        <FilterSelect label="Fulfillment" value={filters.fulfillment ?? "all"} onChange={(value) => updateFilter("fulfillment", value as PlatformOrderFilters["fulfillment"])}>
-          <option value="all">All types</option><option value="delivery">Delivery</option><option value="pickup">Pickup</option><option value="dine_in">Dine in</option>
-        </FilterSelect>
-        <FilterSelect label="Payment" value={filters.payment ?? "all"} onChange={(value) => updateFilter("payment", value as PlatformOrderFilters["payment"])}>
-          <option value="all">All payment states</option><option value="unpaid">Unpaid</option><option value="paid">Paid</option><option value="refunded">Refunded</option><option value="collected_by_rider">Collected by rider</option>
-        </FilterSelect>
+        <FilterSelect label="City" value={filters.city ?? "all"} onChange={(value) => updateFilter("city", value)} options={[
+          { value: "all", label: "All cities" },
+          ...(data?.cities.map((city) => ({ value: city.slug, label: city.name })) ?? [])
+        ]} />
+        <FilterSelect label="Status" value={filters.status ?? "all"} onChange={(value) => updateFilter("status", value as PlatformOrderFilters["status"])} options={[
+          { value: "all", label: "All statuses" },
+          ...Object.entries(statusLabels).map(([value, label]) => ({ value, label }))
+        ]} />
+        <FilterSelect label="Fulfillment" value={filters.fulfillment ?? "all"} onChange={(value) => updateFilter("fulfillment", value as PlatformOrderFilters["fulfillment"])} options={[
+          { value: "all", label: "All types" },
+          { value: "delivery", label: "Delivery" },
+          { value: "pickup", label: "Pickup" },
+          { value: "dine_in", label: "Dine in" }
+        ]} />
+        <FilterSelect label="Payment" value={filters.payment ?? "all"} onChange={(value) => updateFilter("payment", value as PlatformOrderFilters["payment"])} options={[
+          { value: "all", label: "All payment states" },
+          { value: "unpaid", label: "Unpaid" },
+          { value: "paid", label: "Paid" },
+          { value: "refunded", label: "Refunded" },
+          { value: "collected_by_rider", label: "Collected by rider" }
+        ]} />
       </div>
       <div className="flex flex-col gap-3 border-t pt-3 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-wrap items-end gap-3">
@@ -160,9 +175,12 @@ export function PlatformOrdersClient() {
               const today = format(new Date(), "yyyy-MM-dd");
               setFilters((current) => ({ ...current, range: "custom", dateFrom: current.dateFrom ?? today, dateTo: current.dateTo ?? today, page: 1 }));
             } else updateFilter("range", value as PlatformOrderFilters["range"]);
-          }}>
-            <option value="today">Today</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option><option value="custom">Custom · up to 90 days</option>
-          </FilterSelect>
+          }} options={[
+            { value: "today", label: "Today" },
+            { value: "7d", label: "Last 7 days" },
+            { value: "30d", label: "Last 30 days" },
+            { value: "custom", label: "Custom · up to 90 days" }
+          ]} />
           {filters.range === "custom" && <>
             <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">From<Input type="date" value={filters.dateFrom ?? ""} onChange={(event) => updateFilter("dateFrom", event.target.value)} className="h-9" /></label>
             <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">To<Input type="date" value={filters.dateTo ?? ""} onChange={(event) => updateFilter("dateTo", event.target.value)} className="h-9" /></label>
@@ -171,7 +189,7 @@ export function PlatformOrdersClient() {
         </div>
         <div className="flex items-center gap-3">
           {data && <span className="text-xs text-muted-foreground">{data.total.toLocaleString()} orders in selected range</span>}
-          <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>
+          <Button variant="secondary" size="sm" onClick={clearFilters}>Clear filters</Button>
         </div>
       </div>
     </CardContent></Card>

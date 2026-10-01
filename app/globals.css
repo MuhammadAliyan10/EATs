@@ -229,15 +229,15 @@
     overscroll-behavior-y: none;
   }
 
-  /* Cormorant Garamond heading treatment */
+  /* Inter heading treatment */
   h1, h2, h3, h4, h5, h6 {
-    font-family: var(--font-heading), Georgia, "Times New Roman", serif;
-    @apply tracking-tight;
+    font-family: var(--font-heading), system-ui, sans-serif;
+    @apply tracking-tight font-bold;
   }
 
   /* Storefront-specific heading enhancement */
   .font-heading {
-    font-family: var(--font-heading), Georgia, "Times New Roman", serif;
+    font-family: var(--font-heading), system-ui, sans-serif;
   }
 
   .font-signature {

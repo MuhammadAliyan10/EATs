@@ -113,22 +113,26 @@ export function UsersClient({ initialTenantFilter = "all" }: { initialTenantFilt
 
       <Card><CardContent className="space-y-3 p-4">
         {restaurantQuery.isError && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-destructive"><span>Restaurant filters and account creation could not load.</span><Button size="sm" variant="outline" onClick={() => { void restaurantQuery.refetch(); }}>Retry</Button></div>}
-        <div className="relative">
-          <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input className="pl-9" placeholder="Search name, email, phone, or restaurant" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
-        </div>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
-          <FilterSelect value={city} onValueChange={resetPage(setCity)} placeholder="All cities">
-            <SelectItem value="all">All cities</SelectItem>{data?.cities.map((item) => item.slug && <SelectItem key={item.slug} value={item.slug}>{item.name ?? item.slug}</SelectItem>)}
-          </FilterSelect>
-          <FilterSelect value={tenant} onValueChange={resetPage(setTenant)} placeholder="All restaurants">
-            <SelectItem value="all">All restaurants</SelectItem>{restaurants.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-          </FilterSelect>
-          <FilterSelect value={role} onValueChange={(value) => { if (value === "all" || isTenantRole(value)) { setRole(value); setPage(1); } }} placeholder="All roles">
-            <SelectItem value="all">All roles</SelectItem>{roles.map((item) => <SelectItem key={item} value={item}>{roleName[item]}</SelectItem>)}
-          </FilterSelect>
-          <FilterSelect value={status} onValueChange={(value) => { if (value === "all" || value === "active" || value === "disabled") { setStatus(value); setPage(1); } }} placeholder="Any status"><SelectItem value="all">Any status</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="disabled">Disabled</SelectItem></FilterSelect>
-          <FilterSelect value={accountType} onValueChange={(value) => { if (value === "all" || value === "restaurant" || value === "customer") { setAccountType(value); setPage(1); } }} placeholder="All account types"><SelectItem value="all">All account types</SelectItem><SelectItem value="restaurant">Restaurant</SelectItem><SelectItem value="customer">Customer</SelectItem></FilterSelect>
+        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="w-full xl:w-auto shrink-0">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input className="h-9 w-full pl-9 xl:w-[320px]" placeholder="Search name, email, phone, or restaurant" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 xl:justify-end">
+            <FilterSelect value={city} onValueChange={resetPage(setCity)} placeholder="All cities">
+              <SelectItem value="all">All cities</SelectItem>{data?.cities.map((item) => item.slug && <SelectItem key={item.slug} value={item.slug}>{item.name ?? item.slug}</SelectItem>)}
+            </FilterSelect>
+            <FilterSelect value={tenant} onValueChange={resetPage(setTenant)} placeholder="All restaurants">
+              <SelectItem value="all">All restaurants</SelectItem>{restaurants.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
+            </FilterSelect>
+            <FilterSelect value={role} onValueChange={(value) => { if (value === "all" || isTenantRole(value)) { setRole(value); setPage(1); } }} placeholder="All roles">
+              <SelectItem value="all">All roles</SelectItem>{roles.map((item) => <SelectItem key={item} value={item}>{roleName[item]}</SelectItem>)}
+            </FilterSelect>
+            <FilterSelect value={status} onValueChange={(value) => { if (value === "all" || value === "active" || value === "disabled") { setStatus(value); setPage(1); } }} placeholder="Any status"><SelectItem value="all">Any status</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="disabled">Disabled</SelectItem></FilterSelect>
+            <FilterSelect value={accountType} onValueChange={(value) => { if (value === "all" || value === "restaurant" || value === "customer") { setAccountType(value); setPage(1); } }} placeholder="All account types"><SelectItem value="all">All account types</SelectItem><SelectItem value="restaurant">Restaurant</SelectItem><SelectItem value="customer">Customer</SelectItem></FilterSelect>
+          </div>
         </div>
       </CardContent></Card>
 
@@ -174,7 +178,7 @@ function Stat({ label, value, icon }: { label: string; value: string | number; i
 }
 
 function FilterSelect({ value, onValueChange, placeholder, children }: { value: string; onValueChange(value: string): void; placeholder: string; children: React.ReactNode }) {
-  return <Select value={value} onValueChange={onValueChange}><SelectTrigger className="min-w-0"><SelectValue placeholder={placeholder} /></SelectTrigger><SelectContent>{children}</SelectContent></Select>;
+  return <Select value={value} onValueChange={onValueChange}><SelectTrigger className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 min-w-0"><SelectValue placeholder={placeholder} /></SelectTrigger><SelectContent>{children}</SelectContent></Select>;
 }
 
 function UserCard({ user, onManage }: { user: GlobalUser; onManage(): void }) {
@@ -211,14 +215,19 @@ function CreateAdminDialog({ open, restaurants, onOpenChange, onCreated }: { ope
   const [values, setValues] = useState<CreateAdminUserInput>({ name: "", email: "", phone: "", password: "", restaurantId: "", role: "admin" });
   const mutation = useMutation({ mutationFn: createAdminUser, onSuccess: async () => { toast.success("Restaurant account created."); setValues({ name: "", email: "", phone: "", password: "", restaurantId: "", role: "admin" }); onOpenChange(false); await onCreated(); }, onError: (error) => toast.error(error instanceof Error ? error.message : "Could not create account.") });
   const update = <K extends keyof CreateAdminUserInput>(key: K, value: CreateAdminUserInput[K]) => setValues((current) => ({ ...current, [key]: value }));
-  return <Dialog open={open} onOpenChange={(next) => { if (!mutation.isPending) onOpenChange(next); }}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Add restaurant admin or manager</DialogTitle><DialogDescription>Creates a new account using the existing password login system. If this person already has an Eats account, manage and transfer that account instead of creating a duplicate.</DialogDescription></DialogHeader><div className="space-y-3">
-    <Field label="Full name"><Input autoComplete="name" value={values.name} onChange={(event) => update("name", event.target.value)} /></Field>
-    <Field label="Email"><Input type="email" autoComplete="email" value={values.email} onChange={(event) => update("email", event.target.value)} /></Field>
-    <Field label="Phone"><Input autoComplete="tel" value={values.phone} onChange={(event) => update("phone", event.target.value)} /></Field>
-    <Field label="Restaurant"><Select value={values.restaurantId} onValueChange={(value) => update("restaurantId", value)}><SelectTrigger><SelectValue placeholder="Select an active restaurant" /></SelectTrigger><SelectContent>{restaurants.filter((item) => item.isActive).map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {item.citySlug}</SelectItem>)}</SelectContent></Select></Field>
-    <Field label="Role"><Select value={values.role} onValueChange={(value) => { if (value === "admin" || value === "manager") update("role", value); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="admin">Restaurant admin</SelectItem><SelectItem value="manager">Manager</SelectItem></SelectContent></Select></Field>
-    <Field label="Initial password"><Input type="password" autoComplete="new-password" minLength={12} value={values.password} onChange={(event) => update("password", event.target.value)} /><p className="text-xs text-muted-foreground">Minimum 12 characters. Passwords are hashed before storage and are never readable afterward; share the initial credential securely.</p></Field>
-    </div><DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={mutation.isPending || values.name.trim().length < 2 || !values.email.includes("@") || values.phone.trim().length < 7 || values.password.length < 12 || !values.restaurantId} onClick={() => mutation.mutate(values)}>{mutation.isPending && <Loader2 className="size-4 animate-spin" />}Create account</Button></DialogFooter></DialogContent></Dialog>;
+  return <Dialog open={open} onOpenChange={(next) => { if (!mutation.isPending) onOpenChange(next); }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>Add restaurant admin or manager</DialogTitle><DialogDescription>Creates a new account using the existing password login system. If this person already has an Eats account, manage and transfer that account instead of creating a duplicate.</DialogDescription></DialogHeader>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <Field label="Full name"><Input autoComplete="name" value={values.name} onChange={(event) => update("name", event.target.value)} /></Field>
+      <Field label="Phone"><Input autoComplete="tel" value={values.phone} onChange={(event) => update("phone", event.target.value)} /></Field>
+      <Field label="Email"><Input type="email" autoComplete="email" value={values.email} onChange={(event) => update("email", event.target.value)} /></Field>
+      <Field label="Initial password"><Input type="password" autoComplete="new-password" minLength={12} value={values.password} onChange={(event) => update("password", event.target.value)} /></Field>
+      <Field label="Role"><Select value={values.role} onValueChange={(value) => { if (value === "admin" || value === "manager") update("role", value); }}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="admin">Restaurant admin</SelectItem><SelectItem value="manager">Manager</SelectItem></SelectContent></Select></Field>
+      <Field label="Restaurant"><Select value={values.restaurantId} onValueChange={(value) => update("restaurantId", value)}><SelectTrigger><SelectValue placeholder="Select an active restaurant" /></SelectTrigger><SelectContent>{restaurants.filter((item) => item.isActive).map((item) => <SelectItem key={item.id} value={item.id}>{item.name} · {item.citySlug}</SelectItem>)}</SelectContent></Select></Field>
+      <div className="col-span-1 sm:col-span-2">
+        <p className="text-xs text-muted-foreground">Minimum 12 characters. Passwords are hashed before storage and are never readable afterward; share the initial credential securely.</p>
+      </div>
+    </div>
+    <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => onOpenChange(false)}>Cancel</Button><Button disabled={mutation.isPending || values.name.trim().length < 2 || !values.email.includes("@") || values.phone.trim().length < 7 || values.password.length < 12 || !values.restaurantId} onClick={() => mutation.mutate(values)}>{mutation.isPending && <Loader2 className="size-4 animate-spin" />}Create account</Button></DialogFooter></DialogContent></Dialog>;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) { return <div className="space-y-1.5"><Label>{label}</Label>{children}</div>; }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, CheckCircle2, CircleAlert, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, CheckCircle2, CircleAlert, Search, ShieldCheck, ShieldX, TriangleAlert, Moon } from "lucide-react";
 import { toast } from "sonner";
 import { getLaunchReadinessDirectory, toggleRestaurantStatus } from "@/server/actions/super-admin/restaurants";
 import { PageHeader } from "@/components/shared/page-header";
@@ -33,13 +33,33 @@ export function LaunchReadinessClient() {
   return <div className="space-y-5">
     <PageHeader heading="Launch Readiness" description="Review restaurant setup, resolve launch blockers, and activate tenants confidently." />
     {query.isError ? <p role="alert" className="rounded-md border border-destructive/40 p-3 text-sm text-destructive">Readiness data could not be loaded. Refresh to retry; no tenant is assumed ready.</p> : null}
-    <div className="grid grid-cols-2 gap-2 md:grid-cols-4">{([["Ready", data?.summary.ready, "text-emerald-700"], ["Blocked", data?.summary.blocked, "text-red-700"], ["Warnings", data?.summary.warnings, "text-amber-700"], ["Draft / inactive", data?.summary.inactive, "text-muted-foreground"]] as const).map(([label, value, color]) => <div key={label} className="flex items-center justify-between gap-2 rounded-md border bg-card px-3 py-2.5"><span className="text-xs text-muted-foreground">{label}</span>{value === undefined ? <Skeleton className="h-5 w-8" /> : <strong className={`text-base tabular-nums ${color}`}>{value}</strong>}</div>)}</div>
-    <div className="grid gap-2 rounded-lg border bg-card p-3 md:grid-cols-[minmax(180px,1fr)_repeat(4,minmax(130px,170px))]">
-      <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" aria-label="Search restaurants" placeholder="Search restaurant…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
-      <Select value={city} onValueChange={(v) => setFilter(setCity, v)}><SelectTrigger><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{(data?.cities ?? []).map((value) => <SelectItem key={value} value={value}>{cityName(value)}</SelectItem>)}</SelectContent></Select>
-      <Select value={model} onValueChange={(v) => setFilter(setModel, v)}><SelectTrigger><SelectValue placeholder="All models" /></SelectTrigger><SelectContent><SelectItem value="all">All types</SelectItem><SelectItem value="listing">Listing only</SelectItem><SelectItem value="digital">Digital</SelectItem><SelectItem value="commerce">Full commerce</SelectItem></SelectContent></Select>
-      <Select value={readiness} onValueChange={(v) => { setReadiness(v as ReadinessFilter); setPage(1); }}><SelectTrigger><SelectValue placeholder="All readiness" /></SelectTrigger><SelectContent><SelectItem value="all">All readiness</SelectItem><SelectItem value="ready">Ready</SelectItem><SelectItem value="blocked">Blocked</SelectItem><SelectItem value="warning">Warnings</SelectItem></SelectContent></Select>
-      <Select value={active} onValueChange={(v) => setFilter(setActive, v)}><SelectTrigger><SelectValue placeholder="Any status" /></SelectTrigger><SelectContent><SelectItem value="all">Active & inactive</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="inactive">Draft / inactive</SelectItem></SelectContent></Select>
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      {([
+        ["Ready", data?.summary.ready, "border-emerald-200 bg-emerald-50 text-emerald-800", ShieldCheck, "text-emerald-600"],
+        ["Blocked", data?.summary.blocked, "border-red-200 bg-red-50 text-red-800", ShieldX, "text-red-600"],
+        ["Warnings", data?.summary.warnings, "border-amber-200 bg-amber-50 text-amber-900", TriangleAlert, "text-amber-600"],
+        ["Draft / inactive", data?.summary.inactive, "border-zinc-200 bg-zinc-50 text-zinc-700", Moon, "text-zinc-500"]
+      ] as const).map(([label, value, style, Icon, iconColor]) => (
+        <div key={label} className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2.5 ${style}`}>
+          <div className="flex items-center gap-2">
+            <Icon className={`size-4 ${iconColor}`} />
+            <span className="text-sm font-medium">{label}</span>
+          </div>
+          {value === undefined ? <Skeleton className="h-5 w-8" /> : <strong className="text-base font-bold tabular-nums">{value}</strong>}
+        </div>
+      ))}
+    </div>
+    <div className="flex flex-col gap-3 rounded-lg border bg-card p-3 md:flex-row md:items-center md:justify-between">
+      <div className="relative w-full md:max-w-[280px]">
+        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input className="pl-9" aria-label="Search restaurants" placeholder="Search restaurant…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 md:gap-3">
+        <Select value={city} onValueChange={(v) => setFilter(setCity, v)}><SelectTrigger className="w-[140px]"><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{(data?.cities ?? []).map((value) => <SelectItem key={value} value={value}>{cityName(value)}</SelectItem>)}</SelectContent></Select>
+        <Select value={model} onValueChange={(v) => setFilter(setModel, v)}><SelectTrigger className="w-[140px]"><SelectValue placeholder="All models" /></SelectTrigger><SelectContent><SelectItem value="all">All types</SelectItem><SelectItem value="listing">Listing only</SelectItem><SelectItem value="digital">Digital</SelectItem><SelectItem value="commerce">Full commerce</SelectItem></SelectContent></Select>
+        <Select value={readiness} onValueChange={(v) => { setReadiness(v as ReadinessFilter); setPage(1); }}><SelectTrigger className="w-[140px]"><SelectValue placeholder="All readiness" /></SelectTrigger><SelectContent><SelectItem value="all">All readiness</SelectItem><SelectItem value="ready">Ready</SelectItem><SelectItem value="blocked">Blocked</SelectItem><SelectItem value="warning">Warnings</SelectItem></SelectContent></Select>
+        <Select value={active} onValueChange={(v) => setFilter(setActive, v)}><SelectTrigger className="w-[150px]"><SelectValue placeholder="Any status" /></SelectTrigger><SelectContent><SelectItem value="all">Active & inactive</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="inactive">Draft / inactive</SelectItem></SelectContent></Select>
+      </div>
     </div>
     <div className="overflow-hidden rounded-lg border bg-card">
       <div className="flex items-center justify-between border-b px-4 py-3"><h2 className="text-sm font-semibold">Restaurant launch queue</h2><span className="text-xs text-muted-foreground">{data ? `${data.total} restaurants` : "Loading…"}</span></div>
@@ -49,7 +69,7 @@ export function LaunchReadinessClient() {
           <TableCell><Badge variant="secondary" className="capitalize">{row.readiness.model}</Badge><div className="mt-1 max-w-48 text-xs text-muted-foreground">{capabilities(row.features).join(" · ") || "No capabilities"}</div></TableCell>
           <TableCell><ReadinessBadge status={row.readiness.status} active={row.isActive} /></TableCell><TableCell><span className="text-red-700">{row.readiness.blockers.length} blockers</span><span className="mx-1 text-muted-foreground">·</span><span className="text-amber-700">{row.readiness.warnings.length} warnings</span><div className="max-w-56 truncate text-xs text-muted-foreground">{row.readiness.blockers[0]?.title ?? row.readiness.warnings[0]?.title ?? "No actions required"}</div></TableCell>
           <TableCell><Badge variant={row.isActive ? "default" : "outline"} className={row.isActive ? "bg-emerald-700 text-white" : ""}>{row.isActive ? "Active" : "Draft / inactive"}</Badge></TableCell><TableCell className="whitespace-nowrap text-xs text-muted-foreground">{new Date(row.lastUpdatedAt).toLocaleDateString()}</TableCell>
-          <TableCell><div className="flex justify-end gap-1"><Button asChild size="sm" variant="outline"><Link href={`/super-admin/restaurants/${row.id}/readiness`}>Review</Link></Button>{row.isActive ? <Button size="sm" variant="ghost" onClick={() => setPending({ id: row.id, name: row.name, activating: false, blockers: [] })}>Pause</Button> : <Button size="sm" disabled={row.readiness.status === "blocked"} onClick={() => setPending({ id: row.id, name: row.name, activating: true, blockers: row.readiness.blockers.map((item) => item.description) })}>Activate</Button>}</div></TableCell>
+          <TableCell><div className="flex justify-end gap-1"><Button asChild size="sm" variant="outline"><Link href={`/super-admin/restaurants/${row.id}/readiness`}>Review</Link></Button>{row.isActive ? <Button size="sm" className="bg-amber-100 text-amber-800 hover:bg-amber-200" onClick={() => setPending({ id: row.id, name: row.name, activating: false, blockers: [] })}>Pause</Button> : <Button size="sm" disabled={row.readiness.status === "blocked"} onClick={() => setPending({ id: row.id, name: row.name, activating: true, blockers: row.readiness.blockers.map((item) => item.description) })}>Activate</Button>}</div></TableCell>
         </TableRow>)}</TableBody></Table></div>
         <div className="divide-y md:hidden">{data.items.map((row) => <article key={row.id} className="space-y-2 p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate font-semibold">{row.name}</div><div className="truncate text-xs text-muted-foreground">{cityName(row.citySlug)} · {row.slug}</div></div><ReadinessBadge status={row.readiness.status} active={row.isActive} /></div><div className="flex flex-wrap gap-1"><Badge variant="secondary" className="capitalize">{row.readiness.model}</Badge>{capabilities(row.features).map((cap) => <Badge key={cap} variant="outline">{cap}</Badge>)}</div><div className="text-xs"><span className="text-red-700">{row.readiness.blockers.length} blockers</span> · <span className="text-amber-700">{row.readiness.warnings.length} warnings</span>{(row.readiness.blockers[0] ?? row.readiness.warnings[0]) && <p className="mt-1 text-muted-foreground">{(row.readiness.blockers[0] ?? row.readiness.warnings[0]).description}</p>}</div><div className="flex justify-end gap-2"><Button asChild size="sm" variant="outline"><Link href={`/super-admin/restaurants/${row.id}/readiness`}>Review</Link></Button>{!row.isActive && <Button size="sm" disabled={row.readiness.status === "blocked"} onClick={() => setPending({ id: row.id, name: row.name, activating: true, blockers: row.readiness.blockers.map((item) => item.description) })}>Activate</Button>}</div></article>)}</div>
         <div className="flex items-center justify-between border-t px-3 py-2"><span className="text-xs text-muted-foreground">Page {data.page} of {Math.max(1, data.pageCount)}</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}><ArrowLeft className="mr-1 size-4" />Previous</Button><Button size="sm" variant="outline" disabled={page >= data.pageCount} onClick={() => setPage(page + 1)}>Next<ArrowRight className="ml-1 size-4" /></Button></div></div>

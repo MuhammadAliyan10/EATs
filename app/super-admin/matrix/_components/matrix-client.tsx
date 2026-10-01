@@ -12,6 +12,7 @@ import { formatCurrency } from "@/lib/utils";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowDownRight, ArrowUpRight, Banknote, Building2, MapPin, ShoppingBag, Store } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 
@@ -39,12 +40,12 @@ function updateUrl(days: Range, city: string, tab: Tab) {
   window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params.toString()}` : ""}`);
 }
 
-function Kpi({ title, value, comparison, hint, icon: Icon, tone }: { title: string; value: string; comparison?: number | null; hint: string; icon: typeof Store; tone: string }) {
+function Kpi({ title, value, comparison, hint, icon: Icon, tone, className }: { title: string; value: string; comparison?: number | null; hint: string; icon: typeof Store; tone: string; className?: string }) {
   const flat = comparison === null || comparison === undefined || Math.abs(comparison) < 0.05;
   const DeltaIcon = comparison !== null && comparison !== undefined && comparison < 0 ? ArrowDownRight : ArrowUpRight;
-  return <Card className="border-border/70 shadow-sm"><CardContent className="p-4 sm:p-5">
-    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-sm text-muted-foreground">{title}</p><p className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums">{value}</p></div><span className={cn("rounded-lg p-2.5", tone)}><Icon className="size-5" /></span></div>
-    <p className="mt-3 flex min-h-5 items-center gap-1.5 text-xs text-muted-foreground">{comparison === undefined ? null : comparison === null ? <span className="font-medium text-blue-700">New this period</span> : flat ? <span>About the same</span> : <span className={cn("inline-flex items-center gap-0.5 font-semibold", comparison > 0 ? "text-emerald-700" : "text-rose-700")}><DeltaIcon className="size-3.5" />{Math.abs(comparison).toFixed(1)}%</span>}<span>{hint}</span></p>
+  return <Card className={cn("border-border/70 shadow-sm", className)}><CardContent className="p-4 sm:p-5">
+    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-sm font-medium text-muted-foreground">{title}</p><p className="mt-2 truncate text-2xl font-semibold tracking-tight tabular-nums">{value}</p></div><span className={cn("rounded-lg p-2.5", tone)}><Icon className="size-5" /></span></div>
+    <div className="mt-3 flex min-h-5 items-center gap-1.5 text-xs text-muted-foreground">{comparison === undefined ? null : comparison === null ? <span className="font-medium text-blue-700">New this period</span> : flat ? <span>About the same</span> : <span className={cn("inline-flex items-center gap-0.5 font-semibold", comparison > 0 ? "text-emerald-700" : "text-rose-700")}><DeltaIcon className="size-3.5" />{Math.abs(comparison).toFixed(1)}%</span>}<span>{hint}</span></div>
   </CardContent></Card>;
 }
 
@@ -84,21 +85,28 @@ export function MatrixClient({ initialRange, initialCity, initialTab }: { initia
         <div className="flex max-w-full overflow-x-auto rounded-lg border bg-card p-1" aria-label="Reporting period">
           {RANGE_OPTIONS.map((days) => <Button key={days} type="button" variant={range === days ? "default" : "ghost"} size="sm" className="shrink-0" onClick={() => onRange(days)} aria-pressed={range === days}>{days === 365 ? "12 months" : `${days} days`}</Button>)}
         </div>
-        <label className="sr-only" htmlFor="matrix-city">City</label>
-        <select id="matrix-city" value={city} onChange={(event) => onCity(event.target.value)} className="h-9 max-w-44 rounded-md border bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          {cityOptions.map((item) => <option key={item} value={item}>{item === "all" ? "All cities" : item.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase())}</option>)}
-        </select>
+        <Select value={city} onValueChange={onCity}>
+          <SelectTrigger id="matrix-city" className="h-9 w-[180px] rounded-md bg-background px-3">
+            <SelectValue placeholder="Select a city" />
+          </SelectTrigger>
+          <SelectContent>
+            {cityOptions.map((item) => (
+              <SelectItem key={item} value={item}>
+                {item === "all" ? "All cities" : item.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase())}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <RefreshButton queryKey={["super-admin", "platform-analytics"]} />
       </div>
     </div>
 
-    <section aria-label="Strategic platform metrics" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-      <Kpi title="Eligible orders" value={data.kpis.orders.toLocaleString()} comparison={data.kpis.ordersChange} hint={`vs previous ${selectedDays}`} icon={ShoppingBag} tone="bg-orange-100 text-orange-700" />
+    <section aria-label="Strategic platform metrics" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
       <Kpi title="Platform revenue" value={formatCurrency(data.kpis.platformRevenue)} comparison={data.kpis.platformRevenueChange} hint="ledger income · vs prior period" icon={Banknote} tone="bg-emerald-100 text-emerald-700" />
-      <Kpi title="Active restaurants" value={data.kpis.activeRestaurants.toLocaleString()} hint="current active snapshot" icon={Store} tone="bg-blue-100 text-blue-700" />
+      <Kpi title="Eligible orders" value={data.kpis.orders.toLocaleString()} comparison={data.kpis.ordersChange} hint={`vs previous ${selectedDays}`} icon={ShoppingBag} tone="bg-orange-100 text-orange-700" />
       <Kpi title="Average order value" value={formatCurrency(data.kpis.averageOrderValue)} comparison={data.kpis.averageOrderValueChange} hint="eligible GMV ÷ eligible orders" icon={Banknote} tone="bg-violet-100 text-violet-700" />
+      <Kpi title="Active restaurants" value={data.kpis.activeRestaurants.toLocaleString()} hint="current active snapshot" icon={Store} tone="bg-blue-100 text-blue-700" />
       <Kpi title="Active cities" value={data.kpis.activeCities.toLocaleString()} hint="cities with active restaurants" icon={MapPin} tone="bg-amber-100 text-amber-700" />
-      <Kpi title="Order growth" value={data.kpis.ordersChange === null ? "New" : `${data.kpis.ordersChange > 0 ? "+" : ""}${data.kpis.ordersChange.toFixed(1)}%`} hint={`vs previous ${selectedDays}`} icon={Building2} tone="bg-cyan-100 text-cyan-700" />
     </section>
     <p className="-mt-4 text-xs text-muted-foreground">Eligible orders exclude cancelled and rejected orders. Platform revenue is tenant-ledger debits, shown as positive income. Active restaurant and city counts are current snapshots.</p>
 

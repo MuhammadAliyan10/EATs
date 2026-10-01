@@ -138,7 +138,7 @@ function GroupNavItem({ group, pathname }: { group: NavGroup; pathname: string }
           <group.icon className={`size-4 shrink-0 ${active ? "text-primary" : ""}`} />
           <span className="truncate">{group.title}</span>
         </span>
-        <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-90" : ""}`} />
+        <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform group-data-[collapsible=icon]:hidden ${isOpen ? "rotate-90" : ""}`} />
       </SidebarMenuButton>
       {isOpen && (
         <SidebarMenuSub className="mt-1">

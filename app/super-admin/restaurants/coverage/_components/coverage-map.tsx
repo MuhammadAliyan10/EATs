@@ -104,7 +104,7 @@ function CoverageMarkers({ restaurants, selectedId, onSelect, radiusRestaurant }
                 restaurant.capabilities.dineIn && "Dine-in",
               ].filter(Boolean).join(" · ") || "No ordering capability"}</div>
               <div className="text-xs text-slate-600">{restaurant.address?.trim() || "Address not provided"}</div>
-              <div className="flex gap-2 pt-1"><Button asChild size="sm"><Link href={`/super-admin/restaurants/${restaurant.id}?tab=profile`}>Manage</Link></Button>{restaurant.readinessStatus === "blocked" && <Button asChild size="sm" variant="outline"><Link href={`/super-admin/restaurants/${restaurant.id}/readiness`}>Readiness</Link></Button>}</div>
+              <div className="flex gap-2 pt-1"><Button asChild size="sm" className="!text-white"><Link href={`/super-admin/restaurants/${restaurant.id}?tab=profile`}>Manage</Link></Button>{restaurant.readinessStatus === "blocked" && <Button asChild size="sm" variant="outline"><Link href={`/super-admin/restaurants/${restaurant.id}/readiness`}>Readiness</Link></Button>}</div>
             </div>
           </Popup>
         </Marker>;

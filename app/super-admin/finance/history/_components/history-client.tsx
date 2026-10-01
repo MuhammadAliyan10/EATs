@@ -32,13 +32,17 @@ export function HistoryClient() {
   if ((source === "events" && query.isLoading) || (source === "tenant-ledger" && ledgerQuery.isLoading)) return <HistorySkeleton />;
   return <div className="space-y-5">
     <PageHeader heading="Financial event history" description="Immutable register payments, refunds, and adjustments recorded by restaurants. Tenant balance ledger entries are a separate legacy record." />
-    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-7">
-      <div className="relative sm:col-span-2"><Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /><Input className="h-10 pl-9" placeholder="Search reference, order, restaurant…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /></div>
-      <Select value={city || "all"} onValueChange={(value) => { setCity(value === "all" ? "" : value); setPage(1); }}><SelectTrigger aria-label="City" className="h-10 data-[size=default]:h-10 w-full px-3 pr-3 text-sm"><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{data?.cities.map((item) => <SelectItem key={item.slug} value={item.slug}>{item.name}</SelectItem>)}</SelectContent></Select>
-      {source === "events" && <><Select value={type} onValueChange={(value) => { setType(value); setPage(1); }}><SelectTrigger aria-label="Event type" className="h-10 data-[size=default]:h-10 w-full px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All event types</SelectItem><SelectItem value="payment">Payments</SelectItem><SelectItem value="refund">Refunds</SelectItem><SelectItem value="adjustment">Adjustments</SelectItem></SelectContent></Select>
-      <Select value={method} onValueChange={(value) => { setMethod(value); setPage(1); }}><SelectTrigger aria-label="Payment method" className="h-10 data-[size=default]:h-10 w-full px-3 pr-3 text-sm"><SelectValue placeholder="All methods" /></SelectTrigger><SelectContent><SelectItem value="all">All methods</SelectItem>{["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"].map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></>}
-      <DateFilter label="From date" value={from} onChange={(value) => { setFrom(value); setPage(1); }} />
-      <DateFilter label="To date" value={to} onChange={(value) => { setTo(value); setPage(1); }} />
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="w-full sm:w-auto shrink-0">
+        <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input className="h-9 w-full pl-9 sm:w-[260px]" placeholder="Search reference, order, restaurant…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} /></div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+        <Select value={city || "all"} onValueChange={(value) => { setCity(value === "all" ? "" : value); setPage(1); }}><SelectTrigger aria-label="City" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{data?.cities.map((item) => <SelectItem key={item.slug} value={item.slug}>{item.name}</SelectItem>)}</SelectContent></Select>
+        {source === "events" && <><Select value={type} onValueChange={(value) => { setType(value); setPage(1); }}><SelectTrigger aria-label="Event type" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All event types</SelectItem><SelectItem value="payment">Payments</SelectItem><SelectItem value="refund">Refunds</SelectItem><SelectItem value="adjustment">Adjustments</SelectItem></SelectContent></Select>
+        <Select value={method} onValueChange={(value) => { setMethod(value); setPage(1); }}><SelectTrigger aria-label="Payment method" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue placeholder="All methods" /></SelectTrigger><SelectContent><SelectItem value="all">All methods</SelectItem>{["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"].map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></>}
+        <DateFilter label="From date" value={from} onChange={(value) => { setFrom(value); setPage(1); }} />
+        <DateFilter label="To date" value={to} onChange={(value) => { setTo(value); setPage(1); }} />
+      </div>
     </div>
     <Tabs value={source} onValueChange={(value) => { setSource(value as "events" | "tenant-ledger"); setPage(1); }}><TabsList><TabsTrigger value="events">Register events</TabsTrigger><TabsTrigger value="tenant-ledger">Platform fee / balance ledger</TabsTrigger></TabsList><p className="text-xs text-muted-foreground">Money in/out below describes the restaurant register direction. Fee ledger entries show tenant balance debit/credit instead of cash direction.</p>
     <TabsContent value="events">{query.isError ? <Card><CardContent className="p-8 text-center"><p className="font-medium">Unable to load financial history.</p><Button className="mt-3" variant="outline" onClick={() => void query.refetch()}>Retry</Button></CardContent></Card> : <Card><CardContent className="p-0">
@@ -65,7 +69,7 @@ function HistorySkeleton() { return <div className="space-y-5"><Skeleton classNa
 
 function DateFilter({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
   const selected = value ? parseISO(value) : undefined;
-  return <Popover><PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-10 data-[size=default]:h-10 w-full justify-between gap-2 px-3 text-sm font-normal">
+  return <Popover><PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-9 data-[size=default]:h-9 w-full sm:w-auto justify-between gap-2 px-3 text-sm font-normal">
     <span className="truncate">{selected ? format(selected, "dd/MM/yyyy") : label}</span><CalendarDays className="size-4 shrink-0 text-muted-foreground" />
   </Button></PopoverTrigger><PopoverContent align="start" className="w-auto p-0"><Calendar mode="single" selected={selected} onSelect={(date) => onChange(date ? format(date, "yyyy-MM-dd") : "")} /></PopoverContent></Popover>;
 }

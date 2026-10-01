@@ -106,13 +106,12 @@ export function DashboardClient({ initialData }: { initialData: SuperAdminOvervi
         </div>
       )}
 
-      <section aria-label="Platform key metrics" className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-6">
+      <section aria-label="Platform key metrics" className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-5">
         <KpiCard title="Active restaurants" value={String(kpis.activeRestaurants)} context={`${kpis.totalRestaurants} total restaurants`} icon={Store} accent="border-l-emerald-500" href="/super-admin/restaurants" />
         <KpiCard title="Orders today" value={String(kpis.ordersToday)} context={`${kpis.ordersYesterday} yesterday · PKT`} icon={ShoppingBag} accent="border-l-orange-500" href="/super-admin/orders" />
         <KpiCard title="Platform revenue" value={formatCurrency(kpis.platformRevenue30d)} context="Earned in the last 30 days" icon={CircleDollarSign} accent="border-l-emerald-600" href="/super-admin/finance" />
         <KpiCard title="Active cities" value={String(kpis.activeCities)} context="Cities with active restaurants" icon={MapPin} accent="border-l-sky-500" href="/super-admin/restaurants/cities" />
         <KpiCard title="Launch issues" value={String(kpis.launchIssues)} context="Active restaurants needing setup" icon={AlertTriangle} accent="border-l-amber-500" href="/super-admin/restaurants/launch-readiness" />
-        <KpiCard title="Failed messages" value={String(kpis.failedMessages)} context="Outbound messages needing review" icon={MessageCircleWarning} accent="border-l-rose-500" href="/super-admin/operations/failed-message-delivery" />
       </section>
 
       <section className="grid min-w-0 gap-4 lg:grid-cols-5">
