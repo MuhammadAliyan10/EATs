@@ -7,6 +7,7 @@ import { eq, and, sql, count, asc } from "drizzle-orm";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
+import { randomUUID } from "node:crypto";
 import { restaurantFeaturesSchema, type RestaurantFeatures } from "@/lib/restaurant-features";
 import { businessHoursSchema } from "@/lib/store-hours";
 import { normalizeRestaurantKeywords, socialLinksSchema } from "@/lib/validations/restaurant-profile";
@@ -15,6 +16,8 @@ import { evaluateRestaurantReadiness, loadPlatformRestaurantReadiness, type Read
 const restaurantKeywordsSchema = z.array(z.string().trim().min(1).max(40)).max(5)
   .transform(normalizeRestaurantKeywords)
   .pipe(z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(40)).max(5));
+const requiredPakistaniPhone = z.string().trim().regex(/^03\d{9}$/, "Enter exactly 11 digits starting with 03, e.g. 03026767428.");
+const optionalPakistaniPhone = z.string().trim().max(11).refine((value) => !value || /^03\d{9}$/.test(value), "Enter exactly 11 digits starting with 03, e.g. 03026767428.");
 
 async function checkGodMode() {
   const session = await getSession();
@@ -130,15 +133,16 @@ export async function getRestaurantCities() {
 const onboardingInput = z.object({
   name: z.string().trim().min(2).max(120), slug: z.string().trim().min(2).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), citySlug: z.string().trim().min(2).max(80), socialLinks: socialLinksSchema.default({}),
   model: z.enum(["listing", "digital", "commerce"]), isActive: z.boolean(), headline: z.string().trim().max(160).default(""), description: z.string().trim().max(2000).default(""), location: z.string().trim().max(300).default(""),
-  latitude: z.coerce.number().min(-90).max(90).default(0), longitude: z.coerce.number().min(-180).max(180).default(0), contactName: z.string().trim().max(120).default(""), contactPhone: z.string().trim().max(20).default(""), phoneNumber: z.string().trim().max(20).default(""), contactEmail: z.union([z.string().trim().email().max(255), z.literal("")]).default(""), logoUrl: z.string().url().or(z.literal("")).default(""), bannerUrl: z.string().url().or(z.literal("")).default(""), discoveryKeywords: restaurantKeywordsSchema.default([]),
+  latitude: z.coerce.number().min(-90).max(90).default(0), longitude: z.coerce.number().min(-180).max(180).default(0), contactName: z.string().trim().max(120).default(""), contactPhone: requiredPakistaniPhone, phoneNumber: optionalPakistaniPhone.default(""), contactEmail: z.union([z.string().trim().email().max(255), z.literal("")]).default(""), logoUrl: z.string().url().or(z.literal("")).default(""), bannerUrl: z.string().url().or(z.literal("")).default(""), discoveryKeywords: restaurantKeywordsSchema.default([]),
   subscriptionTier: z.enum(["starter", "pro", "enterprise"]), commissionRate: z.coerce.number().min(0).max(100), fixedFeePerOrder: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryFee: z.coerce.number().int().min(0).max(100_000_000), extraFeePerKm: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryDistanceKm: z.coerce.number().min(0).max(500), maxDeliveryRadiusKm: z.coerce.number().min(0).max(500),
   features: restaurantFeaturesSchema, businessHours: businessHoursSchema, paymentOptions: z.object({ cashOnDelivery: z.boolean(), jazzCash: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80) }), easyPaisa: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80) }), bankTransfer: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80), bankName: z.string().max(120), iban: z.string().max(80) }) }),
-  adminName: z.string().trim().min(2).max(120), adminEmail: z.string().trim().email().max(255), adminPhone: z.string().trim().min(7).max(20), adminPassword: z.string().min(12).max(200),
+  adminName: z.string().trim().min(2).max(120), adminEmail: z.string().trim().email().max(255), adminPhone: requiredPakistaniPhone, adminPassword: z.string().min(12).max(200),
 });
 
 export async function createManagedRestaurant(input: z.input<typeof onboardingInput>) {
   const actor = await checkGodMode();
   const parsed = onboardingInput.parse(input);
+  const restaurantId = randomUUID();
   const city = await db.query.cities.findFirst({ where: and(eq(cities.slug, parsed.citySlug), eq(cities.isActive, true)), columns: { slug: true } });
   if (!city) throw new Error("Choose an active city configured on the platform.");
   if (!parsed.features.onlineStore && (parsed.features.delivery || parsed.features.pickup || parsed.features.dineIn || parsed.features.qr)) throw new Error("Ordering features require the online storefront.");
@@ -153,6 +157,8 @@ export async function createManagedRestaurant(input: z.input<typeof onboardingIn
     db.query.users.findFirst({ where: eq(users.phone, parsed.adminPhone), columns: { id: true } }),
     db.query.users.findFirst({ where: eq(users.email, parsed.adminEmail), columns: { id: true } }),
   ]);
+  const reservedRestaurantId = await db.query.restaurants.findFirst({ where: eq(restaurants.id, restaurantId), columns: { id: true } });
+  if (reservedRestaurantId) throw new Error("This restaurant setup has expired. Reload the form and try again.");
   if (duplicateSlug) throw new Error("This restaurant URL slug is already in use.");
   if (duplicatePhone) throw new Error("This phone number is already linked to an Eats account.");
   if (duplicateEmail) throw new Error("This email is already linked to an Eats account.");
@@ -160,7 +166,7 @@ export async function createManagedRestaurant(input: z.input<typeof onboardingIn
     const [city] = await tx.select({ slug: cities.slug, isActive: cities.isActive }).from(cities).where(eq(cities.slug, parsed.citySlug)).for("share").limit(1);
     if (!city?.isActive) throw new Error("Choose an active city before creating a restaurant.");
     const [restaurant] = await tx.insert(restaurants).values({
-      name: parsed.name, slug: parsed.slug, citySlug: parsed.citySlug, isActive: parsed.isActive,
+      id: restaurantId, name: parsed.name, slug: parsed.slug, citySlug: parsed.citySlug, isActive: parsed.isActive,
       latitude: String(parsed.latitude), longitude: String(parsed.longitude), contactName: parsed.contactName || null, contactPhone: parsed.contactPhone || null, phoneNumber: parsed.phoneNumber || parsed.contactPhone || null, contactEmail: parsed.contactEmail || null,
       headline: parsed.headline || null, description: parsed.description || null, location: parsed.location || null, logoUrl: parsed.logoUrl || null, bannerUrl: parsed.bannerUrl || null, discoveryKeywords: parsed.discoveryKeywords, socialLinks: parsed.socialLinks,
       subscriptionTier: parsed.subscriptionTier, commissionRate: String(parsed.commissionRate), fixedFeePerOrder: parsed.fixedFeePerOrder, baseDeliveryFee: parsed.baseDeliveryFee, extraFeePerKm: parsed.extraFeePerKm, baseDeliveryDistanceKm: String(parsed.baseDeliveryDistanceKm), maxDeliveryRadiusKm: String(parsed.maxDeliveryRadiusKm),
@@ -169,6 +175,7 @@ export async function createManagedRestaurant(input: z.input<typeof onboardingIn
     if (!restaurant) throw new Error("Restaurant could not be created.");
     await tx.insert(restaurantTableCategories).values({ restaurantId: restaurant.id, name: "General" });
     await tx.insert(tenantSettings).values({ restaurantId: restaurant.id, key: "business_hours", value: JSON.stringify(parsed.businessHours) });
+    await tx.insert(tenantSettings).values({ restaurantId: restaurant.id, key: "onboarding_status", value: parsed.isActive ? "complete" : "setup" });
     const [admin] = await tx.insert(users).values({ name: parsed.adminName, email: parsed.adminEmail, phone: parsed.adminPhone, passwordHash, role: "admin", restaurantId: restaurant.id, isActive: true, sessionVersion: 1 }).returning({ id: users.id, email: users.email });
     await tx.insert(activityLog).values({ userId: null, action: "platform.tenant.created", targetType: "restaurant", targetId: restaurant.id, metadata: { actorPlatformAdminId: actor.id, initialStatus: "draft", model: parsed.model } });
     return { restaurant, admin };
@@ -349,6 +356,13 @@ export async function toggleRestaurantStatus(id: string, isActive: boolean) {
     }
     const updated = await tx.update(restaurants).set({ isActive: parsed.isActive }).where(eq(restaurants.id, parsed.id)).returning({ id: restaurants.id });
     if (!updated.length) throw new Error("Restaurant not found.");
+    if (parsed.isActive) {
+      await tx.insert(tenantSettings).values({ restaurantId: parsed.id, key: "onboarding_status", value: "complete" })
+        .onConflictDoUpdate({
+          target: [tenantSettings.restaurantId, tenantSettings.key],
+          set: { value: "complete", updatedAt: new Date() },
+        });
+    }
     await tx.insert(activityLog).values({ userId: null, action: parsed.isActive ? "platform.tenant.activated" : "platform.tenant.suspended", targetType: "restaurant", targetId: parsed.id, metadata: { actorPlatformAdminId: actor.id } });
   });
   revalidatePath("/super-admin/restaurants");

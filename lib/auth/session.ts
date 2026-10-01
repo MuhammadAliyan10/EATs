@@ -3,8 +3,8 @@ import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { hasPermission, type RBACMatrix, type RBACDomain, type RBACAction } from "./rbac";
 import { db } from "@/database/db";
-import { platformAdmins, restaurants, users } from "@/database/schema";
-import { eq } from "drizzle-orm";
+import { activityLog, platformAdmins, restaurants, tenantSettings, users } from "@/database/schema";
+import { and, eq, sql } from "drizzle-orm";
 import { parseSessionClaims } from "./session-payload";
 
 export type PlatformRole = "super-admin";
@@ -117,9 +117,44 @@ export async function getSession(): Promise<SessionPayload | null> {
       .leftJoin(restaurants, eq(users.restaurantId, restaurants.id))
       .where(eq(users.id, session.id))
       .limit(1);
+    let draftSetupAdmin = false;
+    if (user?.isActive && user.restaurantActive === false && user.role === "admin" && user.restaurantId) {
+      const [setupState] = await db.select({ value: tenantSettings.value })
+        .from(tenantSettings)
+        .where(and(
+          eq(tenantSettings.restaurantId, user.restaurantId),
+          eq(tenantSettings.key, "onboarding_status"),
+        ))
+        .limit(1);
+
+      draftSetupAdmin = setupState?.value === "setup";
+
+      // Existing drafts created before the setup marker was introduced are
+      // recognized from their audit history. A previously launched/suspended
+      // tenant is never granted setup access by this compatibility path.
+      if (!draftSetupAdmin && !setupState) {
+        const [draftCreation] = await db.select({ id: activityLog.id })
+          .from(activityLog)
+          .where(sql`
+            ${activityLog.action} = 'platform.tenant.created'
+            and ${activityLog.targetType} = 'restaurant'
+            and ${activityLog.targetId} = ${user.restaurantId}
+            and ${activityLog.metadata}->>'initialStatus' = 'draft'
+            and not exists (
+              select 1 from activity_log lifecycle
+              where lifecycle.target_type = 'restaurant'
+                and lifecycle.target_id = ${user.restaurantId}
+                and lifecycle.action in ('platform.tenant.activated', 'platform.tenant.suspended')
+            )
+          `)
+          .limit(1);
+        draftSetupAdmin = Boolean(draftCreation);
+      }
+    }
+
     if (
       !user?.isActive ||
-      !user.restaurantActive ||
+      (!user.restaurantActive && !draftSetupAdmin) ||
       user.sessionVersion !== session.sessionVersion ||
       user.role !== session.role ||
       user.restaurantId !== session.restaurantId
