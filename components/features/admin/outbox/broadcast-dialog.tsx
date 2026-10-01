@@ -46,9 +46,13 @@ export function BroadcastDialog({ children }: { children: React.ReactNode }) {
         throw new Error(res.error);
       }
 
-      toast.success(`Broadcast queued to ${res.count} customers!`, {
-        description: "The background worker will process these in batches.",
-      });
+      if (res.dispatchWarning) {
+        toast.warning(`Broadcast queued to ${res.count} customers`, { description: res.dispatchWarning });
+      } else {
+        toast.success(`Broadcast queued to ${res.count} customers!`, {
+          description: "The background worker will process these in batches.",
+        });
+      }
       setIsOpen(false);
       form.reset();
       router.refresh();

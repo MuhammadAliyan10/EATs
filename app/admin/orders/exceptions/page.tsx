@@ -10,6 +10,9 @@ import { hasPermission } from "@/lib/auth/rbac";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { count } from "drizzle-orm";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
   title: "Order Exceptions",
@@ -17,7 +20,11 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default async function ExceptionsLogPage() {
+export default async function ExceptionsLogPage({ searchParams }: PageProps<"/admin/orders/exceptions">) {
+  const params = await searchParams;
+  const requestedPage = Number(params.page);
+  const pageSize = 50;
+  const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const session = await getSession();
   if (!hasPermission(session, "orders", "read")) {
     return (
@@ -44,6 +51,14 @@ export default async function ExceptionsLogPage() {
     );
   }
 
+  const where = and(
+      eq(orders.restaurantId, session.restaurantId),
+      or(eq(orders.status, "cancelled"), eq(orders.status, "rejected"), eq(orders.isWaste, true))
+    );
+  const [totalRow] = await db.select({ total: count() }).from(orders).where(where);
+  const total = Number(totalRow?.total ?? 0);
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(page, pageCount);
   const exceptions = await db
     .select({
       id: orders.id,
@@ -55,11 +70,10 @@ export default async function ExceptionsLogPage() {
       isWaste: orders.isWaste,
     })
     .from(orders)
-    .where(and(
-      eq(orders.restaurantId, session.restaurantId),
-      or(eq(orders.status, "cancelled"), eq(orders.status, "rejected"), eq(orders.isWaste, true))
-    ))
-    .orderBy(desc(orders.createdAt));
+    .where(where)
+    .orderBy(desc(orders.createdAt), desc(orders.id))
+    .limit(pageSize)
+    .offset((currentPage - 1) * pageSize);
 
   return (
     <div className="space-y-6">
@@ -118,6 +132,18 @@ export default async function ExceptionsLogPage() {
             )}
           </TableBody>
         </Table>
+        {total > pageSize && <div className="flex items-center justify-between border-t p-3 text-sm">
+          <span className="text-muted-foreground">Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, total)} of {total}</span>
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline" size="sm" className={currentPage <= 1 ? "pointer-events-none opacity-50" : undefined}>
+              <Link href={`/admin/orders/exceptions?page=${Math.max(1, currentPage - 1)}`} aria-disabled={currentPage <= 1} tabIndex={currentPage <= 1 ? -1 : undefined}>Previous</Link>
+            </Button>
+            <span>Page {currentPage} of {pageCount}</span>
+            <Button asChild variant="outline" size="sm" className={currentPage >= pageCount ? "pointer-events-none opacity-50" : undefined}>
+              <Link href={`/admin/orders/exceptions?page=${Math.min(pageCount, currentPage + 1)}`} aria-disabled={currentPage >= pageCount} tabIndex={currentPage >= pageCount ? -1 : undefined}>Next</Link>
+            </Button>
+          </div>
+        </div>}
       </div>
     </div>
   );

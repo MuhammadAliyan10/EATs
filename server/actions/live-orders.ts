@@ -131,9 +131,9 @@ export async function getLiveOrders() {
             specialInstructions: true, roundNumber: true, dealSelections: true,
           },
         },
-      },
-      orderBy: desc(orders.createdAt),
-    } as const;
+      } as const,
+      orderBy: [desc(orders.createdAt), desc(orders.id)],
+    };
     // Every active order remains reachable regardless of completed-order
     // volume. The board keeps only the latest 50 recently delivered orders;
     // older/completed records belong in the paginated history screen.

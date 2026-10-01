@@ -7,6 +7,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { consumeAdminAttempt } from "@/lib/auth/rate-limit";
+import { dispatchOutbox } from "@/server/services/dispatch-outbox";
 
 const paginationSchema = z.object({ page: z.coerce.number().int().min(1).max(1_000_000).default(1), limit: z.coerce.number().int().min(1).max(100).default(20) });
 const broadcastSchema = z.object({ text: z.string().trim().min(1).max(4_096), mediaUrl: z.string().url().optional(), channel: z.enum(["whatsapp", "sms"]).default("whatsapp") }).strict();
@@ -78,8 +79,15 @@ export async function queueBroadcast(input: unknown) {
     for (let index = 0; index < targetPhones.length; index += 500) {
       await db.insert(outboundMessages).values(targetPhones.slice(index, index + 500).map((phone) => ({ restaurantId: session.restaurantId, phone, payload: { type: "text", text: { body: parsed.data.text } }, status: "pending" as const, createdAt: now })));
     }
+    let dispatchWarning: string | undefined;
+    try {
+      await dispatchOutbox(session.restaurantId);
+    } catch (error) {
+      console.error("Broadcast was persisted but its dispatcher could not be triggered.", error);
+      dispatchWarning = "Messages were queued, but sending could not be started. Check QStash configuration.";
+    }
     revalidatePath("/admin/outbox");
-    return { success: true, count: targetPhones.length } as const;
+    return { success: true, count: targetPhones.length, dispatchWarning } as const;
   } catch {
     console.error("Failed to queue broadcast messages.");
     return { success: false, error: "Failed to queue broadcast messages." } as const;

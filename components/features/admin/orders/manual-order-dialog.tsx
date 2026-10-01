@@ -130,7 +130,8 @@ const generateItemHash = (menuItemId: string, variantId?: string | null, addOns:
 
 export function ManualOrderDialog({ children, existingOrder, defaultTableId, defaultTableNumber }: { children: React.ReactNode; existingOrder?: LiveOrder; defaultTableId?: string; defaultTableNumber?: string }) {
   const [isOpen, setIsOpen] = useState(false);
-  const createIdempotencyKey = useRef<string | null>(null);
+  const createIdempotencyKey = useRef<{ fingerprint: string; key: string } | null>(null);
+  const initializedOpen = useRef(false);
   const queryClient = useQueryClient();
   const session = useSession();
   const isManagerEditingLateStage = !!(
@@ -261,11 +262,14 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   // Initialize form when dialog opens.
   // If the cart already has items (user accidentally closed), preserve them — don't wipe.
   useEffect(() => {
-    if (!isOpen) return;
-
-    const currentItems = form.getValues("items");
-    // Only reset if the cart is empty (first open or after a successful submit)
-    if (currentItems.length > 0) return;
+    if (!isOpen) {
+      initializedOpen.current = false;
+      return;
+    }
+    // A live-order refetch may replace `existingOrder` while this sheet is
+    // open. Initialize once per open so background refreshes never erase edits.
+    if (initializedOpen.current) return;
+    initializedOpen.current = true;
 
     if (existingOrder) {
       let formattedPhone = "";
@@ -707,7 +711,13 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         } else {
           const payload = {
             ...data,
-            idempotencyKey: createIdempotencyKey.current ?? (createIdempotencyKey.current = crypto.randomUUID()),
+            idempotencyKey: (() => {
+              const fingerprint = JSON.stringify({ ...data, deliveryFee: appliedDeliveryFee, discountAmount: calculatedDiscount });
+              if (createIdempotencyKey.current?.fingerprint !== fingerprint) {
+                createIdempotencyKey.current = { fingerprint, key: crypto.randomUUID() };
+              }
+              return createIdempotencyKey.current.key;
+            })(),
             deliveryFee: appliedDeliveryFee,
             discountAmount: calculatedDiscount,
             items: data.items.map(c => ({

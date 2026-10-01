@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 import { toast } from "sonner";
@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
-import { createCoupon, updateCoupon, deleteCoupon } from "@/server/actions/coupons";
+import { createCoupon, updateCoupon, deleteCoupon, getCouponMenuItems } from "@/server/actions/coupons";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
 type CouponFormValues = { code: string; description: string; discountType: "flat" | "percent"; discountValue: string; minOrderAmount: string; maxUses: string; isActive: boolean };
@@ -36,13 +36,41 @@ export function CouponsAdmin({ initialCoupons, menuItems, totalCount, page, sear
   const [isNavigating, startNavigation] = useTransition();
   const [searchValue, setSearchValue] = useState(search);
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
+  const [itemSearch, setItemSearch] = useState("");
+  const [itemPage, setItemPage] = useState(1);
+  const [itemResults, setItemResults] = useState(menuItems);
+  const [itemTotal, setItemTotal] = useState(0);
+  const [itemsLoading, setItemsLoading] = useState(false);
+  const [itemsError, setItemsError] = useState(false);
+  const [itemReload, setItemReload] = useState(0);
+  const requestVersion = useRef(0);
+
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const version = ++requestVersion.current;
+    const timer = window.setTimeout(() => {
+      setItemsLoading(true);
+      setItemsError(false);
+      void getCouponMenuItems(itemSearch, itemPage).then((result) => {
+        if (requestVersion.current !== version) return;
+        setItemResults(result.items);
+        setItemTotal(result.total);
+        if (result.page !== itemPage) setItemPage(result.page);
+      }).catch(() => {
+        if (requestVersion.current === version) setItemsError(true);
+      }).finally(() => {
+        if (requestVersion.current === version) setItemsLoading(false);
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [dialogOpen, itemSearch, itemPage, itemReload]);
 
   const form = useForm<CouponFormValues>({ defaultValues: { code: "", description: "", discountType: "flat", discountValue: "", minOrderAmount: "", maxUses: "", isActive: true } });
   const watchedType = useWatch({ control: form.control, name: "discountType" });
   const isActive = useWatch({ control: form.control, name: "isActive" });
 
-  const openCreate = () => { form.reset({ code: "", description: "", discountType: "flat", discountValue: "", minOrderAmount: "", maxUses: "", isActive: true }); setSelectedItemIds([]); setEditingCoupon(null); setDialogOpen(true); };
-  const openEdit = (c: Coupon) => { form.reset({ code: c.code, description: c.description ?? "", discountType: c.discountType, discountValue: String(c.discountValue), minOrderAmount: String(c.minOrderAmount ?? ""), maxUses: String(c.maxUses ?? ""), isActive: c.isActive }); setSelectedItemIds(c.applicableItemIds ?? []); setEditingCoupon(c); setDialogOpen(true); };
+  const openCreate = () => { form.reset({ code: "", description: "", discountType: "flat", discountValue: "", minOrderAmount: "", maxUses: "", isActive: true }); setSelectedItemIds([]); setItemSearch(""); setItemPage(1); setEditingCoupon(null); setDialogOpen(true); };
+  const openEdit = (c: Coupon) => { form.reset({ code: c.code, description: c.description ?? "", discountType: c.discountType, discountValue: String(c.discountValue), minOrderAmount: String(c.minOrderAmount ?? ""), maxUses: String(c.maxUses ?? ""), isActive: c.isActive }); setSelectedItemIds(c.applicableItemIds ?? []); setItemSearch(""); setItemPage(1); setEditingCoupon(c); setDialogOpen(true); };
 
   const handleSave = (data: CouponFormValues) => {
     startSaving(async () => {
@@ -186,14 +214,19 @@ export function CouponsAdmin({ initialCoupons, menuItems, totalCount, page, sear
 
             <div>
               <Label className="mb-2 block">Applicable Items <span className="text-muted-foreground font-normal">(leave empty = all items)</span></Label>
+              <Input value={itemSearch} onChange={(event) => { setItemSearch(event.target.value); setItemPage(1); }} placeholder="Search menu items" aria-label="Search applicable menu items" className="mb-2" />
               <div className="border border-border/50 max-h-40 overflow-y-auto p-2 space-y-1">
-                {menuItems.map(item => (
+                {itemsLoading && <p className="px-2 py-3 text-sm text-muted-foreground">Loading menu items…</p>}
+                {itemsError && <div role="alert" className="flex items-center justify-between px-2 py-2 text-sm"><span>Couldn’t load menu items.</span><Button size="sm" type="button" variant="outline" onClick={() => setItemReload((count) => count + 1)}>Retry</Button></div>}
+                {!itemsLoading && !itemsError && itemResults.length === 0 && <p className="px-2 py-3 text-sm text-muted-foreground">No matching menu items.</p>}
+                {itemResults.map(item => (
                   <label key={item.id} className="flex items-center gap-2 cursor-pointer hover:bg-muted/30 px-2 py-1 rounded">
                     <input type="checkbox" checked={selectedItemIds.includes(item.id)} onChange={() => toggleItem(item.id)} className="rounded" />
                     <span className="text-sm">{item.name}</span>
                   </label>
                 ))}
               </div>
+              {itemTotal > 50 && <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground"><span>{itemTotal} matching items · Page {itemPage} of {Math.ceil(itemTotal / 50)}</span><div className="flex gap-2"><Button type="button" size="sm" variant="outline" disabled={itemPage <= 1 || itemsLoading} onClick={() => setItemPage((page) => page - 1)}>Previous</Button><Button type="button" size="sm" variant="outline" disabled={itemPage >= Math.ceil(itemTotal / 50) || itemsLoading} onClick={() => setItemPage((page) => page + 1)}>Next</Button></div></div>}
               {selectedItemIds.length > 0 && <p className="text-xs text-primary mt-1">{selectedItemIds.length} item(s) selected — per-item scope</p>}
             </div>
 

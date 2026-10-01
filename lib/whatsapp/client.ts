@@ -12,20 +12,9 @@ export async function sendWhatsAppMessage(
   restaurantId: string = "default"
 ) {
   if (!ACCESS_TOKEN || !PHONE_NUMBER_ID) {
-    console.warn("[WhatsApp Client] Missing provider credentials; simulating send.");
-    // Removed payload log
-    
-    // Still record it in DB for tracking
-    await db.insert(whatsappMessages).values({
-      whatsappMessageId: `sim_${Date.now()}_${Math.random()}`,
-      restaurantId,
-      phone: to,
-      direction: "outbound",
-      status: "delivered",
-      payload,
-    });
-    
-    return true;
+    const error = new Error("WhatsApp provider credentials are not configured.");
+    error.name = "ProviderConfigurationError";
+    throw error;
   }
 
   const url = `${WHATSAPP_API_URL}/${PHONE_NUMBER_ID}/messages`;
@@ -40,6 +29,7 @@ export async function sendWhatsAppMessage(
   try {
     const response = await fetch(url, {
       method: "POST",
+      signal: AbortSignal.timeout(12_000),
       headers: {
         "Authorization": `Bearer ${ACCESS_TOKEN}`,
         "Content-Type": "application/json",
@@ -64,7 +54,10 @@ export async function sendWhatsAppMessage(
         payload,
       });
       // Throw so callers with try/catch fallbacks are properly triggered
-      throw new Error(`WhatsApp API error: ${parsedResponse.success ? parsedResponse.data.error?.message ?? response.status : response.status}`);
+      throw Object.assign(
+        new Error(`WhatsApp API error: ${parsedResponse.success ? parsedResponse.data.error?.message ?? response.status : response.status}`),
+        { status: response.status },
+      );
     }
 
     const messageId = parsedResponse.success ? parsedResponse.data.messages?.[0]?.id ?? null : null;

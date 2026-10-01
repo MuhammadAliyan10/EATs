@@ -91,7 +91,7 @@ export async function getPaginatedMenu(page = 1, limit = 10, search = "", catego
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
     const safePage = Number.isSafeInteger(page) && page > 0 ? page : 1;
-    const safeLimit = Number.isSafeInteger(limit) ? Math.min(100, Math.max(1, limit)) : 10;
+    const safeLimit = Number.isSafeInteger(limit) ? Math.min(50, Math.max(1, limit)) : 20;
     const safeSearch = search.trim().slice(0, 100);
     const offset = (safePage - 1) * safeLimit;
 
@@ -112,7 +112,7 @@ export async function getPaginatedMenu(page = 1, limit = 10, search = "", catego
         variants: true,
         addOns: true,
       },
-      orderBy: [desc(menuItems.createdAt)],
+      orderBy: [desc(menuItems.createdAt), desc(menuItems.id)],
       limit: safeLimit,
       offset,
     });

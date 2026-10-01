@@ -2,7 +2,7 @@
 
 import { db } from "@/database/db";
 import { coupons, menuItems } from "@/database/schema";
-import { eq, and, inArray, desc, ilike, count } from "drizzle-orm";
+import { eq, and, inArray, desc, ilike, count, asc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { z } from "zod";
@@ -139,13 +139,18 @@ export async function listCoupons(options: { page?: number; pageSize?: number; s
   }
 }
 
-export async function getCouponMenuItems() {
+export async function getCouponMenuItems(search = "", page = 1) {
   const session = await requireManagerPermission("coupons", "read");
   if (!session.restaurantId) throw new Error("No restaurant context");
+  const safeSearch = search.trim().slice(0, 80);
+  const where = and(eq(menuItems.restaurantId, session.restaurantId), eq(menuItems.isArchived, false), safeSearch ? ilike(menuItems.name, `%${safeSearch}%`) : undefined);
+  const [total] = await db.select({ value: count() }).from(menuItems).where(where);
+  const totalCount = Number(total?.value ?? 0);
+  const pageCount = Math.max(1, Math.ceil(totalCount / 50));
+  const safePage = Number.isSafeInteger(page) ? Math.min(Math.max(1, page), pageCount) : 1;
   const data = await db.select({ id: menuItems.id, name: menuItems.name }).from(menuItems)
-    .where(eq(menuItems.restaurantId, session.restaurantId))
-    .orderBy(menuItems.name);
-  return data;
+    .where(where).orderBy(asc(menuItems.name), asc(menuItems.id)).limit(50).offset((safePage - 1) * 50);
+  return { items: data, total: totalCount, page: safePage, pageSize: 50 };
 }
 
 export async function createCoupon(data: {

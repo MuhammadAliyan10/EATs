@@ -2,34 +2,40 @@ import { NextResponse } from "next/server";
 import { verifySignatureAppRouter } from "@upstash/qstash/nextjs";
 import { db } from "@/database/db";
 import { outboundMessages } from "@/database/schema";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import { sendWhatsAppMessage } from "@/lib/whatsapp/client";
+import { dispatchOutbox } from "@/server/services/dispatch-outbox";
 
-// Vercel function timeout — outbox can send up to 50 messages per run (each is a Meta API call)
+// Four bounded provider calls keep the worst-case 12s HTTP timeout within the function budget.
 export const maxDuration = 60;
 export const runtime = "nodejs";
+const BATCH_SIZE = 4;
 
 async function handler() {
-  // Grab up to 50 pending or retryable messages
   const now = new Date();
-  
-  const messagesToProcess = await db.query.outboundMessages.findMany({
-    where: and(
+
+  // Claim rows under row locks so concurrent/retried invocations cannot send
+  // the same message. A stale `sending` lease is reclaimed on the next run.
+  const messagesToProcess = await db.transaction(async (tx) => {
+    const rows = await tx.select().from(outboundMessages).where(and(
       isNotNull(outboundMessages.restaurantId),
-      sql`(${outboundMessages.status} = 'pending' OR (${outboundMessages.status} = 'retry' AND ${outboundMessages.nextRetryAt} <= ${now}))`,
-    ),
-    limit: 50,
+      or(
+        eq(outboundMessages.status, "pending"),
+        and(eq(outboundMessages.status, "retry"), lte(outboundMessages.nextRetryAt, now)),
+        and(eq(outboundMessages.status, "sending"), lte(outboundMessages.updatedAt, new Date(now.getTime() - 10 * 60_000))),
+      ),
+    )).orderBy(outboundMessages.createdAt, outboundMessages.id).limit(BATCH_SIZE).for("update", { skipLocked: true });
+    if (rows.length) {
+      await tx.update(outboundMessages).set({ status: "sending", updatedAt: now })
+        .where(inArray(outboundMessages.id, rows.map((row) => row.id)));
+    }
+    return rows;
   });
 
   if (messagesToProcess.length === 0) {
     return new NextResponse("No messages to process", { status: 200 });
   }
 
-  // Mark as sending to avoid double processing
-  const messageIds = messagesToProcess.map(m => m.id);
-  await db.update(outboundMessages)
-    .set({ status: "sending", updatedAt: now })
-    .where(inArray(outboundMessages.id, messageIds));
 
   // Process messages
   for (const msg of messagesToProcess) {
@@ -53,12 +59,14 @@ async function handler() {
       }
     } catch (error: unknown) {
       const attempts = msg.attempts + 1;
-      let nextStatus: "retry" | "failed" = "retry";
-      const nextRetryAt = new Date(Date.now() + (Math.pow(2, attempts) * 1000)); // Exponential backoff
-
-      if (attempts >= 5) {
-        nextStatus = "failed";
-      }
+      const details = error && typeof error === "object" ? error as { name?: unknown; status?: unknown; message?: unknown } : {};
+      const providerStatus = typeof details.status === "number" ? details.status : null;
+      const retryable = details.name !== "ProviderConfigurationError" &&
+        (providerStatus === null || providerStatus === 429 || providerStatus >= 500);
+      const nextStatus: "retry" | "failed" = retryable && attempts < 5 ? "retry" : "failed";
+      const nextRetryAt = nextStatus === "retry"
+        ? new Date(Date.now() + Math.min(60 * 60_000, 30_000 * (2 ** (attempts - 1))))
+        : null;
 
       await db.update(outboundMessages)
         .set({ 
@@ -69,6 +77,45 @@ async function handler() {
           updatedAt: new Date()
         })
         .where(and(eq(outboundMessages.id, msg.id), eq(outboundMessages.restaurantId, msg.restaurantId!)));
+    }
+  }
+
+  // Continue only when eligible work remains; the oldest row ID coalesces
+  // concurrent workers without scheduling empty periodic invocations.
+  const [pending] = await db.select({ id: outboundMessages.id, restaurantId: outboundMessages.restaurantId })
+    .from(outboundMessages)
+    .where(and(
+      isNotNull(outboundMessages.restaurantId),
+      or(
+        eq(outboundMessages.status, "pending"),
+        and(eq(outboundMessages.status, "retry"), lte(outboundMessages.nextRetryAt, new Date())),
+      ),
+    ))
+    .orderBy(outboundMessages.createdAt, outboundMessages.id)
+    .limit(1);
+  if (pending?.restaurantId) {
+    try {
+      await dispatchOutbox(pending.restaurantId, pending.id);
+    } catch (error) {
+      console.error("Outbox backlog remains queued; continuation dispatch failed.", error);
+    }
+  }
+  const [retry] = await db.select({
+    id: outboundMessages.id,
+    restaurantId: outboundMessages.restaurantId,
+    attempts: outboundMessages.attempts,
+    nextRetryAt: outboundMessages.nextRetryAt,
+  }).from(outboundMessages).where(and(
+    isNotNull(outboundMessages.restaurantId),
+    eq(outboundMessages.status, "retry"),
+    sql`${outboundMessages.nextRetryAt} > ${new Date()}`,
+  )).orderBy(outboundMessages.nextRetryAt, outboundMessages.id).limit(1);
+  if (retry?.restaurantId && retry.nextRetryAt) {
+    try {
+      const delaySeconds = Math.max(1, Math.ceil((retry.nextRetryAt.getTime() - Date.now()) / 1000));
+      await dispatchOutbox(retry.restaurantId, `retry-${retry.id}-${retry.attempts}-${retry.nextRetryAt.getTime()}`, delaySeconds);
+    } catch (error) {
+      console.error("Retryable outbox work remains queued; delayed continuation dispatch failed.", error);
     }
   }
 
