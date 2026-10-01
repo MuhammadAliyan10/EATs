@@ -116,13 +116,19 @@ const superAdminNav: NavGroup[] = [
   },
 ];
 
-function isRouteActive(pathname: string, url: string) {
-  if (url === "/super-admin") return pathname === url;
-  return pathname === url || pathname.startsWith(`${url}/`);
+const allNavItems = [...overviewItems, ...superAdminNav.flatMap(g => g.items)];
+
+function getActiveUrl(pathname: string) {
+  return allNavItems.reduce<NavLink | null>((best, item) => {
+    if (pathname === item.url || pathname.startsWith(`${item.url}/`)) {
+      if (!best || item.url.length > best.url.length) return item;
+    }
+    return best;
+  }, null)?.url;
 }
 
-function GroupNavItem({ group, pathname }: { group: NavGroup; pathname: string }) {
-  const active = group.items.some((item) => isRouteActive(pathname, item.url));
+function GroupNavItem({ group, activeUrl }: { group: NavGroup; activeUrl: string | undefined }) {
+  const active = group.items.some((item) => item.url === activeUrl);
   const [isOpen, setIsOpen] = React.useState(active);
 
   return (
@@ -143,7 +149,7 @@ function GroupNavItem({ group, pathname }: { group: NavGroup; pathname: string }
       {isOpen && (
         <SidebarMenuSub className="mt-1">
           {group.items.map((item) => {
-            const itemActive = isRouteActive(pathname, item.url);
+            const itemActive = item.url === activeUrl;
             return (
               <SidebarMenuSubItem key={item.url}>
                 <SidebarMenuSubButton
@@ -170,6 +176,8 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
   const router = useRouter();
   const { setTheme } = useTheme();
   const { state } = useSidebar();
+  
+  const activeUrl = getActiveUrl(pathname);
 
   return (
     <Sidebar collapsible="icon">
@@ -192,7 +200,7 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
               {overviewItems.map((item) => {
-                const active = isRouteActive(pathname, item.url);
+                const active = item.url === activeUrl;
                 return (
                   <SidebarMenuItem key={item.url}>
                     <SidebarMenuButton asChild isActive={active} className={`font-medium transition-colors ${active ? "text-primary bg-transparent hover:text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"}`}>
@@ -211,7 +219,7 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
         <SidebarGroup className="pt-1">
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
-              {superAdminNav.map((group) => <GroupNavItem key={group.title} group={group} pathname={pathname} />)}
+              {superAdminNav.map((group) => <GroupNavItem key={group.title} group={group} activeUrl={activeUrl} />)}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

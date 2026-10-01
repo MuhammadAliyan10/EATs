@@ -227,10 +227,136 @@ export function DashboardClient({ initialData }: { initialData: SuperAdminOvervi
 }
 
 export function DashboardSkeleton() {
-  return <div className="space-y-5" aria-label="Loading platform overview">
-    <div className="space-y-2"><Skeleton className="h-8 w-40" /><Skeleton className="h-4 w-64" /></div>
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">{Array.from({ length: 6 }, (_, index) => <Card key={index}><CardContent className="space-y-3 p-4"><Skeleton className="h-3 w-24" /><Skeleton className="h-7 w-28" /><Skeleton className="h-3 w-32" /></CardContent></Card>)}</div>
-    <div className="grid gap-4 lg:grid-cols-5"><Card className="lg:col-span-3"><CardContent className="p-5"><Skeleton className="h-[260px] w-full" /></CardContent></Card><Card className="lg:col-span-2"><CardContent className="p-5"><Skeleton className="h-[260px] w-full" /></CardContent></Card></div>
-    <div className="grid gap-4 lg:grid-cols-2">{Array.from({ length: 4 }, (_, index) => <Card key={index}><CardContent className="space-y-4 p-5">{Array.from({ length: 4 }, (__, row) => <Skeleton key={row} className="h-10 w-full" />)}</CardContent></Card>)}</div>
-  </div>;
+  return (
+    <div className="space-y-5 sm:space-y-6" aria-label="Loading platform overview">
+      <PageHeader heading="Overview" description="Platform health and operations at a glance." />
+
+      <section aria-label="Platform key metrics" className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-5">
+        {Array.from({ length: 5 }, (_, index) => (
+          <Card key={index} className="h-full border-l-[3px] border-l-muted">
+            <CardContent className="p-3 sm:p-4">
+              <div className="flex items-start justify-between gap-2">
+                <Skeleton className="h-3 w-24" />
+                <Skeleton className="size-4 shrink-0" />
+              </div>
+              <Skeleton className="mt-2 h-7 w-20 sm:w-28" />
+              <Skeleton className="mt-1 h-3 w-32" />
+            </CardContent>
+          </Card>
+        ))}
+      </section>
+
+      <section className="grid min-w-0 gap-4 lg:grid-cols-5">
+        <Card className="min-w-0 lg:col-span-3">
+          <CardHeader className="pb-1">
+            <Skeleton className="h-5 w-48" />
+            <Skeleton className="mt-1 h-4 w-64" />
+          </CardHeader>
+          <CardContent className="min-w-0 px-2 pb-4 sm:px-5">
+            <Skeleton className="h-[280px] w-full" />
+          </CardContent>
+        </Card>
+
+        <Card className="min-w-0 lg:col-span-2">
+          <CardHeader className="pb-1">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="mt-1 h-4 w-56" />
+          </CardHeader>
+          <CardContent className="pt-3">
+            <Skeleton className="h-[280px] w-full" />
+          </CardContent>
+        </Card>
+      </section>
+
+      <section className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+            <div>
+              <Skeleton className="h-5 w-32" />
+              <Skeleton className="mt-1 h-4 w-48" />
+            </div>
+            <Skeleton className="h-5 w-16 rounded-full" />
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <Skeleton className="h-14 w-full rounded-md" />
+            <Skeleton className="h-14 w-full rounded-md" />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+            <div>
+              <Skeleton className="h-5 w-32" />
+              <Skeleton className="mt-1 h-4 w-48" />
+            </div>
+            <Skeleton className="h-8 w-16" />
+          </CardHeader>
+          <CardContent className="p-0">
+            <ul className="divide-y">
+              {Array.from({ length: 4 }, (_, i) => (
+                <li key={i} className="flex items-start gap-3 px-4 py-3">
+                  <Skeleton className="mt-0.5 size-4 shrink-0" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-3 w-48" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      </section>
+
+      <section className="grid min-w-0 gap-4 lg:grid-cols-2">
+        <Card className="min-w-0">
+          <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+            <div>
+              <Skeleton className="h-5 w-32" />
+              <Skeleton className="mt-1 h-4 w-48" />
+            </div>
+            <Skeleton className="h-8 w-24" />
+          </CardHeader>
+          <CardContent className="p-0">
+            <ul className="divide-y">
+              {Array.from({ length: 4 }, (_, i) => (
+                <li key={i} className="flex min-h-16 items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <Skeleton className="h-4 w-24" />
+                    <Skeleton className="h-3 w-40" />
+                  </div>
+                  <Skeleton className="h-4 w-12" />
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+
+        <Card className="min-w-0">
+          <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+            <div>
+              <Skeleton className="h-5 w-32" />
+              <Skeleton className="mt-1 h-4 w-48" />
+            </div>
+            <Skeleton className="h-8 w-16" />
+          </CardHeader>
+          <CardContent className="p-0">
+            <ul className="divide-y">
+              {Array.from({ length: 4 }, (_, i) => (
+                <li key={i} className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <Skeleton className="size-4 shrink-0" />
+                    <Skeleton className="h-4 w-24" />
+                  </div>
+                  <div className="space-y-1 text-right">
+                    <Skeleton className="h-3 w-32 ml-auto" />
+                    <Skeleton className="h-2 w-24 ml-auto" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      </section>
+    </div>
+  );
 }
