@@ -1,10 +1,17 @@
 import type { Metadata } from "next";
-import { DashboardClient } from "./_components/dashboard-client";
+import { Suspense } from "react";
+import { DashboardClient, DashboardSkeleton } from "./_components/dashboard-client";
+import { getDashboardMetrics } from "@/server/actions/super-admin";
 
 export const metadata: Metadata = {
-  title: "Super Admin Dashboard",
+  title: "Super Admin Overview",
 };
 
 export default function SuperAdminDashboard() {
-  return <DashboardClient />;
+  return <Suspense fallback={<DashboardSkeleton />}><SuperAdminOverview /></Suspense>;
+}
+
+async function SuperAdminOverview() {
+  const initialData = await getDashboardMetrics();
+  return <DashboardClient initialData={initialData} />;
 }

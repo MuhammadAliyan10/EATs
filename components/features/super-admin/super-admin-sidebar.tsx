@@ -2,8 +2,29 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { LogOut, Settings, Sun, Moon, Monitor, LayoutDashboard, Store, Wallet, Globe, Layers, Users, ChevronRight, TrendingUp, Activity } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Activity,
+  Building2,
+  ChevronRight,
+  CircleDollarSign,
+  ClipboardList,
+  FileClock,
+  LayoutDashboard,
+  LogOut,
+  Map,
+  MessageCircleWarning,
+  Moon,
+  Monitor,
+  Settings,
+  ShoppingBag,
+  Store,
+  Sun,
+  TrendingUp,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
 import { useTheme } from "next-themes";
 import { logoutAdmin } from "@/server/actions/auth";
 import { EatsBrand } from "@/components/branding/EatsBrand";
@@ -36,101 +57,104 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-type NavItem = {
-  title: string;
-  url: string;
-  icon: any;
-  items?: { title: string; url: string; }[];
-};
+type NavLink = { title: string; url: string; icon: LucideIcon };
+type NavGroup = { title: string; icon: LucideIcon; items: NavLink[] };
 
-const superAdminNav: NavItem[] = [
-  { title: "Overview",     url: "/super-admin",           icon: LayoutDashboard },
-  { title: "Analytics",   url: "/super-admin/matrix",    icon: TrendingUp },
-  { 
-    title: "Restaurants", 
-    url: "/super-admin/restaurants", 
-    icon: Store,
-    items: [
-      { title: "Directory", url: "/super-admin/restaurants" },
-      { title: "Coverage",  url: "/super-admin/restaurants/coverage" },
-    ]
-  },
-  { 
-    title: "Finance", 
-    url: "/super-admin/finance", 
-    icon: Wallet,
-    items: [
-      { title: "Revenue",     url: "/super-admin/finance" },
-      { title: "Settlements", url: "/super-admin/finance/settlements" },
-      { title: "History",     url: "/super-admin/finance/history" },
-    ]
-  },
-  { title: "Users",    url: "/super-admin/users",    icon: Users },
-  { title: "Activity", url: "/super-admin/activity", icon: Activity },
-  { title: "CMS",      url: "/super-admin/cms",      icon: Layers },
-  { title: "Settings", url: "/super-admin/settings", icon: Settings },
+const overviewItems: NavLink[] = [
+  { title: "Overview", url: "/super-admin", icon: LayoutDashboard },
+  { title: "Platform Analytics", url: "/super-admin/matrix", icon: TrendingUp },
 ];
 
-function CollapsibleNavItem({ item, pathname }: { item: NavItem, pathname: string }) {
-  const isActive = pathname === item.url || (pathname.startsWith(item.url + "/") && item.url !== "/super-admin");
-  const [isOpen, setIsOpen] = React.useState(isActive);
+const superAdminNav: NavGroup[] = [
+  {
+    title: "Restaurants",
+    icon: Store,
+    items: [
+      { title: "All Restaurants", url: "/super-admin/restaurants", icon: Store },
+      { title: "Launch Readiness", url: "/super-admin/restaurants/launch-readiness", icon: ClipboardList },
+      { title: "Cities", url: "/super-admin/restaurants/cities", icon: Building2 },
+      { title: "Coverage", url: "/super-admin/restaurants/coverage", icon: Map },
+    ],
+  },
+  {
+    title: "Orders",
+    icon: ShoppingBag,
+    items: [{ title: "Platform Orders", url: "/super-admin/orders", icon: ShoppingBag }],
+  },
+  {
+    title: "Finance",
+    icon: Wallet,
+    items: [
+      { title: "Revenue", url: "/super-admin/finance", icon: CircleDollarSign },
+      { title: "Settlements", url: "/super-admin/finance/settlements", icon: Wallet },
+      // The current history route is a full transaction ledger, not payout-only history.
+      { title: "History", url: "/super-admin/finance/history", icon: FileClock },
+    ],
+  },
+  {
+    title: "Users & Access",
+    icon: Users,
+    items: [{ title: "Users", url: "/super-admin/users", icon: Users }],
+  },
+  {
+    title: "Operations",
+    icon: Activity,
+    items: [
+      { title: "Activity Logs", url: "/super-admin/activity", icon: Activity },
+      { title: "Failed Message Delivery", url: "/super-admin/operations/failed-message-delivery", icon: MessageCircleWarning },
+    ],
+  },
+  {
+    title: "Content",
+    icon: ClipboardList,
+    items: [{ title: "Marketplace Content", url: "/super-admin/cms", icon: ClipboardList }],
+  },
+  {
+    title: "Platform",
+    icon: Settings,
+    items: [{ title: "Platform Settings", url: "/super-admin/settings", icon: Settings }],
+  },
+];
 
-  // If the user navigates, we want to auto-open the relevant section
-  React.useEffect(() => {
-    if (isActive) setIsOpen(true);
-  }, [isActive]);
+function isRouteActive(pathname: string, url: string) {
+  if (url === "/super-admin") return pathname === url;
+  return pathname === url || pathname.startsWith(`${url}/`);
+}
 
-  const activeClasses = isActive 
-    ? "text-primary data-[active=true]:text-primary hover:text-primary bg-transparent" 
-    : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent";
-
-  if (!item.items || item.items.length === 0) {
-    return (
-      <SidebarMenuItem>
-        <SidebarMenuButton 
-          asChild 
-          isActive={isActive}
-          className={`font-medium transition-colors ${activeClasses}`}
-        >
-          <Link href={item.url} className="flex items-center gap-2.5 w-full">
-            <div className="relative flex items-center justify-center">
-              <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />
-            </div>
-            <span className="truncate">{item.title}</span>
-          </Link>
-        </SidebarMenuButton>
-      </SidebarMenuItem>
-    );
-  }
+function GroupNavItem({ group, pathname }: { group: NavGroup; pathname: string }) {
+  const active = group.items.some((item) => isRouteActive(pathname, item.url));
+  const [isOpen, setIsOpen] = React.useState(active);
 
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton 
-        onClick={() => setIsOpen(!isOpen)}
-        isActive={isActive}
-        className={`font-medium transition-colors justify-between cursor-pointer ${activeClasses}`}
+      <SidebarMenuButton
+        type="button"
+        onClick={() => setIsOpen((open) => !open)}
+        isActive={active}
+        className={`font-medium justify-between transition-colors ${active ? "text-primary bg-transparent hover:text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"}`}
+        aria-expanded={isOpen}
       >
-        <div className="flex items-center gap-2.5">
-          <div className="relative flex items-center justify-center">
-            <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />
-          </div>
-          <span className="truncate">{item.title}</span>
-        </div>
-        <ChevronRight className={`w-4 h-4 transition-transform text-muted-foreground ${isOpen ? "rotate-90" : ""}`} />
+        <span className="flex min-w-0 items-center gap-2.5">
+          <group.icon className={`size-4 shrink-0 ${active ? "text-primary" : ""}`} />
+          <span className="truncate">{group.title}</span>
+        </span>
+        <ChevronRight className={`size-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? "rotate-90" : ""}`} />
       </SidebarMenuButton>
-      
       {isOpen && (
         <SidebarMenuSub className="mt-1">
-          {item.items.map((subItem) => {
-            const isSubActive = pathname === subItem.url;
+          {group.items.map((item) => {
+            const itemActive = isRouteActive(pathname, item.url);
             return (
-              <SidebarMenuSubItem key={subItem.title}>
-                <SidebarMenuSubButton 
-                  asChild 
-                  isActive={isSubActive}
-                  className={isSubActive ? "text-primary font-medium bg-transparent hover:text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"}
+              <SidebarMenuSubItem key={item.url}>
+                <SidebarMenuSubButton
+                  asChild
+                  isActive={itemActive}
+                  className={itemActive ? "text-primary font-medium bg-transparent hover:text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"}
                 >
-                  <Link href={subItem.url}>{subItem.title}</Link>
+                  <Link href={item.url}>
+                    <item.icon className="size-4 shrink-0" />
+                    <span className="truncate">{item.title}</span>
+                  </Link>
                 </SidebarMenuSubButton>
               </SidebarMenuSubItem>
             );
@@ -143,9 +167,10 @@ function CollapsibleNavItem({ item, pathname }: { item: NavItem, pathname: strin
 
 export function SuperAdminSidebar({ session }: { session: SessionPayload | null }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { setTheme } = useTheme();
   const { state } = useSidebar();
-  
+
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="pt-5 pb-4 px-5 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:items-center border-b border-sidebar-border">
@@ -156,21 +181,37 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
             </Link>
           </SidebarMenuItem>
         </SidebarMenu>
-        <div className="absolute right-[-12px] top-4 z-50 hidden">
-           <SidebarTrigger />
-        </div>
+        <div className="absolute right-[-12px] top-4 z-50 hidden"><SidebarTrigger /></div>
       </SidebarHeader>
 
       <SidebarContent className="px-2 group-data-[collapsible=icon]:px-0">
         <SidebarGroup className="pt-3">
           <SidebarGroupLabel className="text-[11px] font-medium text-muted-foreground/70 px-3 mb-0.5 capitalize">
-            Super Admin
+            Overview
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
-              {superAdminNav.map((item) => (
-                <CollapsibleNavItem key={item.title} item={item} pathname={pathname} />
-              ))}
+              {overviewItems.map((item) => {
+                const active = isRouteActive(pathname, item.url);
+                return (
+                  <SidebarMenuItem key={item.url}>
+                    <SidebarMenuButton asChild isActive={active} className={`font-medium transition-colors ${active ? "text-primary bg-transparent hover:text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"}`}>
+                      <Link href={item.url} className="flex w-full items-center gap-2.5">
+                        <item.icon className={`size-4 shrink-0 ${active ? "text-primary" : ""}`} />
+                        <span className="truncate">{item.title}</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        <SidebarGroup className="pt-1">
+          <SidebarGroupContent>
+            <SidebarMenu className="gap-0.5">
+              {superAdminNav.map((group) => <GroupNavItem key={group.title} group={group} pathname={pathname} />)}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -185,53 +226,36 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
                   <Avatar className="h-8 w-8 border shadow-sm">
                     <AvatarImage src="" alt={session?.name || "Super Admin"} />
                     <AvatarFallback className="bg-indigo-600 text-white font-bold text-xs">
-                      {session?.name ? session.name.split(" ").map(n => n[0]).join("").substring(0, 2).toUpperCase() : "SA"}
+                      {session?.name ? session.name.split(" ").map((n) => n[0]).join("").substring(0, 2).toUpperCase() : "SA"}
                     </AvatarFallback>
                   </Avatar>
                   <div className="grid flex-1 text-left text-sm leading-tight ml-1">
                     <span className="truncate font-semibold text-sm">{session?.name || "Super Admin"}</span>
                     <span className="truncate text-xs text-muted-foreground">{session?.email || "No email provided"}</span>
                   </div>
-                  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-chevron-up w-4 h-4 text-muted-foreground"><path d="m18 15-6-6-6 6"/></svg>
+                  <ChevronRight className="size-4 -rotate-90 text-muted-foreground" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="right" align="end" className="w-[200px]">
                 <DropdownMenuLabel>My Account</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
-                  <Link href="/super-admin/settings" className="w-full cursor-pointer">
-                    <Settings className="mr-2 h-4 w-4" />
-                    Settings
-                  </Link>
+                  <Link href="/super-admin/settings" className="w-full cursor-pointer"><Settings className="mr-2 size-4" />Platform Settings</Link>
                 </DropdownMenuItem>
-                
                 <DropdownMenuSeparator />
-                
                 <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Theme</DropdownMenuLabel>
-                <DropdownMenuItem onClick={() => setTheme("light")} className="cursor-pointer">
-                  <Sun className="mr-2 h-4 w-4" />
-                  Light Mode
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setTheme("dark")} className="cursor-pointer">
-                  <Moon className="mr-2 h-4 w-4" />
-                  Dark Mode
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setTheme("system")} className="cursor-pointer">
-                  <Monitor className="mr-2 h-4 w-4" />
-                  System
-                </DropdownMenuItem>
-                
+                <DropdownMenuItem onClick={() => setTheme("light")} className="cursor-pointer"><Sun className="mr-2 size-4" />Light Mode</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setTheme("dark")} className="cursor-pointer"><Moon className="mr-2 size-4" />Dark Mode</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setTheme("system")} className="cursor-pointer"><Monitor className="mr-2 size-4" />System</DropdownMenuItem>
                 <DropdownMenuSeparator />
-                
-                <DropdownMenuItem 
+                <DropdownMenuItem
                   className="text-destructive focus:text-destructive cursor-pointer"
                   onClick={async () => {
                     await logoutAdmin();
-                    window.location.href = "/platform/login";
+                    router.push("/platform/login");
                   }}
                 >
-                  <LogOut className="mr-2 h-4 w-4" />
-                  Log out
+                  <LogOut className="mr-2 size-4" />Log out
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

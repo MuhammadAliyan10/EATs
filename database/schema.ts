@@ -29,6 +29,21 @@ export const subscriptionTierEnum = pgEnum("subscription_tier", ["starter", "pro
 export const ledgerEntryTypeEnum  = pgEnum("ledger_entry_type",  ["commission", "fixed_fee", "settlement", "refund", "adjustment"]);
 
 // -----------------------------------------------------------------------------
+// Cities (Public marketplace locations)
+// -----------------------------------------------------------------------------
+export const cities = pgTable("cities", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: varchar("name", { length: 120 }).notNull(),
+  slug: text("slug").notNull().unique(),
+  country: varchar("country", { length: 80 }).default("Pakistan").notNull(),
+  region: varchar("region", { length: 120 }),
+  priority: integer("priority").default(0).notNull(),
+  isActive: boolean("is_active").default(false).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// -----------------------------------------------------------------------------
 // Restaurants (Tenant Root)
 // -----------------------------------------------------------------------------
 export const restaurants = pgTable("restaurants", {
@@ -41,7 +56,7 @@ export const restaurants = pgTable("restaurants", {
   baseDeliveryDistanceKm: numeric("base_delivery_distance_km", { precision: 4, scale: 1 }).default("2.0").notNull(),
   extraFeePerKm:          integer("extra_fee_per_km").default(20).notNull(),
   maxDeliveryRadiusKm:    numeric("max_delivery_radius_km", { precision: 4, scale: 1 }).default("7.0").notNull(),
-  citySlug:               text("city_slug").default("sillanwalieats").notNull(),
+  citySlug:               text("city_slug").default("sillanwalieats").notNull().references(() => cities.slug, { onUpdate: "cascade", onDelete: "restrict" }),
   isActive:               boolean("is_active").default(true).notNull(),
   contactName:            varchar("contact_name", { length: 120 }),
   contactPhone:           varchar("contact_phone", { length: 20 }),

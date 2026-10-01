@@ -1,7 +1,7 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { requireAdmin, requireRole } from "@/lib/auth/session";
+import { getSession, requireAdmin, requireRole } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
 import { deleteTenantAsset, s3Client, R2_BUCKET_NAME } from "@/lib/s3";
 import { getVerifiedTenantAssetKey } from "@/lib/storage/tenant-assets";
@@ -71,6 +71,27 @@ export async function getPresignedUploadUrl(
   const publicUrl = `${publicUrlBase}/${key}`;
 
   return { presignedUrl, publicUrl };
+}
+
+/** Super Admin image upload is explicitly scoped to an existing tenant. */
+export async function getSuperAdminRestaurantImageUploadUrl(restaurantId: string, fileName: string, contentType: string, fileSize: number) {
+  const session = await getSession();
+  if (!session || session.role !== "super-admin") throw new Error("Unauthorized: Super Admin access required.");
+  const tenantId = z.string().uuid().parse(restaurantId);
+  const exists = await db.query.restaurants.findFirst({ where: eq(restaurants.id, tenantId), columns: { id: true } });
+  if (!exists) throw new Error("Restaurant not found.");
+  if (!(await consumeAdminAttempt("upload", tenantId, session.id, 100))) throw new Error("Upload request limit reached. Try again later.");
+  if (!Number.isSafeInteger(fileSize) || fileSize < 1 || fileSize > 1024 * 1024) throw new Error("Image must be 1 MB or smaller.");
+  const extensions: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif" };
+  const extension = extensions[contentType];
+  if (!extension) throw new Error("Only JPEG, PNG, WEBP, and AVIF images are allowed.");
+  void fileName;
+  const key = `tenants/${tenantId}/restaurant/${randomUUID()}.${extension}`;
+  const command = new PutObjectCommand({ Bucket: R2_BUCKET_NAME!, Key: key, ContentType: contentType, ContentLength: fileSize });
+  const presignedUrl = await getSignedUrl(s3Client, command, { expiresIn: 60 });
+  const publicUrlBase = process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/+$/, "");
+  if (!publicUrlBase) throw new Error("R2 public URL is not configured.");
+  return { presignedUrl, publicUrl: `${publicUrlBase}/${key}` };
 }
 
 export async function discardUnattachedRestaurantProfileImage(input: unknown) {
