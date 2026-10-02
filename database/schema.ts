@@ -342,7 +342,7 @@ export const categories = pgTable(
     // Tenant key — enforced NOT NULL after Classy Crave seed backfill
     restaurantId:  uuid("restaurant_id").references(() => restaurants.id).notNull(),
     name:          varchar("name", { length: 100 }).notNull(),
-    slug:          varchar("slug", { length: 100 }).notNull().unique(),
+    slug:          varchar("slug", { length: 100 }).notNull(),
     description:   text("description"),
     sortOrder:     integer("sort_order").default(0),
     isActive:      boolean("is_active").default(true),
@@ -351,6 +351,7 @@ export const categories = pgTable(
     createdAt:     timestamp("created_at").defaultNow(),
   },
   (table) => ({
+    tenantSlugUnique: uniqueIndex("categories_tenant_slug_unique").on(table.restaurantId, table.slug),
     tenantIdx: index("categories_tenant_idx").on(table.restaurantId),
   })
 );

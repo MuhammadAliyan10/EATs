@@ -3,12 +3,12 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Clock3, ImageIcon, Info, MapPin, Phone, Store } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Clock3, ImageIcon, Info, MapPin, Phone, RotateCcw, Store, X, ZoomIn, ZoomOut } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandTiktok, IconBrandWhatsapp, IconToolsKitchen2 } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   Drawer,
   DrawerContent,
@@ -126,7 +126,8 @@ function RestaurantInfoDrawer({ restaurant }: { restaurant: RestaurantIdentityPr
 export function RestaurantIdentity({ restaurant, tableName, cityHref }: RestaurantIdentityProps) {
   const router = useRouter();
   const [canExpandDescription, setCanExpandDescription] = useState(false);
-  const [selectedMenuImage, setSelectedMenuImage] = useState<string | null>(null);
+  const [selectedMenuImageIndex, setSelectedMenuImageIndex] = useState<number | null>(null);
+  const [menuImageZoom, setMenuImageZoom] = useState(1);
   const descriptionRef = useRef<HTMLParagraphElement>(null);
   const initial = Array.from(restaurant.restaurantName.trim())[0]?.toLocaleUpperCase() ?? "R";
   const bannerUrl = restaurant.bannerUrl?.trim() || null;
@@ -135,6 +136,7 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   const headline = restaurant.headline?.trim() || null;
   const description = restaurant.description?.trim() || null;
   const menuImages = restaurant.menuImages.filter((image) => image.trim().length > 0);
+  const selectedMenuImage = selectedMenuImageIndex === null ? null : menuImages[selectedMenuImageIndex] ?? null;
   const location = restaurant.location?.trim() || null;
   const latitude = Number(restaurant.latitude);
   const longitude = Number(restaurant.longitude);
@@ -170,6 +172,16 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
     : restaurant.isOpen
       ? { label: "Open", className: "border-emerald-200 bg-emerald-50 text-emerald-950", Icon: Store }
       : { label: "Closed", className: "border-red-200 bg-red-50 text-red-800", Icon: Store };
+
+  const openMenuImage = (index: number) => {
+    setSelectedMenuImageIndex(index);
+    setMenuImageZoom(1);
+  };
+  const moveMenuImage = (direction: -1 | 1) => {
+    if (selectedMenuImageIndex === null || menuImages.length < 2) return;
+    setSelectedMenuImageIndex((selectedMenuImageIndex + direction + menuImages.length) % menuImages.length);
+    setMenuImageZoom(1);
+  };
 
   return (
     <header className="relative z-10 bg-background">
@@ -231,19 +243,50 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
             {menuImages.map((image, index) => <button
               key={`${image}-${index}`}
               type="button"
-              onClick={() => setSelectedMenuImage(image)}
+              onClick={() => openMenuImage(index)}
               aria-label={`View menu photo ${index + 1}`}
               className="relative aspect-[4/3] w-40 shrink-0 overflow-hidden rounded-xl border bg-muted text-left outline-none transition hover:border-primary focus-visible:ring-2 focus-visible:ring-ring sm:w-48"
             >
               <Image src={image} alt={`${restaurant.restaurantName} menu photo ${index + 1}`} fill sizes="(min-width: 640px) 192px, 160px" className="object-cover" />
             </button>)}
           </div>
-          <Dialog open={selectedMenuImage !== null} onOpenChange={(open) => { if (!open) setSelectedMenuImage(null); }}>
-            <DialogContent className="max-w-3xl border-0 bg-transparent p-0 shadow-none sm:max-w-3xl" showCloseButton>
+          <Dialog open={selectedMenuImageIndex !== null} onOpenChange={(open) => { if (!open) { setSelectedMenuImageIndex(null); setMenuImageZoom(1); } }}>
+            <DialogContent
+              className="h-[min(90svh,900px)] w-[min(96vw,1100px)] max-w-none gap-0 overflow-hidden border-0 bg-black p-0 text-white shadow-2xl sm:rounded-xl"
+              onKeyDown={(event) => {
+                if (event.key === "ArrowLeft") moveMenuImage(-1);
+                if (event.key === "ArrowRight") moveMenuImage(1);
+              }}
+              showCloseButton={false}
+            >
               <DialogTitle className="sr-only">{restaurant.restaurantName} menu photo</DialogTitle>
-              {selectedMenuImage ? <div className="relative max-h-[85svh] min-h-48 w-full overflow-hidden rounded-xl bg-background">
-                <Image src={selectedMenuImage} alt={`${restaurant.restaurantName} menu`} width={1600} height={1200} className="max-h-[85svh] w-full object-contain" />
-              </div> : null}
+              {selectedMenuImage ? <>
+                <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-black/55 px-3 py-2.5 sm:px-4">
+                  <p className="text-sm font-medium">{selectedMenuImageIndex! + 1} / {menuImages.length}</p>
+                  <div className="flex items-center gap-1.5">
+                    <Button type="button" variant="ghost" size="icon" aria-label="Zoom out" disabled={menuImageZoom <= 1} onClick={() => setMenuImageZoom((zoom) => Math.max(1, zoom - 0.5))} className="size-10 text-white hover:bg-white/15 hover:text-white"><ZoomOut className="size-5" /></Button>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Reset zoom" disabled={menuImageZoom === 1} onClick={() => setMenuImageZoom(1)} className="size-10 text-white hover:bg-white/15 hover:text-white"><RotateCcw className="size-4" /></Button>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Zoom in" disabled={menuImageZoom >= 3} onClick={() => setMenuImageZoom((zoom) => Math.min(3, zoom + 0.5))} className="size-10 text-white hover:bg-white/15 hover:text-white"><ZoomIn className="size-5" /></Button>
+                    <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label="Close gallery" className="ml-1 size-10 text-white hover:bg-white/15 hover:text-white"><X className="size-5" /></Button></DialogClose>
+                  </div>
+                </div>
+                <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-black px-2 py-14 sm:px-12">
+                  <Image
+                    src={selectedMenuImage}
+                    alt={`${restaurant.restaurantName} menu photo ${selectedMenuImageIndex! + 1}`}
+                    width={1800}
+                    height={1400}
+                    priority
+                    onClick={() => setMenuImageZoom((zoom) => zoom === 1 ? 2 : 1)}
+                    style={{ transform: `scale(${menuImageZoom})` }}
+                    className={`max-h-full w-auto max-w-full select-none object-contain transition-transform duration-150 ${menuImageZoom === 1 ? "cursor-zoom-in" : "cursor-zoom-out"}`}
+                  />
+                </div>
+                {menuImages.length > 1 ? <>
+                  <Button type="button" variant="ghost" size="icon" aria-label="Previous menu photo" onClick={() => moveMenuImage(-1)} className="absolute left-2 top-1/2 z-20 size-11 -translate-y-1/2 rounded-full bg-black/55 text-white hover:bg-black/75 hover:text-white sm:left-3"><ChevronLeft className="size-6" /></Button>
+                  <Button type="button" variant="ghost" size="icon" aria-label="Next menu photo" onClick={() => moveMenuImage(1)} className="absolute right-2 top-1/2 z-20 size-11 -translate-y-1/2 rounded-full bg-black/55 text-white hover:bg-black/75 hover:text-white sm:right-3"><ChevronRight className="size-6" /></Button>
+                </> : null}
+              </> : null}
             </DialogContent>
           </Dialog>
         </section> : null}

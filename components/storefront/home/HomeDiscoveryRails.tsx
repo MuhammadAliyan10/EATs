@@ -39,7 +39,7 @@ function DiscoveryRail({ title, subtitle, seeAllHref, children }: {
   </section>;
 }
 
-function RestaurantCard({ restaurant }: { restaurant: CityHomeRestaurant }) {
+export function HomeRestaurantCard({ restaurant }: { restaurant: CityHomeRestaurant }) {
   const hasCoordinates = restaurant.latitude !== null && restaurant.longitude !== null
     && restaurant.latitude >= -90 && restaurant.latitude <= 90
     && restaurant.longitude >= -180 && restaurant.longitude <= 180;
@@ -110,7 +110,7 @@ export function HomeDiscoveryRails({ citySlug, products, restaurants, productTit
     </DiscoveryRail> : null}
     {orderedRestaurants.length ? <DiscoveryRail title="Restaurants near you" subtitle="Open restaurants appear first" seeAllHref={`/${citySlug}/restaurants`}>
       <div className="flex snap-x snap-proximity gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6 lg:px-0" aria-label="Restaurants; scroll horizontally" tabIndex={0}>
-        {orderedRestaurants.slice(0, 8).map((restaurant) => <RestaurantCard key={restaurant.id} restaurant={restaurant} />)}
+        {orderedRestaurants.slice(0, 8).map((restaurant) => <HomeRestaurantCard key={restaurant.id} restaurant={restaurant} />)}
       </div>
     </DiscoveryRail> : null}
   </>;

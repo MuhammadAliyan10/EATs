@@ -1,59 +1,253 @@
 import "server-only";
 
-import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { db } from "@/database/db";
-import { categories, cities, deals, marketplaceContent, marketplaceContentEntries, menuItems, restaurants } from "@/database/schema";
+import { categories, cities, itemAddOns, itemVariants, marketplaceContent, marketplaceContentEntries, menuItems, restaurants, reviews } from "@/database/schema";
+import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
+import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
+import type { CityHomeProduct, CityHomeRestaurant } from "@/lib/storefront/city-home-data";
+import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
+import type { StorefrontMenuNavigationItem } from "@/lib/storefront/menu-navigation-types";
 
-export type MarketplaceHomeEntity = { id: string; title: string; subtitle: string; imageUrl: string | null; href: string; price: number | null; entityType: "restaurant" | "item" | "deal" };
+export type MarketplaceHomeEntity =
+  | { type: "restaurant"; id: string; restaurant: CityHomeRestaurant }
+  | { type: "item"; id: string; product: CityHomeProduct }
+  | { type: "deal"; id: string; deal: CityDealSummary };
+
+/** Customer-safe DTO: no campaign IDs, internal names, author/audit fields, or lifecycle metadata. */
 export type MarketplaceHomeSection = {
-  id: string; type: "hero" | "banner" | "collection" | "announcement"; collectionType: string | null;
-  title: string; subtitle: string | null; message: string | null; imageUrl: string | null; mobileImageUrl: string | null;
-  ctaLabel: string | null; ctaHref: string | null; citySlug: string; capability: string; sectionOrder: number; priority: number;
+  type: "hero" | "banner" | "collection" | "announcement";
+  collectionType: "restaurants" | "items" | "deals" | null;
+  title: string;
+  subtitle: string | null;
+  message: string | null;
+  imageUrl: string | null;
+  mobileImageUrl: string | null;
+  ctaLabel: string | null;
+  ctaHref: string | null;
   entities: MarketplaceHomeEntity[];
 };
+export type MarketplaceHomePayload = {
+  sections: MarketplaceHomeSection[];
+  /** Internal server-only references used to resolve featured deals through the live Deals engine. */
+  dealSelections: { id: string; capability: "all" | "delivery" | "pickup" | "dine_in" }[];
+};
 
-async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomeSection[]> {
-  const [city] = await db.select({ slug: cities.slug }).from(cities).where(and(eq(cities.slug, citySlug), eq(cities.isActive, true))).limit(1);
-  if (!city) return [];
+const MAX_CAMPAIGNS = 12;
+const MAX_CAMPAIGN_CANDIDATES = 48;
+const MAX_ENTRIES = 144;
+const MAX_RESTAURANTS = 32;
+const MAX_ITEMS = 48;
+const MAX_DEALS = 24;
+
+function safeCampaignImage(url: string | null) {
+  if (!url) return null;
+  const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/+$/, "");
+  return base && url.startsWith(`${base}/marketplace/`) ? url : null;
+}
+
+async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePayload> {
+  const [city] = await db.select({ slug: cities.slug }).from(cities)
+    .where(and(eq(cities.slug, citySlug), eq(cities.isActive, true))).limit(1);
+  if (!city) return { sections: [], dealSelections: [] };
+
   const now = new Date();
-  const campaigns = await db.select().from(marketplaceContent)
-    .where(and(or(isNull(marketplaceContent.citySlug), eq(marketplaceContent.citySlug, citySlug)), inArray(marketplaceContent.status, ["published", "scheduled"]), or(isNull(marketplaceContent.startsAt), lte(marketplaceContent.startsAt, now)), or(isNull(marketplaceContent.endsAt), sql`${marketplaceContent.endsAt} > ${now}`)))
+  const candidates = await db.select().from(marketplaceContent)
+    .where(and(
+      or(isNull(marketplaceContent.citySlug), eq(marketplaceContent.citySlug, citySlug)),
+      or(
+        eq(marketplaceContent.status, "published"),
+        and(eq(marketplaceContent.status, "scheduled"), isNotNull(marketplaceContent.startsAt)),
+      ),
+      or(isNull(marketplaceContent.startsAt), lte(marketplaceContent.startsAt, now)),
+      or(isNull(marketplaceContent.endsAt), sql`${marketplaceContent.endsAt} > ${now}`),
+    ))
+    // This matches CMS scope precedence: city placements precede global placements;
+    // priority then explicit section order break ties within each scope.
     .orderBy(sql`case when ${marketplaceContent.citySlug} = ${citySlug} then 0 else 1 end`, desc(marketplaceContent.priority), asc(marketplaceContent.sectionOrder), desc(marketplaceContent.publishedAt), asc(marketplaceContent.id))
-    .limit(12);
-  if (!campaigns.length) return [];
-  const campaignIds = campaigns.map((row) => row.id);
-  const entries = await db.select().from(marketplaceContentEntries).where(inArray(marketplaceContentEntries.contentId, campaignIds)).orderBy(asc(marketplaceContentEntries.sortOrder)).limit(144);
-  const restaurantIds = entries.flatMap((entry) => entry.restaurantId ? [entry.restaurantId] : []);
-  const itemIds = entries.flatMap((entry) => entry.menuItemId ? [entry.menuItemId] : []);
-  const dealIds = entries.flatMap((entry) => entry.dealId ? [entry.dealId] : []);
-  const capabilityFilter = sql`(${marketplaceContent.capability} = 'all' or (${restaurants.features}->>'onlineStore' = 'true' and ${restaurants.features}->>(case when ${marketplaceContent.capability} = 'dine_in' then 'dineIn' else ${marketplaceContent.capability} end) = 'true'))`;
-  const orderableFilter = sql`${restaurants.features}->>'onlineStore' = 'true' and (${restaurants.features}->>'delivery' = 'true' or ${restaurants.features}->>'pickup' = 'true' or ${restaurants.features}->>'dineIn' = 'true')`;
-  const itemCapabilityFilter = sql`(${restaurants.features}->>'onlineStore' = 'true' and (${marketplaceContent.capability} = 'all' and (${restaurants.features}->>'delivery' = 'true' or ${restaurants.features}->>'pickup' = 'true' or ${restaurants.features}->>'dineIn' = 'true') or ${restaurants.features}->>(case when ${marketplaceContent.capability} = 'dine_in' then 'dineIn' else ${marketplaceContent.capability} end) = 'true'))`;
-  const [restaurantRows, itemRows, dealRows, ctaRows] = await Promise.all([
-    restaurantIds.length ? db.select({ id: restaurants.id, name: restaurants.name, slug: restaurants.slug, citySlug: restaurants.citySlug, location: restaurants.location, imageUrl: restaurants.bannerUrl, logoUrl: restaurants.logoUrl, campaignId: marketplaceContentEntries.contentId }).from(marketplaceContentEntries).innerJoin(restaurants, eq(restaurants.id, marketplaceContentEntries.restaurantId)).innerJoin(marketplaceContent, eq(marketplaceContent.id, marketplaceContentEntries.contentId)).where(and(inArray(restaurants.id, restaurantIds), eq(restaurants.isActive, true), eq(restaurants.citySlug, citySlug), eq(marketplaceContentEntries.entityType, "restaurant"), capabilityFilter)) : Promise.resolve([]),
-    itemIds.length ? db.select({ id: menuItems.id, name: menuItems.name, imageUrl: menuItems.imageUrl, basePrice: menuItems.basePrice, restaurantName: restaurants.name, campaignId: marketplaceContentEntries.contentId }).from(marketplaceContentEntries).innerJoin(menuItems, eq(menuItems.id, marketplaceContentEntries.menuItemId)).innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId)).innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, restaurants.id))).innerJoin(marketplaceContent, eq(marketplaceContent.id, marketplaceContentEntries.contentId)).where(and(inArray(menuItems.id, itemIds), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(restaurants.isActive, true), eq(restaurants.citySlug, citySlug), eq(categories.isActive, true), eq(categories.isArchived, false), eq(marketplaceContentEntries.entityType, "item"), itemCapabilityFilter)) : Promise.resolve([]),
-    dealIds.length ? db.select({ id: deals.id, name: deals.name, imageUrl: deals.imageUrl, dealPrice: deals.dealPrice, restaurantName: restaurants.name, campaignId: marketplaceContentEntries.contentId }).from(marketplaceContentEntries).innerJoin(deals, eq(deals.id, marketplaceContentEntries.dealId)).innerJoin(restaurants, eq(restaurants.id, deals.restaurantId)).innerJoin(marketplaceContent, eq(marketplaceContent.id, marketplaceContentEntries.contentId)).where(and(inArray(deals.id, dealIds), eq(deals.isActive, true), eq(deals.isArchived, false), eq(restaurants.isActive, true), eq(restaurants.citySlug, citySlug), orderableFilter, or(isNull(deals.validFrom), lte(deals.validFrom, now)), or(isNull(deals.validUntil), sql`${deals.validUntil} > ${now}`), eq(marketplaceContentEntries.entityType, "deal"), capabilityFilter)) : Promise.resolve([]),
-    campaigns.some((campaign) => campaign.ctaRestaurantId) ? db.select({ id: restaurants.id, slug: restaurants.slug, citySlug: restaurants.citySlug, isActive: restaurants.isActive }).from(restaurants).where(inArray(restaurants.id, campaigns.flatMap((campaign) => campaign.ctaRestaurantId ? [campaign.ctaRestaurantId] : []))) : Promise.resolve([]),
+    .limit(MAX_CAMPAIGN_CANDIDATES);
+  const perTypeLimit = { hero: 1, banner: 2, collection: 8, announcement: 3 } as const;
+  const campaignCounts = { hero: 0, banner: 0, collection: 0, announcement: 0 };
+  let campaignCount = 0;
+  const campaigns = candidates.filter((campaign) => {
+    const type = campaign.type as keyof typeof perTypeLimit;
+    if (!(type in perTypeLimit) || campaignCounts[type] >= perTypeLimit[type] || campaignCount >= MAX_CAMPAIGNS) return false;
+    campaignCounts[type] += 1;
+    campaignCount += 1;
+    return true;
+  });
+  if (!campaigns.length) return { sections: [], dealSelections: [] };
+
+  const campaignIds = campaigns.map(({ id }) => id);
+  const entries = await db.select().from(marketplaceContentEntries)
+    .where(inArray(marketplaceContentEntries.contentId, campaignIds))
+    .orderBy(asc(marketplaceContentEntries.sortOrder), asc(marketplaceContentEntries.id))
+    .limit(MAX_ENTRIES);
+  const entriesByCampaign = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    const group = entriesByCampaign.get(entry.contentId);
+    if (group) group.push(entry);
+    else entriesByCampaign.set(entry.contentId, [entry]);
+  }
+
+  const selected = new Map<string, typeof entries[number]>();
+  const typeLimit = { restaurant: MAX_RESTAURANTS, item: MAX_ITEMS, deal: MAX_DEALS } as const;
+  const selectedCounts = { restaurant: 0, item: 0, deal: 0 };
+  for (const campaign of campaigns) {
+    if (campaign.type !== "collection") continue;
+    const expected = campaign.collectionType === "restaurants" ? "restaurant" : campaign.collectionType === "items" ? "item" : "deal";
+    for (const entry of entriesByCampaign.get(campaign.id) ?? []) {
+      if (entry.entityType !== expected || selectedCounts[expected] >= typeLimit[expected]) continue;
+      const entityId = entry.restaurantId ?? entry.menuItemId ?? entry.dealId;
+      if (!entityId) continue;
+      selected.set(`${campaign.id}:${entityId}`, entry);
+      selectedCounts[expected] += 1;
+    }
+  }
+  const restaurantIds = [...new Set([...selected.values()].flatMap((entry) => entry.restaurantId ? [entry.restaurantId] : []))];
+  const itemIds = [...new Set([...selected.values()].flatMap((entry) => entry.menuItemId ? [entry.menuItemId] : []))];
+  const capabilityFilter = sql`(
+    ${marketplaceContent.capability} = 'all' or
+    (${restaurants.features}->>'onlineStore' = 'true' and ${restaurants.features}->>
+      (case when ${marketplaceContent.capability} = 'dine_in' then 'dineIn' else ${marketplaceContent.capability} end) = 'true')
+  )`;
+  const itemOrderable = sql`${restaurants.features}->>'onlineStore' = 'true' and (
+    ${restaurants.features}->>'delivery' = 'true' or ${restaurants.features}->>'pickup' = 'true' or ${restaurants.features}->>'dineIn' = 'true'
+  )`;
+  const [restaurantRows, itemRows, ctaRows] = await Promise.all([
+    restaurantIds.length ? db.select({
+      id: restaurants.id, name: restaurants.name, slug: restaurants.slug, citySlug: restaurants.citySlug,
+      imageUrl: restaurants.bannerUrl, logoUrl: restaurants.logoUrl, location: restaurants.location,
+      latitude: restaurants.latitude, longitude: restaurants.longitude, rating: restaurants.averageRating,
+      reviewCount: restaurants.reviewCount, features: restaurants.features, campaignId: marketplaceContentEntries.contentId,
+    }).from(marketplaceContentEntries)
+      .innerJoin(restaurants, eq(restaurants.id, marketplaceContentEntries.restaurantId))
+      .innerJoin(marketplaceContent, eq(marketplaceContent.id, marketplaceContentEntries.contentId))
+      .where(and(inArray(restaurants.id, restaurantIds), eq(restaurants.isActive, true), eq(restaurants.citySlug, citySlug), eq(marketplaceContentEntries.entityType, "restaurant"), capabilityFilter)) : Promise.resolve([]),
+    itemIds.length ? db.select({
+      id: menuItems.id, name: menuItems.name, description: menuItems.description, imageUrl: menuItems.imageUrl,
+      basePrice: menuItems.basePrice, restaurantId: restaurants.id, restaurantName: restaurants.name,
+      restaurantSlug: restaurants.slug, citySlug: restaurants.citySlug, categoryName: categories.name,
+      features: restaurants.features, campaignId: marketplaceContentEntries.contentId,
+    }).from(marketplaceContentEntries)
+      .innerJoin(menuItems, eq(menuItems.id, marketplaceContentEntries.menuItemId))
+      .innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId))
+      .innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, menuItems.restaurantId)))
+      .innerJoin(marketplaceContent, eq(marketplaceContent.id, marketplaceContentEntries.contentId))
+      .where(and(
+        inArray(menuItems.id, itemIds), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false),
+        eq(restaurants.isActive, true), eq(restaurants.citySlug, citySlug), itemOrderable,
+        eq(categories.isActive, true), eq(categories.isArchived, false),
+        eq(marketplaceContentEntries.entityType, "item"), capabilityFilter,
+      )) : Promise.resolve([]),
+    campaigns.some((campaign) => campaign.ctaRestaurantId) ? db.select({
+      id: restaurants.id, slug: restaurants.slug, citySlug: restaurants.citySlug, isActive: restaurants.isActive, features: restaurants.features,
+    }).from(restaurants).where(inArray(restaurants.id, campaigns.flatMap((campaign) => campaign.ctaRestaurantId ? [campaign.ctaRestaurantId] : []))) : Promise.resolve([]),
   ]);
-  const entityMap = new Map<string, MarketplaceHomeEntity[]>();
-  const add = (campaignId: string, entity: MarketplaceHomeEntity) => entityMap.set(campaignId, [...(entityMap.get(campaignId) ?? []), entity]);
-  restaurantRows.forEach((row) => add(row.campaignId, { id: row.id, entityType: "restaurant", title: row.name, subtitle: row.location ?? "Explore restaurant", imageUrl: row.imageUrl ?? row.logoUrl, href: `/${row.citySlug}/${row.slug}`, price: null }));
-  itemRows.forEach((row) => add(row.campaignId, { id: row.id, entityType: "item", title: row.name, subtitle: row.restaurantName, imageUrl: row.imageUrl, href: `/${citySlug}/menu?q=${encodeURIComponent(row.name)}`, price: row.basePrice }));
-  dealRows.forEach((row) => add(row.campaignId, { id: row.id, entityType: "deal", title: row.name, subtitle: row.restaurantName, imageUrl: row.imageUrl, href: `/${citySlug}/deals?q=${encodeURIComponent(row.name)}`, price: row.dealPrice }));
+
+  const [variants, addOns, ratings] = await Promise.all([
+    itemRows.length ? db.select({ id: itemVariants.id, menuItemId: itemVariants.menuItemId, name: itemVariants.name, price: itemVariants.price, isAvailable: itemVariants.isAvailable })
+      .from(itemVariants).where(and(inArray(itemVariants.menuItemId, itemRows.map(({ id }) => id)), eq(itemVariants.isArchived, false))).orderBy(asc(itemVariants.price), asc(itemVariants.id)) : Promise.resolve([]),
+    itemRows.length ? db.select({ id: itemAddOns.id, menuItemId: itemAddOns.menuItemId, name: itemAddOns.name, price: itemAddOns.price })
+      .from(itemAddOns).where(and(inArray(itemAddOns.menuItemId, itemRows.map(({ id }) => id)), eq(itemAddOns.isAvailable, true), eq(itemAddOns.isArchived, false))).orderBy(asc(itemAddOns.name), asc(itemAddOns.id)) : Promise.resolve([]),
+    itemRows.length ? db.select({ menuItemId: reviews.menuItemId, rating: sql<number>`round(avg(${reviews.rating})::numeric, 1)::real`, reviewCount: sql<number>`count(*)::int` })
+      .from(reviews).where(and(inArray(reviews.menuItemId, itemRows.map(({ id }) => id)), sql`${reviews.rating} between 1 and 5`)).groupBy(reviews.menuItemId) : Promise.resolve([]),
+  ]);
+  const availability = await getBatchStoreAvailability([...new Map([
+    ...restaurantRows.map((row) => [row.id, { id: row.id, isActive: true }] as const),
+    ...itemRows.map((row) => [row.restaurantId, { id: row.restaurantId, isActive: true }] as const),
+  ]).values()], now);
+
+  const variantsByItem = new Map<string, typeof variants>();
+  for (const variant of variants) variantsByItem.set(variant.menuItemId, [...(variantsByItem.get(variant.menuItemId) ?? []), variant]);
+  const addOnsByItem = new Map<string, typeof addOns>();
+  for (const addOn of addOns) addOnsByItem.set(addOn.menuItemId, [...(addOnsByItem.get(addOn.menuItemId) ?? []), addOn]);
+  const ratingsByItem = new Map(ratings.map((row) => [row.menuItemId, row]));
+  const restaurantEntities = new Map<string, MarketplaceHomeEntity>();
+  for (const row of restaurantRows) {
+    const state = availability.get(row.id) ?? { isOpen: false, isPaused: false };
+    const features = restaurantFeaturesSchema.safeParse(row.features);
+    restaurantEntities.set(`${row.campaignId}:${row.id}`, { type: "restaurant", id: row.id, restaurant: {
+      id: row.id, name: row.name, slug: row.slug, citySlug: row.citySlug,
+      imageUrl: row.imageUrl?.trim() || row.logoUrl, location: row.location,
+      latitude: row.latitude === null || !Number.isFinite(Number(row.latitude)) ? null : Number(row.latitude), longitude: row.longitude === null || !Number.isFinite(Number(row.longitude)) ? null : Number(row.longitude),
+      rating: row.rating && row.rating > 0 ? Number(row.rating) : null, reviewCount: row.reviewCount ?? 0,
+      deliveryEnabled: features.success && features.data.delivery, pickupEnabled: features.success && features.data.pickup,
+      isOpen: state.isOpen, isPaused: state.isPaused, distanceKm: null,
+    } });
+  }
+
+  const itemEntities = new Map<string, MarketplaceHomeEntity>();
+  for (const row of itemRows) {
+    const currentVariants = variantsByItem.get(row.id) ?? [];
+    const availableVariants = currentVariants.filter((variant) => variant.isAvailable);
+    if (currentVariants.length > 0 && availableVariants.length === 0) continue;
+    const rating = ratingsByItem.get(row.id);
+    const state = availability.get(row.restaurantId) ?? { isOpen: false, isPaused: false };
+    const features = restaurantFeaturesSchema.safeParse(row.features);
+    const item: StorefrontMenuNavigationItem = {
+      id: row.id, name: row.name, description: row.description, imageUrl: row.imageUrl,
+      basePrice: Number(row.basePrice), displayPrice: availableVariants.length ? Number(availableVariants[0]!.price) : Number(row.basePrice),
+      displayPriceFrom: availableVariants.length > 0, isAvailable: state.isOpen,
+      rating: rating && Number(rating.reviewCount) > 0 ? Number(rating.rating) : null,
+      reviewCount: Number(rating?.reviewCount ?? 0),
+      variants: availableVariants.map((variant) => ({ id: variant.id, name: variant.name, price: Number(variant.price) })),
+      addOns: (addOnsByItem.get(row.id) ?? []).map((addOn) => ({ id: addOn.id, name: addOn.name, price: Number(addOn.price) })),
+    };
+    const canOrder = state.isOpen && Boolean(features.success && features.data.onlineStore && (features.data.delivery || features.data.pickup || features.data.dineIn));
+    itemEntities.set(`${row.campaignId}:${row.id}`, { type: "item", id: row.id, product: {
+      item, restaurant: { restaurantId: row.restaurantId, restaurantName: row.restaurantName, restaurantSlug: row.restaurantSlug, citySlug: row.citySlug },
+      categoryName: row.categoryName, orderCount: 0, distanceKm: null, canOrder,
+    } });
+  }
+
   const ctaRestaurantById = new Map(ctaRows.filter((row) => row.isActive && row.citySlug === citySlug).map((row) => [row.id, row]));
-  return campaigns.flatMap((campaign) => {
-    const ctaHref = campaign.ctaType === "restaurant" ? (() => { const restaurant = campaign.ctaRestaurantId ? ctaRestaurantById.get(campaign.ctaRestaurantId) : null; return restaurant ? `/${restaurant.citySlug}/${restaurant.slug}` : null; })()
+
+  const sections = campaigns.flatMap((campaign) => {
+    const ctaCandidate = campaign.ctaRestaurantId ? ctaRestaurantById.get(campaign.ctaRestaurantId) : null;
+    const ctaFeatures = ctaCandidate ? restaurantFeaturesSchema.safeParse(ctaCandidate.features) : null;
+    const capability = campaign.capability as MarketplaceHomePayload["dealSelections"][number]["capability"];
+    const featureKey = capability === "dine_in" ? "dineIn" : capability;
+    const ctaCapabilityAllowed = !ctaCandidate || capability === "all" || Boolean(ctaFeatures?.success && ctaFeatures.data.onlineStore && ctaFeatures.data[featureKey as "delivery" | "pickup" | "dineIn"]);
+    const ctaRestaurant = ctaCapabilityAllowed ? ctaCandidate : null;
+    const ctaHref = campaign.ctaType === "restaurant" ? (ctaRestaurant ? `/${ctaRestaurant.citySlug}/${ctaRestaurant.slug}` : null)
       : campaign.ctaType === "restaurants" ? `/${citySlug}/restaurants`
         : campaign.ctaType === "menu" ? `/${citySlug}/menu`
           : campaign.ctaType === "deals" ? `/${citySlug}/deals` : null;
-    const entities = (entityMap.get(campaign.id) ?? []).slice(0, 12);
-    if (campaign.type === "collection" && !entities.length) return [];
+    const imageUrl = safeCampaignImage(campaign.imageUrl);
+    const mobileImageUrl = safeCampaignImage(campaign.mobileImageUrl);
+    if ((campaign.type === "hero" || campaign.type === "banner") && (!imageUrl || !ctaHref || !campaign.ctaLabel)) return [];
+
+    const expectedType = campaign.collectionType === "restaurants" ? "restaurant" : campaign.collectionType === "items" ? "item" : "deal";
+    const campaignEntities: MarketplaceHomeEntity[] = [];
+    for (const entry of entriesByCampaign.get(campaign.id) ?? []) {
+      if (entry.entityType !== expectedType) continue;
+      const entityId = entry.restaurantId ?? entry.menuItemId ?? entry.dealId;
+      if (!entityId || !selected.has(`${campaign.id}:${entityId}`)) continue;
+      const entity = expectedType === "restaurant" ? restaurantEntities.get(`${campaign.id}:${entityId}`)
+        : expectedType === "item" ? itemEntities.get(`${campaign.id}:${entityId}`)
+          : { type: "deal" as const, id: entityId, deal: null as unknown as CityDealSummary };
+      if (entity) campaignEntities.push(entity);
+    }
+    if (campaign.type === "collection" && !campaignEntities.length) return [];
     if (campaign.ctaType === "restaurant" && !ctaHref) return [];
-    return [{ id: campaign.id, type: campaign.type as MarketplaceHomeSection["type"], collectionType: campaign.collectionType, title: campaign.title, subtitle: campaign.subtitle, message: campaign.message, imageUrl: campaign.imageUrl, mobileImageUrl: campaign.mobileImageUrl, ctaLabel: campaign.ctaLabel, ctaHref, citySlug, capability: campaign.capability, sectionOrder: campaign.sectionOrder, priority: campaign.priority, entities }];
+    return [{
+      type: campaign.type as MarketplaceHomeSection["type"], collectionType: campaign.collectionType as MarketplaceHomeSection["collectionType"],
+      title: campaign.title, subtitle: campaign.subtitle, message: campaign.message,
+      imageUrl, mobileImageUrl, ctaLabel: campaign.ctaLabel, ctaHref, entities: campaignEntities,
+    }];
   });
+  const dealSelections = campaigns.flatMap((campaign) => (entriesByCampaign.get(campaign.id) ?? [])
+    .filter((entry) => entry.entityType === "deal" && entry.dealId && selected.has(`${campaign.id}:${entry.dealId}`))
+    .map((entry) => ({ id: entry.dealId!, capability: campaign.capability as MarketplaceHomePayload["dealSelections"][number]["capability"] })));
+  return { sections, dealSelections };
 }
 
 export function getMarketplaceHomeContent(citySlug: string) {
-  return unstable_cache(() => readMarketplaceHome(citySlug), ["marketplace-home-v1", citySlug], { revalidate: 30, tags: ["marketplace-content", `marketplace-city-${citySlug}`] })();
+  const normalized = citySlug.trim().toLowerCase();
+  if (normalized.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalized)) return Promise.resolve({ sections: [], dealSelections: [] });
+  return unstable_cache(() => readMarketplaceHome(normalized), ["marketplace-home-v2", normalized], {
+    revalidate: 10, tags: ["marketplace-content", `marketplace-city-${normalized}`],
+  })();
 }

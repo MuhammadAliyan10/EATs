@@ -44,6 +44,27 @@ function isMissingRateLimitTable(error: unknown): boolean {
   return false;
 }
 
+function authFailureDiagnostics(error: unknown): Array<{ name: string; code?: string }> {
+  const diagnostics: Array<{ name: string; code?: string }> = [];
+  const visited = new Set<object>();
+  let current: unknown = error;
+
+  while (typeof current === "object" && current !== null && !visited.has(current) && diagnostics.length < 5) {
+    visited.add(current);
+    const candidate = current as { name?: unknown; code?: unknown; cause?: unknown };
+    const code = typeof candidate.code === "string" && /^[A-Z0-9_]+$/.test(candidate.code)
+      ? candidate.code
+      : undefined;
+    diagnostics.push({
+      name: typeof candidate.name === "string" ? candidate.name : "Error",
+      ...(code ? { code } : {}),
+    });
+    current = candidate.cause;
+  }
+
+  return diagnostics;
+}
+
 function loginFailureResponse(label: string, error: unknown): LoginResponseError {
   if (isMissingRateLimitTable(error)) {
     console.error(`${label}: auth_rate_limits table is missing. Apply the pending database migrations.`);
@@ -54,7 +75,10 @@ function loginFailureResponse(label: string, error: unknown): LoginResponseError
     };
   }
 
-  console.error(`${label}: authentication failed unexpectedly.`);
+  // Keep credentials, SQL text, and query parameters out of logs while making
+  // operational failures (for example, DB timeouts or missing relations)
+  // distinguishable from normal invalid-credential responses.
+  console.error(`${label}: authentication failed unexpectedly.`, authFailureDiagnostics(error));
   return { error: "An unexpected error occurred. Please try again later." };
 }
 

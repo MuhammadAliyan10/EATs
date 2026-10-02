@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -155,6 +156,9 @@ export function PortalLogin({ kind, login }: { kind: PortalKind; login: LoginAct
             <p className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-slate-500">{content.brand}</p>
             <h1 className="text-3xl font-semibold tracking-tight text-slate-950 sm:text-[2.15rem]">{content.title}</h1>
             <p className="mt-2 text-sm leading-6 text-slate-500">{content.subtitle}</p>
+            {kind === "restaurant" ? (
+              <p className="mt-2 text-sm leading-6 text-slate-600">New restaurant? Sign in now to set up your menu and tables before launch.</p>
+            ) : null}
 
             <Form {...form}>
               <form onSubmit={form.handleSubmit(submit)} className="mt-9 space-y-5" noValidate>
@@ -215,6 +219,13 @@ export function PortalLogin({ kind, login }: { kind: PortalKind; login: LoginAct
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
               Sign in with the account issued to you. Account status and sign-in attempt limits are checked securely.
             </div>
+            <p className="mt-5 text-center text-sm text-slate-500">
+              {kind === "platform" ? (
+                <>Restaurant owner or staff? <Link href="/admin/login" className="font-semibold text-slate-900 underline underline-offset-4">Sign in to your restaurant</Link></>
+              ) : (
+                <>Platform administrator? <Link href="/platform/login" className="font-semibold text-slate-900 underline underline-offset-4">Sign in to platform</Link></>
+              )}
+            </p>
           </div>
         </div>
 

@@ -10,7 +10,10 @@ import { requireManagerPermission } from "@/lib/auth/session";
 async function invalidatePublicMenu(restaurantId: string) {
   updateTag(`public-menu-${restaurantId}`);
   const [restaurant] = await db.select({ citySlug: restaurants.citySlug }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
-  if (restaurant) updateTag(`public-city-menu-${restaurant.citySlug}`);
+  if (restaurant) {
+    updateTag(`public-city-menu-${restaurant.citySlug}`);
+    updateTag(`city-home-${restaurant.citySlug}`);
+  }
 }
 
 export type CategoryWithItemCount = Pick<typeof categories.$inferSelect, "id" | "name" | "slug" | "description" | "sortOrder" | "isActive" | "createdAt"> & { itemCount: number };
@@ -86,6 +89,14 @@ export async function upsertCategory(data: CategoryFormValues, categoryId?: stri
     await invalidatePublicMenu(session.restaurantId);
     return { success: true };
   } catch (error) {
+    // The scoped unique index is the concurrency-safe source of truth. The
+    // preflight check above gives a fast message, while this handles two
+    // requests that try to create the same tenant slug at the same time.
+    const databaseError = error as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } };
+    const pgError = databaseError.cause ?? databaseError;
+    if (pgError.code === "23505" && pgError.constraint === "categories_tenant_slug_unique") {
+      return { success: false, error: "A category with this slug already exists. Please choose a different slug." };
+    }
     console.error("Error upserting category:", error);
     return { success: false, error: "Failed to save category" };
   }

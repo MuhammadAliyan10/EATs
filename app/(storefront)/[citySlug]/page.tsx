@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { CityHomeDiscovery } from "@/components/storefront/home/CityHomeDiscovery";
 import { getCityHomeData, type CityHomeData } from "@/lib/storefront/city-home-data";
-import { getCityDealsPage } from "@/server/actions/city-deals";
+import { getCityDealsByIds, getCityDealsPage } from "@/server/actions/city-deals";
 import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import type { CityMenuSmartFilters } from "@/lib/storefront/city-menu-types";
 import { getMarketplaceHomeContent } from "@/lib/storefront/marketplace-content";
+import { replaceMarketplaceDeals } from "@/components/storefront/home/MarketplaceHomeContent";
 
 export async function generateMetadata({ params }: { params: Promise<{ citySlug: string }> }): Promise<Metadata> {
   const { citySlug } = await params;
@@ -36,12 +37,31 @@ export default async function CityPortalPage({ params }: { params: Promise<{ cit
   ]);
   const data = discoveryResult.status === "fulfilled" ? discoveryResult.value : EMPTY_HOME;
   const deals: CityDealSummary[] = dealsResult.status === "fulfilled" ? dealsResult.value.items.slice(0, 6) : [];
-  const marketplace = marketplaceResult.status === "fulfilled" ? marketplaceResult.value : [];
+  const cmsPayload = marketplaceResult.status === "fulfilled" ? marketplaceResult.value : { sections: [], dealSelections: [] };
+  if (marketplaceResult.status === "rejected") console.error("[storefront] Marketplace content could not be loaded", marketplaceResult.reason);
+  const dealGroups = new Map<string, { capability: "all" | "delivery" | "pickup" | "dine_in"; ids: string[] }>();
+  for (const selection of cmsPayload.dealSelections) {
+    const group = dealGroups.get(selection.capability) ?? { capability: selection.capability, ids: [] };
+    if (!group.ids.includes(selection.id)) group.ids.push(selection.id);
+    dealGroups.set(selection.capability, group);
+  }
+  const dealResults = await Promise.allSettled([...dealGroups.values()].map((group) => getCityDealsByIds({ citySlug, ids: group.ids, capability: group.capability })));
+  const cmsDealById = new Map<string, CityDealSummary>();
+  let marketplaceDealFailed = false;
+  dealResults.forEach((result) => {
+    if (result.status === "rejected") {
+      marketplaceDealFailed = true;
+      console.error("[storefront] Marketplace deal references could not be resolved", result.reason);
+      return;
+    }
+    for (const deal of result.value.items) cmsDealById.set(deal.id, deal);
+  });
+  const marketplace = replaceMarketplaceDeals(cmsPayload.sections, cmsDealById);
   return <CityHomeDiscovery
     data={data}
     citySlug={citySlug}
     deals={deals}
     marketplace={marketplace}
-    failed={{ discovery: discoveryResult.status === "rejected", deals: dealsResult.status === "rejected" }}
+    failed={{ discovery: discoveryResult.status === "rejected", deals: dealsResult.status === "rejected", marketplace: marketplaceResult.status === "rejected" || marketplaceDealFailed }}
   />;
 }

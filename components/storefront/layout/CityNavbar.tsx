@@ -29,10 +29,9 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
 
   if (pathname === `/${citySlug}/checkout` || isRestaurantStorefrontPath(pathname, citySlug)) return null;
 
-  const formattedCity = citySlug.replace("-", " ");
-  const eatsMatch = formattedCity.match(/^(.*?)(eats)$/i);
-  const cityPrefix = eatsMatch ? eatsMatch[1] : formattedCity;
-  const hasEatsSuffix = !!eatsMatch;
+  const formattedCity = citySlug.replaceAll("-", " ").trim();
+  const eatsMatch = formattedCity.match(/^(.*?)\s*eats$/i);
+  const cityPrefix = (eatsMatch ? eatsMatch[1] : formattedCity).trim();
   const cityName = cityPrefix.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
   return (
@@ -52,13 +51,11 @@ export function CityNavbar({ citySlug }: CityNavbarProps) {
 
       {/* Center: City Title */}
       <div className="flex min-w-0 justify-center">
-        <h1 className="inline-flex items-baseline whitespace-nowrap font-bold text-lg capitalize tracking-tight text-foreground md:text-xl">
-          <span>{cityPrefix}</span>
-          {hasEatsSuffix && (
-            <span className="ml-0.5 inline-flex items-baseline">
-              <span className="font-signature text-[28px] font-normal leading-none text-primary">Eats</span>
-            </span>
-          )}
+        <h1 aria-label={`${cityName} Eats`} className="inline-flex items-center gap-1 whitespace-nowrap font-bold text-lg capitalize tracking-tight text-foreground md:gap-1.5 md:text-xl">
+          <span className="leading-none">{cityPrefix}</span>
+          <span className="inline-flex items-center">
+            <span className="font-signature text-[28px] font-normal leading-none text-primary md:text-[30px]">Eats</span>
+          </span>
         </h1>
       </div>
 

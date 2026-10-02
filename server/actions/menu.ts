@@ -17,7 +17,10 @@ const slugify = (text: string) =>
 async function invalidatePublicMenu(restaurantId: string) {
   updateTag(`public-menu-${restaurantId}`);
   const [restaurant] = await db.select({ citySlug: restaurants.citySlug }).from(restaurants).where(eq(restaurants.id, restaurantId)).limit(1);
-  if (restaurant) updateTag(`public-city-menu-${restaurant.citySlug}`);
+  if (restaurant) {
+    updateTag(`public-city-menu-${restaurant.citySlug}`);
+    updateTag(`city-home-${restaurant.citySlug}`);
+  }
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────

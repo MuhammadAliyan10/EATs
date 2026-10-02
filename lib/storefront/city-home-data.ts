@@ -179,7 +179,36 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       .orderBy(desc(menuItems.updatedAt), asc(menuItems.name))
       .limit(PRODUCT_LIMIT);
 
-  const productRows = [...popularRows, ...featuredRows];
+  // Keep the home menu useful for newly launched restaurants that have no
+  // order history and have not manually featured an item yet.
+  const menuRows = !popularRows.length && !featuredRows.length ? await db.select({
+      id: menuItems.id,
+      name: menuItems.name,
+      description: menuItems.description,
+      imageUrl: menuItems.imageUrl,
+      basePrice: menuItems.basePrice,
+      categoryId: categories.id,
+      categoryName: categories.name,
+      restaurantId: restaurants.id,
+      restaurantName: restaurants.name,
+      restaurantSlug: restaurants.slug,
+      citySlug: restaurants.citySlug,
+      latitude: restaurants.latitude,
+      longitude: restaurants.longitude,
+      maxDeliveryRadiusKm: restaurants.maxDeliveryRadiusKm,
+      features: restaurants.features,
+    }).from(menuItems)
+      .innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId))
+      .innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, menuItems.restaurantId)))
+      .where(and(
+        eq(restaurants.citySlug, citySlug), eq(restaurants.isActive, true),
+        eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false),
+        eq(categories.isActive, true), eq(categories.isArchived, false),
+      ))
+      .orderBy(desc(menuItems.updatedAt), asc(menuItems.name))
+      .limit(PRODUCT_LIMIT) : [];
+
+  const productRows = [...popularRows, ...featuredRows, ...menuRows];
   const restaurantIds = [...new Set([
     ...restaurantRows.map((row) => row.id),
     ...productRows.map((row) => row.restaurantId),
@@ -262,7 +291,7 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
   const popularityMap = new Map<string, number>();
   for (const row of popularRows) popularityMap.set(row.id, row.orderCount);
   const popular = distanceOrder(popularRows.map((row) => mapProduct(row, row.orderCount)));
-  const featured = distanceOrder(featuredRows.map((row) => mapProduct(row, popularityMap.get(row.id) ?? 0)));
+  const featured = distanceOrder([...featuredRows, ...menuRows].map((row) => mapProduct(row, popularityMap.get(row.id) ?? 0)));
 
   const mappedRestaurants = distanceOrder(restaurantRows.map((row) => {
     const status = availability(row.id);
@@ -337,7 +366,7 @@ async function getRankedItems(citySlug: string, cutoff: Date, limit: number) {
 export async function getCityHomeData(citySlug: string, coordinates: Coordinates): Promise<CityHomeData> {
   const getCachedBase = unstable_cache(
     () => getCityHomeBase(citySlug),
-    ["city-home-discovery-v1", citySlug],
+    ["city-home-discovery-v2", citySlug],
     { revalidate: 45, tags: [`city-home-${citySlug}`, "restaurants"] },
   );
   const data = await getCachedBase();

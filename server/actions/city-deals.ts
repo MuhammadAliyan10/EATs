@@ -21,6 +21,7 @@ const smartFiltersSchema = z.object({
 
 const filtersSchema = z.object({
   citySlug: z.string().trim().min(1).max(100), search: z.string().trim().max(100).default(""),
+  ids: z.array(z.string().uuid()).max(24).optional(),
   types: z.array(z.enum(["combo", "event"])).max(2).default([]), smartFilters: smartFiltersSchema,
   cursor: z.string().max(300).nullable().default(null), limit: z.number().int().positive().default(CITY_DEALS_PAGE_SIZE),
 }).transform((value): CityDealsFilters => ({
@@ -132,6 +133,7 @@ async function queryCityDeals(filters: CityDealsFilters): Promise<CityDealsPageR
     or(isNull(deals.validFrom), lte(deals.validFrom, new Date()))!,
     or(isNull(deals.validUntil), gte(deals.validUntil, new Date()))!,
   ];
+  if (filters.ids?.length) conditions.push(inArray(deals.id, filters.ids));
   if (filters.types.length) conditions.push(inArray(deals.dealType, filters.types));
   if (filters.search.length >= 2) {
     const pattern = `%${escapeLike(filters.search)}%`;
@@ -226,6 +228,27 @@ export async function getCityDealsPage(input: unknown): Promise<CityDealsPageRes
   const filters = parsed.data;
   if (filters.smartFilters.availability.openNow || filters.smartFilters.location.nearMe) return queryCityDeals(filters);
   return cachedCityDeals(filters);
+}
+
+/** Resolve CMS-selected deal references through the same live eligibility and deal engine as the Deals page. */
+export async function getCityDealsByIds(input: unknown): Promise<CityDealsPageResult> {
+  const parsed = z.object({
+    citySlug: z.string().trim().min(1).max(100), ids: z.array(z.string().uuid()).max(24),
+    capability: z.enum(["all", "delivery", "pickup", "dine_in"]).default("all"),
+  }).safeParse(input);
+  if (!parsed.success || !parsed.data.ids.length) return { items: [], nextCursor: null, hasMore: false };
+  const capability = parsed.data.capability;
+  const filters: CityDealsFilters = {
+    citySlug: parsed.data.citySlug.toLowerCase(), ids: parsed.data.ids, search: "", types: [], cursor: null, limit: parsed.data.ids.length,
+    smartFilters: {
+      product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },
+      fulfillment: { delivery: capability === "delivery", pickup: capability === "pickup", dineIn: capability === "dine_in" },
+      availability: { openNow: false }, location: { nearMe: false },
+    },
+  };
+  const result = await queryCityDeals(filters);
+  const rank = new Map(parsed.data.ids.map((id, index) => [id, index]));
+  return { ...result, items: result.items.sort((a, b) => (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER)) };
 }
 
 export async function getCityDealsSmartOptions(citySlug: string): Promise<CityDealsSmartOptions> {
