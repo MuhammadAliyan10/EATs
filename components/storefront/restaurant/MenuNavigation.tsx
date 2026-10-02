@@ -11,6 +11,7 @@ import type { StorefrontMenuItemRestaurant, StorefrontMenuNavigationCategory } f
 type MenuNavigationProps = {
   categories: StorefrontMenuNavigationCategory[];
   restaurant: StorefrontMenuItemRestaurant;
+  themeColor: string;
 };
 
 const MENU_NAVIGATION_OFFSET_PX = 116;
@@ -20,7 +21,7 @@ function normalizeSearchText(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
 }
 
-export function MenuNavigation({ categories, restaurant }: MenuNavigationProps) {
+export function MenuNavigation({ categories, restaurant, themeColor }: MenuNavigationProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(categories[0]?.id ?? null);
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(() => new Set());
@@ -29,6 +30,7 @@ export function MenuNavigation({ categories, restaurant }: MenuNavigationProps) 
   const categoryButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const normalizedQuery = normalizeSearchText(searchQuery);
   const isSearching = normalizedQuery.length > 0;
+  const categoryBadgeColor = /^#[0-9a-fA-F]{6}$/.test(themeColor) ? themeColor : "#FF5733";
 
   const filteredCategories = useMemo(() => {
     if (!isSearching) return categories;
@@ -129,7 +131,7 @@ export function MenuNavigation({ categories, restaurant }: MenuNavigationProps) 
                 }} type="button" variant="ghost" aria-current={isActive ? "location" : undefined} aria-label={`Go to ${category.name}`} onClick={() => goToCategory(category.id)} className={cn(
                   "h-10 max-w-[12rem] shrink-0 snap-start rounded-lg px-3 text-sm font-medium text-foreground hover:bg-muted",
                   isActive && "bg-foreground text-background hover:bg-foreground hover:text-background",
-                )}><span className="truncate">{category.name}</span></Button>;
+                )} style={isActive ? { backgroundColor: categoryBadgeColor, color: "#fff" } : undefined}><span className="truncate">{category.name}</span></Button>;
               })}
             </div>
           </nav> : null}

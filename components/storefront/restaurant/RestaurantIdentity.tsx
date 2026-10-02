@@ -128,7 +128,11 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   const [canExpandDescription, setCanExpandDescription] = useState(false);
   const [selectedMenuImageIndex, setSelectedMenuImageIndex] = useState<number | null>(null);
   const [menuImageZoom, setMenuImageZoom] = useState(1);
+  const [menuImageNaturalSize, setMenuImageNaturalSize] = useState({ width: 0, height: 0 });
+  const [menuImageFrameSize, setMenuImageFrameSize] = useState({ width: 0, height: 0 });
   const descriptionRef = useRef<HTMLParagraphElement>(null);
+  const menuImageFrameRef = useRef<HTMLDivElement>(null);
+  const menuImageSwipeRef = useRef<{ id: number; startX: number; startY: number } | null>(null);
   const initial = Array.from(restaurant.restaurantName.trim())[0]?.toLocaleUpperCase() ?? "R";
   const bannerUrl = restaurant.bannerUrl?.trim() || null;
   const logoUrl = restaurant.logoUrl?.trim() || null;
@@ -167,6 +171,28 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
     return () => observer.disconnect();
   }, [description]);
 
+  useEffect(() => {
+    const frame = menuImageFrameRef.current;
+    if (!frame || selectedMenuImageIndex === null) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setMenuImageFrameSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [selectedMenuImageIndex]);
+
+  useEffect(() => {
+    const frame = menuImageFrameRef.current;
+    if (!frame) return;
+    const animationFrame = window.requestAnimationFrame(() => {
+      frame.scrollTo({
+        left: menuImageZoom > 1 ? Math.max(0, (frame.scrollWidth - frame.clientWidth) / 2) : 0,
+        top: menuImageZoom > 1 ? Math.max(0, (frame.scrollHeight - frame.clientHeight) / 2) : 0,
+      });
+    });
+    return () => window.cancelAnimationFrame(animationFrame);
+  }, [menuImageZoom, menuImageNaturalSize, menuImageFrameSize, selectedMenuImageIndex]);
+
   const status = restaurant.isPaused
     ? { label: "Paused", className: "border-amber-200 bg-amber-50 text-amber-950", Icon: Clock3 }
     : restaurant.isOpen
@@ -176,12 +202,35 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   const openMenuImage = (index: number) => {
     setSelectedMenuImageIndex(index);
     setMenuImageZoom(1);
+    setMenuImageNaturalSize({ width: 0, height: 0 });
   };
   const moveMenuImage = (direction: -1 | 1) => {
     if (selectedMenuImageIndex === null || menuImages.length < 2) return;
     setSelectedMenuImageIndex((selectedMenuImageIndex + direction + menuImages.length) % menuImages.length);
     setMenuImageZoom(1);
+    setMenuImageNaturalSize({ width: 0, height: 0 });
   };
+  const handleMenuImagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    menuImageSwipeRef.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY };
+  };
+  const handleMenuImagePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    const pointer = menuImageSwipeRef.current;
+    if (!pointer || pointer.id !== event.pointerId) return;
+    menuImageSwipeRef.current = null;
+    if (menuImageZoom === 1) {
+      const deltaX = event.clientX - pointer.startX;
+      const deltaY = event.clientY - pointer.startY;
+      if (Math.abs(deltaX) > 48 && Math.abs(deltaX) > Math.abs(deltaY)) moveMenuImage(deltaX < 0 ? 1 : -1);
+    }
+  };
+  const imageFrameWidth = menuImageFrameSize.width || 800;
+  const imageFrameHeight = menuImageFrameSize.height || 600;
+  const naturalWidth = menuImageNaturalSize.width || 1800;
+  const naturalHeight = menuImageNaturalSize.height || 1400;
+  const imageFitScale = Math.min(imageFrameWidth / naturalWidth, imageFrameHeight / naturalHeight);
+  const renderedImageWidth = naturalWidth * imageFitScale * menuImageZoom;
+  const renderedImageHeight = naturalHeight * imageFitScale * menuImageZoom;
 
   return (
     <header className="relative z-10 bg-background">
@@ -252,7 +301,7 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
           </div>
           <Dialog open={selectedMenuImageIndex !== null} onOpenChange={(open) => { if (!open) { setSelectedMenuImageIndex(null); setMenuImageZoom(1); } }}>
             <DialogContent
-              className="h-[min(90svh,900px)] w-[min(96vw,1100px)] max-w-none gap-0 overflow-hidden border-0 bg-black p-0 text-white shadow-2xl sm:rounded-xl"
+              className="h-[min(90svh,900px)] w-[min(96vw,1100px)] max-w-none gap-0 overflow-hidden rounded-2xl border border-border bg-background p-0 text-foreground shadow-xl"
               onKeyDown={(event) => {
                 if (event.key === "ArrowLeft") moveMenuImage(-1);
                 if (event.key === "ArrowRight") moveMenuImage(1);
@@ -261,30 +310,41 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
             >
               <DialogTitle className="sr-only">{restaurant.restaurantName} menu photo</DialogTitle>
               {selectedMenuImage ? <>
-                <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 bg-black/55 px-3 py-2.5 sm:px-4">
-                  <p className="text-sm font-medium">{selectedMenuImageIndex! + 1} / {menuImages.length}</p>
+                <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b border-border bg-background px-3 py-2 sm:px-4">
+                  <div><p className="text-sm font-semibold">Menu photo</p><p className="text-xs text-muted-foreground">{selectedMenuImageIndex! + 1} of {menuImages.length}</p></div>
                   <div className="flex items-center gap-1.5">
-                    <Button type="button" variant="ghost" size="icon" aria-label="Zoom out" disabled={menuImageZoom <= 1} onClick={() => setMenuImageZoom((zoom) => Math.max(1, zoom - 0.5))} className="size-10 text-white hover:bg-white/15 hover:text-white"><ZoomOut className="size-5" /></Button>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Reset zoom" disabled={menuImageZoom === 1} onClick={() => setMenuImageZoom(1)} className="size-10 text-white hover:bg-white/15 hover:text-white"><RotateCcw className="size-4" /></Button>
-                    <Button type="button" variant="ghost" size="icon" aria-label="Zoom in" disabled={menuImageZoom >= 3} onClick={() => setMenuImageZoom((zoom) => Math.min(3, zoom + 0.5))} className="size-10 text-white hover:bg-white/15 hover:text-white"><ZoomIn className="size-5" /></Button>
-                    <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label="Close gallery" className="ml-1 size-10 text-white hover:bg-white/15 hover:text-white"><X className="size-5" /></Button></DialogClose>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Zoom out" disabled={menuImageZoom <= 1} onClick={() => setMenuImageZoom((zoom) => Math.max(1, zoom - 0.5))} className="size-9 text-foreground hover:bg-muted"><ZoomOut className="size-5" /></Button>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Reset zoom" disabled={menuImageZoom === 1} onClick={() => setMenuImageZoom(1)} className="size-9 text-foreground hover:bg-muted"><RotateCcw className="size-4" /></Button>
+                    <Button type="button" variant="ghost" size="icon" aria-label="Zoom in" disabled={menuImageZoom >= 3} onClick={() => setMenuImageZoom((zoom) => Math.min(3, zoom + 0.5))} className="size-9 text-foreground hover:bg-muted"><ZoomIn className="size-5" /></Button>
+                    <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label="Close gallery" className="ml-1 size-9 text-foreground hover:bg-muted"><X className="size-5" /></Button></DialogClose>
                   </div>
                 </div>
-                <div className="absolute inset-0 flex items-center justify-center overflow-hidden bg-black px-2 py-14 sm:px-12">
-                  <Image
-                    src={selectedMenuImage}
-                    alt={`${restaurant.restaurantName} menu photo ${selectedMenuImageIndex! + 1}`}
-                    width={1800}
-                    height={1400}
-                    priority
-                    onClick={() => setMenuImageZoom((zoom) => zoom === 1 ? 2 : 1)}
-                    style={{ transform: `scale(${menuImageZoom})` }}
-                    className={`max-h-full w-auto max-w-full select-none object-contain transition-transform duration-150 ${menuImageZoom === 1 ? "cursor-zoom-in" : "cursor-zoom-out"}`}
-                  />
+                <div
+                  ref={menuImageFrameRef}
+                  className={`absolute inset-0 overflow-auto bg-muted/20 px-2 pb-12 pt-16 sm:px-12 ${menuImageZoom > 1 ? "touch-pan-x touch-pan-y" : "touch-pan-y"}`}
+                  onPointerDown={handleMenuImagePointerDown}
+                  onPointerUp={handleMenuImagePointerUp}
+                  onPointerCancel={() => { menuImageSwipeRef.current = null; }}
+                  onDoubleClick={() => setMenuImageZoom((zoom) => zoom === 1 ? 2 : 1)}
+                >
+                  <div className="relative mx-auto" style={{ width: Math.max(imageFrameWidth, renderedImageWidth), height: Math.max(imageFrameHeight, renderedImageHeight) }}>
+                    <Image
+                      src={selectedMenuImage}
+                      alt={`${restaurant.restaurantName} menu photo ${selectedMenuImageIndex! + 1}`}
+                      width={1800}
+                      height={1400}
+                      priority
+                      draggable={false}
+                      onLoad={(event) => setMenuImageNaturalSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+                      style={{ width: renderedImageWidth, height: renderedImageHeight }}
+                      className="pointer-events-none absolute left-1/2 top-1/2 max-w-none -translate-x-1/2 -translate-y-1/2 select-none object-contain"
+                    />
+                  </div>
                 </div>
+                <p className="pointer-events-none absolute bottom-2 left-1/2 z-20 -translate-x-1/2 rounded-full border border-border bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow-sm">{menuImages.length > 1 ? "Swipe to browse · drag to move when zoomed" : "Drag to move when zoomed · double-click to zoom"}</p>
                 {menuImages.length > 1 ? <>
-                  <Button type="button" variant="ghost" size="icon" aria-label="Previous menu photo" onClick={() => moveMenuImage(-1)} className="absolute left-2 top-1/2 z-20 size-11 -translate-y-1/2 rounded-full bg-black/55 text-white hover:bg-black/75 hover:text-white sm:left-3"><ChevronLeft className="size-6" /></Button>
-                  <Button type="button" variant="ghost" size="icon" aria-label="Next menu photo" onClick={() => moveMenuImage(1)} className="absolute right-2 top-1/2 z-20 size-11 -translate-y-1/2 rounded-full bg-black/55 text-white hover:bg-black/75 hover:text-white sm:right-3"><ChevronRight className="size-6" /></Button>
+                  <Button type="button" variant="outline" size="icon" aria-label="Previous menu photo" onClick={() => moveMenuImage(-1)} className="absolute left-2 top-1/2 z-20 size-10 -translate-y-1/2 rounded-full border-border bg-background/95 text-foreground shadow-md hover:bg-muted sm:left-3"><ChevronLeft className="size-5" /></Button>
+                  <Button type="button" variant="outline" size="icon" aria-label="Next menu photo" onClick={() => moveMenuImage(1)} className="absolute right-2 top-1/2 z-20 size-10 -translate-y-1/2 rounded-full border-border bg-background/95 text-foreground shadow-md hover:bg-muted sm:right-3"><ChevronRight className="size-5" /></Button>
                 </> : null}
               </> : null}
             </DialogContent>

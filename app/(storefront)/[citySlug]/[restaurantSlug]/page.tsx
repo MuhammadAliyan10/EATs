@@ -52,6 +52,7 @@ export default async function RestaurantMenuPage({
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-2 sm:gap-8 sm:px-6 lg:px-8">
         <MenuNavigation
           categories={menuCategories}
+          themeColor={capabilities.themeColor}
           restaurant={{
             restaurantId: capabilities.restaurantId,
             restaurantName: capabilities.restaurantName,
