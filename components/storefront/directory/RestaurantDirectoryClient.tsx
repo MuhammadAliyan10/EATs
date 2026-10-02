@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import type { PublicRestaurantListing, RestaurantDirectoryPage, RestaurantDiscoveryInput } from "@/lib/storefront/restaurant-directory";
 import { loadRestaurantDirectory } from "@/server/actions/storefront-directory";
+import { PageHeader } from "@/components/shared/page-header";
 
 type Filters = { openNow: boolean; nearMe: boolean; delivery: boolean; pickup: boolean; dineIn: boolean };
 type Sort = RestaurantDiscoveryInput["sort"];
@@ -169,12 +170,12 @@ export function RestaurantDirectoryClient({ citySlug, cityName, initialData, ini
   }
 
   function clearFilters() { commitFilters({ openNow: false, nearMe: false, delivery: false, pickup: false, dineIn: false }, sort === "nearest" ? "recommended" : sort); setLocationMessage(null); }
-  const buttonClass = (active: boolean) => `h-9 shrink-0 rounded-full px-3 text-xs ${active ? "bg-primary text-primary-foreground hover:bg-primary/90" : "bg-background"}`;
+  const buttonClass = (active: boolean) => `h-9 shrink-0 rounded-full px-3 text-xs ${active ? "bg-primary text-white hover:bg-primary/90" : "bg-background"}`;
 
   return <div className="min-h-[calc(100svh-3.5rem)] bg-muted/20 pb-[calc(5.5rem+env(safe-area-inset-bottom))] text-foreground lg:pb-12">
     <main className="mx-auto w-full max-w-7xl px-4 pb-8 pt-5 sm:px-6 sm:pt-7 lg:px-8">
-      <header className="mb-5"><h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Restaurants near <span className="text-primary">{cityName}</span></h1></header>
-      <div className="relative mb-4"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input value={search} onChange={(event) => setSearch(event.currentTarget.value)} maxLength={80} placeholder="Search restaurants" aria-label="Search restaurants" className="h-11 rounded-xl bg-background pl-9 pr-10" />{search ? <Button variant="ghost" size="icon" aria-label="Clear search" onClick={() => setSearch("")} className="absolute right-1 top-1/2 size-9 -translate-y-1/2"><X className="size-4" /></Button> : null}</div>
+      <PageHeader heading={<>Restaurants near <span className="text-primary">{cityName}</span></>} />
+      <div className="relative mb-4"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input value={search} onChange={(event) => setSearch(event.currentTarget.value)} maxLength={80} placeholder="Search restaurants" aria-label="Search restaurants" className="h-11 rounded-full bg-background pl-10 pr-11 text-sm shadow-sm" />{search ? <Button variant="ghost" size="icon" aria-label="Clear search" onClick={() => setSearch("")} className="absolute right-1 top-1/2 size-9 -translate-y-1/2"><X className="size-4" /></Button> : null}</div>
       <div className="mb-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Restaurant filters">
         <Button type="button" variant={filters.openNow ? "default" : "outline"} aria-pressed={filters.openNow} className={buttonClass(filters.openNow)} onClick={() => commitFilters({ ...filters, openNow: !filters.openNow })}><Clock3 className="mr-1.5 size-3.5" />Open now</Button>
         <Button type="button" variant={filters.nearMe ? "default" : "outline"} aria-pressed={filters.nearMe} className={buttonClass(filters.nearMe)} onClick={toggleNearMe}><Navigation className="mr-1.5 size-3.5" />Near me</Button>

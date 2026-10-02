@@ -148,6 +148,21 @@ export default function RootLayout({ children }: LayoutProps) {
             ]),
           }}
         />
+        {/* Register Service Worker for PWA installability */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              if ('serviceWorker' in navigator) {
+                window.addEventListener('load', function() {
+                  navigator.serviceWorker.register('/sw.js').then(
+                    function(registration) { console.log('SW registered'); },
+                    function(err) { console.log('SW registration failed: ', err); }
+                  );
+                });
+              }
+            `,
+          }}
+        />
       </head>
       <body suppressHydrationWarning className="min-h-full flex flex-col bg-background text-foreground">
 

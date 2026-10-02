@@ -5,6 +5,7 @@ import { restaurants } from "@/database/schema";
 import { eq } from "drizzle-orm";
 import { RestaurantProfileForm } from "@/components/features/admin/settings/restaurant-profile-form";
 import { socialLinksSchema } from "@/lib/validations/restaurant-profile";
+import { PageHeader } from "@/components/shared/page-header";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +43,11 @@ export default async function RestaurantProfilePage() {
   };
   
   return (
-    <div className="-mx-4 -mt-4 w-auto sm:-mx-6 sm:-mt-6 md:-mx-8">
+    <div className="space-y-6">
+      <PageHeader
+        heading="Restaurant Profile"
+        description="Manage your restaurant details, branding, delivery settings, and more."
+      />
       <RestaurantProfileForm initialData={initialData} />
     </div>
   );

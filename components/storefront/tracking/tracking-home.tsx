@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, ArrowRight, Clock3, Search, Trash2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { PageHeader } from "@/components/shared/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -130,13 +131,12 @@ export function TrackingHome({ citySlug }: { citySlug: string }) {
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col px-4 py-8 pb-28 sm:px-6 sm:py-12">
-      <header className="mb-7">
-        <p className="text-sm font-semibold text-primary">Your Eats orders</p>
-        <h1 className="mt-1 text-3xl font-bold tracking-tight">Track an order</h1>
-        <p className="mt-2 text-sm text-muted-foreground">Your recent orders appear here automatically on this device.</p>
-      </header>
+      <PageHeader 
+        heading="Track an order" 
+        description="Your recent orders appear here automatically on this device." 
+      />
 
-      <section className="mt-8 rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="manual-lookup-heading">
+      <section className="mt-2 rounded-xl border bg-card p-4 sm:p-5" aria-labelledby="manual-lookup-heading">
         <h2 id="manual-lookup-heading" className="font-semibold">Have a tracking link?</h2>
         <p className="mt-1 text-sm text-muted-foreground">Paste the full tracking link or its secure token. Order numbers are for reference only.</p>
         <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={submitLookup}>
@@ -155,7 +155,24 @@ export function TrackingHome({ citySlug }: { citySlug: string }) {
 
         {!loaded ? (
           <div className="space-y-3" aria-label="Loading recent orders">
-            {[0, 1].map((key) => <Skeleton key={key} className="h-28 w-full rounded-xl" />)}
+            {[0, 1].map((key) => (
+              <Card key={key} className="rounded-xl shadow-none border">
+                <CardContent className="p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-2.5">
+                      <Skeleton className="h-5 w-3/5 sm:w-48 rounded-md" />
+                      <Skeleton className="h-4 w-1/3 sm:w-24 rounded-md" />
+                    </div>
+                    <Skeleton className="size-9 shrink-0 rounded-md" />
+                  </div>
+                  <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+                    <Skeleton className="h-6 w-28 rounded-full" />
+                    <Skeleton className="h-3 w-24 sm:w-32 rounded-md" />
+                  </div>
+                  <Skeleton className="mt-4 h-4 w-28 rounded-md" />
+                </CardContent>
+              </Card>
+            ))}
           </div>
         ) : recentOrders.length === 0 ? (
           <Card className="rounded-xl border-dashed shadow-none">
@@ -218,7 +235,7 @@ export function TrackingHome({ citySlug }: { citySlug: string }) {
       )}
 
       <div className="mt-6 flex justify-center">
-        <Button asChild className="h-11 rounded-full bg-primary px-6 text-white shadow-sm hover:bg-primary/90"><Link href={`/${citySlug}`}>Back to restaurants <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
+        <Button asChild className="h-11 rounded-full bg-primary px-6 text-white shadow-sm hover:bg-primary/90"><Link href={`/${citySlug}/restaurants`}>Back to restaurants <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
       </div>
     </div>
   );

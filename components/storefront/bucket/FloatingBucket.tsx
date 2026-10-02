@@ -85,9 +85,9 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
       </SheetTrigger>
       
       <SheetContent className="w-full sm:max-w-md flex flex-col h-full bg-background p-0 border-l border-border/40">
-        <SheetHeader className="p-6 border-b border-border/50 text-left">
-          <SheetTitle className="flex items-center gap-2 text-2xl font-black text-foreground">
-            <IconBucket size={24} className="text-primary" />
+        <SheetHeader className="p-4 py-3.5 border-b border-border/50 text-left flex flex-row items-center pr-12">
+          <SheetTitle className="flex items-center gap-2 text-lg font-black text-foreground m-0">
+            <IconBucket size={20} className="text-primary" />
             Your Bucket
           </SheetTitle>
         </SheetHeader>
@@ -102,23 +102,23 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
           ) : (
             <div className="flex flex-col gap-6">
               {items.map((item) => (
-                <div key={item.cartItemId} className="flex gap-4">
+                <div key={item.cartItemId} className="flex gap-3">
                   {/* Item Image */}
-                  <div className="relative w-16 h-16 rounded-xl overflow-hidden bg-muted shrink-0 border border-border/50 shadow-sm">
+                  <div className="relative w-14 h-14 rounded-xl overflow-hidden bg-muted shrink-0 border border-border/50 shadow-sm mt-0.5">
                     {item.imageUrl ? (
                       <Image src={item.imageUrl} alt={item.name} fill className="object-cover" />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center bg-primary/5 text-primary/50">
-                        <IconBucket size={20} />
+                        <IconBucket size={18} />
                       </div>
                     )}
                   </div>
                   
                   {/* Item Details */}
-                  <div className="flex flex-col flex-1">
-                    <div className="flex min-w-0 items-start justify-between gap-2">
+                  <div className="flex flex-col flex-1 min-w-0">
+                    <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0 flex-1">
-                        <h4 className="truncate font-bold text-foreground text-sm leading-tight">{item.name}</h4>
+                        <h4 className="font-bold text-foreground text-sm leading-tight line-clamp-2">{item.name}</h4>
                         {item.variantName && (
                           <p className="text-xs font-semibold text-primary mt-1">{item.variantName}</p>
                         )}
@@ -132,37 +132,37 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
                           </div>
                         )}
                       </div>
-                      <p className="font-bold text-sm text-foreground shrink-0">
+                      <p className="font-bold text-sm text-foreground shrink-0 mt-[1px]">
                         Rs. {item.subtotal}
                       </p>
                     </div>
 
-                    <div className="flex items-center justify-between mt-auto pt-2">
+                    <div className="flex items-center justify-between mt-3">
                       {/* Quantity Controls */}
-                      <div className="inline-flex h-9 items-center gap-1 rounded-full border border-primary/20 bg-primary/5 p-1">
+                      <div className="inline-flex items-center gap-1.5 rounded-lg border border-primary/20 bg-primary/5 p-1 shadow-sm">
                         <button 
                           type="button"
                           aria-label={`Remove one ${item.name}`}
                           onClick={() => updateQuantity(item.cartItemId, item.quantity - 1)}
-                          className="flex size-7 items-center justify-center rounded-full bg-background text-primary shadow-sm transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                          className="flex size-6 items-center justify-center rounded-md bg-background text-primary shadow-sm transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                         >
-                          <Minus className="size-3.5" aria-hidden="true" />
+                          <Minus className="size-3" aria-hidden="true" />
                         </button>
-                        <span aria-live="polite" aria-atomic="true" className="min-w-7 text-center text-sm font-bold tabular-nums">{item.quantity}</span>
+                        <span aria-live="polite" aria-atomic="true" className="min-w-[1.25rem] text-center text-xs font-bold tabular-nums">{item.quantity}</span>
                         <button 
                           type="button"
                           aria-label={`Add one ${item.name}`}
                           onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}
-                          className="flex size-7 items-center justify-center rounded-full bg-primary text-white shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
+                          className="flex size-6 items-center justify-center rounded-md bg-primary text-white shadow-sm transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95"
                         >
-                          <Plus className="size-3.5" aria-hidden="true" />
+                          <Plus className="size-3" aria-hidden="true" />
                         </button>
                       </div>
 
                       {/* Remove Button */}
                       <button 
                         onClick={() => removeItem(item.cartItemId)}
-                        className="text-muted-foreground hover:text-destructive active:scale-95 transition-transform p-1"
+                        className="text-red-500 hover:bg-red-500/10 p-1.5 rounded-md active:scale-95 transition-all"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -187,6 +187,7 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
                 const tableToken = new URLSearchParams(window.location.search).get("table");
                 const checkoutHref = `/${city}/checkout${tableToken ? `?table=${encodeURIComponent(tableToken)}` : ""}`;
                 setCartOpen(false);
+                window.dispatchEvent(new Event('start-route-transition'));
                 router.push(checkoutHref);
               }} className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-3 text-base font-bold text-white shadow-md transition-transform active:scale-[0.98]">
                   <IconBucket size={18} strokeWidth={2.5} />

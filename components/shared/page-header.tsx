@@ -2,8 +2,8 @@ import * as React from "react";
 import { cn } from "@/lib/utils";
 
 interface PageHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
-  heading: string;
-  description?: string;
+  heading: React.ReactNode;
+  description?: React.ReactNode;
   children?: React.ReactNode;
 }
 

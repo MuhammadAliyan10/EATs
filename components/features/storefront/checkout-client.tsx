@@ -356,18 +356,19 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
 
     <form noValidate onSubmit={form.handleSubmit(onSubmit, onInvalid)} className="space-y-7 pt-5">
       <section aria-labelledby="your-order-heading" className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 id="your-order-heading" className="sr-only">Your order</h2>
-          <Button type="button" variant="outline" size="sm" className="ml-auto h-9 shrink-0" aria-expanded={isEditingOrder} onClick={() => setIsEditingOrder((editing) => !editing)}>
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex flex-col">
+            <h2 id="your-order-heading" className="text-base font-semibold">{context.restaurantName}</h2>
+            <p className="text-xs text-muted-foreground">
+              Order summary
+              {orderType === "dine_in" && context.verifiedTable ? ` · Table ${context.verifiedTable.name}` : null}
+            </p>
+          </div>
+          <Button type="button" variant="outline" size="sm" className="h-9 shrink-0 shadow-sm" aria-expanded={isEditingOrder} onClick={() => setIsEditingOrder((editing) => !editing)}>
             {isEditingOrder ? "Done editing" : "Edit order"}
           </Button>
         </div>
         <div className="overflow-hidden rounded-xl border border-dashed bg-card">
-          <div className="border-b border-dashed px-4 py-3 text-center">
-            <p className="text-base font-bold">{context.restaurantName}</p>
-            {orderType === "dine_in" && context.verifiedTable ? <p className="mt-0.5 text-xs text-muted-foreground">Table · {context.verifiedTable.name}</p> : null}
-            <p className="mt-0.5 text-xs text-muted-foreground">Order summary</p>
-          </div>
           <div className="grid grid-cols-[3.25rem_minmax(0,1fr)_auto] gap-2 border-b px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <span>Qty</span><span>Name</span><span className="text-right">Price</span>
           </div>
@@ -480,8 +481,8 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
       <div className="fixed inset-x-0 bottom-0 z-[1100] border-t bg-background/95 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur sm:static sm:z-auto sm:border-0 sm:bg-transparent sm:p-0 sm:pb-0 sm:backdrop-blur-none">
         <div className="mx-auto flex max-w-2xl items-center gap-3">
           <div className="min-w-0 flex-1"><p className="truncate text-xs text-muted-foreground">Estimated total</p><p className="truncate font-semibold">{formatMoney(estimatedBeforeDiscount)}{couponCode ? " before coupon" : ""}</p></div>
-          <Button type="submit" disabled={form.formState.isSubmitting || !context.isOpen || !fulfillmentOptions.some((option) => option.value === orderType) || (deliveryEnabled && hasDeliveryPin && currentQuote.status !== "ready") || paymentChoices.length === 0} className="h-12 min-w-36 px-5 font-semibold text-white hover:text-white">
-            {form.formState.isSubmitting ? <><LoaderCircle className="mr-2 size-4 animate-spin" aria-hidden="true" />Placing…</> : "Place order"}
+          <Button type="submit" disabled={form.formState.isSubmitting || !context.isOpen || !fulfillmentOptions.some((option) => option.value === orderType) || (deliveryEnabled && hasDeliveryPin && currentQuote.status !== "ready") || paymentChoices.length === 0} className="h-14 min-w-44 rounded-xl px-6 text-lg font-extrabold text-white shadow-sm hover:text-white">
+            {form.formState.isSubmitting ? <><LoaderCircle className="mr-2 size-5 animate-spin" aria-hidden="true" />Placing…</> : "Place order"}
           </Button>
         </div>
         {submitError ? <p className="mx-auto mt-2 max-w-2xl text-xs text-destructive sm:hidden">{submitError}</p> : null}

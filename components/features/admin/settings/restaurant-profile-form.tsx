@@ -248,7 +248,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
         <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col">
           
           {/* Banner Area */}
-          <div className="relative h-[250px] w-full overflow-hidden border-0 bg-muted group sm:h-[300px]">
+          <div className="relative h-[250px] w-full overflow-hidden border-0 bg-muted group sm:h-[300px] rounded-xl">
             {isUploadingBanner && (
               <div className="absolute inset-0 z-50 bg-background/50 flex flex-col items-center justify-center backdrop-blur-sm">
                 <Loader2 className="w-8 h-8 animate-spin text-primary mb-2" />
