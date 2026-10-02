@@ -71,19 +71,25 @@ export function Navbar() {
         <div className="flex items-center justify-between h-16 md:h-20">
           
           {/* Left: Mobile Menu Toggle / Desktop Links */}
-          <div className="flex items-center gap-10">
+          <div className="flex items-center gap-2 md:gap-10">
             {/* Mobile Menu Toggle */}
-            <div className="md:hidden">
+            <div className="md:hidden flex items-center">
               <Button onClick={() => setIsMobileMenuOpen(true)} variant="ghost" size="icon" className="hover:bg-zinc-100 text-zinc-950 -ml-2 min-h-[48px] min-w-[48px]" aria-label="Open menu">
                 <Menu className="w-6 h-6 transition-colors duration-300" />
               </Button>
               
+              {/* Mobile Brand */}
+              <Link href="/" className="flex items-center ml-1 pb-0.5">
+                <Image src="/logo.png" alt="Eats" width={24} height={24} className="object-contain" />
+                <span className="font-serif text-[22px] font-bold tracking-tight">ats</span>
+              </Link>
+
               <AppDrawer open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
                 <div className="flex flex-col h-full bg-background pb-8">
-                  <div className="px-4 py-4 border-b border-border flex items-center gap-2.5">
-                    <Image src="/logo.png" alt="Classy Crave" width={32} height={32} className="rounded-none object-contain" />
+                  <div className="px-4 py-4 border-b border-border flex items-center gap-1">
+                    <Image src="/logo.png" alt="Eats" width={28} height={28} className="rounded-none object-contain" />
                     <h2 className="font-serif text-2xl tracking-tighter text-left font-bold">
-                      Classy Crave
+                      ats
                     </h2>
                   </div>
                   <nav className="mt-4 flex flex-col px-4 space-y-2">
@@ -121,7 +127,7 @@ export function Navbar() {
                     })}
                     <div className="h-px bg-border my-2 w-full" />
                     <Link
-                      href="#"
+                      href="/platform/login"
                       onClick={() => setIsMobileMenuOpen(false)}
                       className="text-sm uppercase tracking-widest text-muted-foreground hover:bg-muted font-semibold flex items-center gap-2 min-h-[48px] px-4 rounded-none border-l-2 border-transparent"
                     >
@@ -169,7 +175,7 @@ export function Navbar() {
           </div>
 
           {/* Center: Brand */}
-          <div className="absolute left-1/2 -translate-x-1/2 flex items-center justify-center min-h-[48px]">
+          <div className="absolute left-1/2 -translate-x-1/2 hidden md:flex items-center justify-center min-h-[48px]">
             <Link href="/" className="flex items-center">
               <Image src="/slip/FullLogo.png" alt="Classy Crave" width={140} height={40} className="object-contain h-10 w-auto" />
             </Link>
@@ -177,6 +183,11 @@ export function Navbar() {
           
           {/* Right Actions */}
           <div className="flex items-center gap-2 md:gap-4">
+            {/* Mobile Register Button */}
+            <Button asChild className="md:hidden h-8 px-4 text-[11px] font-bold uppercase tracking-wider rounded-none">
+              <Link href="/platform/login">Register now</Link>
+            </Button>
+
             <Button 
               variant="ghost" 
               size="icon" 
@@ -188,7 +199,7 @@ export function Navbar() {
             <Button 
               variant="ghost" 
               size="icon" 
-              className="relative p-2 transition-colors duration-300 text-zinc-950 hover:bg-zinc-100 min-h-[48px] min-w-[48px]"
+              className="relative p-2 transition-colors duration-300 text-zinc-950 hover:bg-zinc-100 min-h-[48px] min-w-[48px] hidden md:inline-flex"
               onClick={() => setIsCartOpen(true)}
             >
               <ShoppingBag className="h-6 w-6" />

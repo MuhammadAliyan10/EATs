@@ -20,7 +20,7 @@ export function Navbar() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   // The home page and city-specific routes have their own page navigation.
   const isCityRoute = pathname !== "/" && pathname !== "/partner" && !pathname.startsWith("/admin") && !pathname.startsWith("/super-admin");
-  if (pathname === "/" || isCityRoute) {
+  if (isCityRoute) {
     return null; // Or you could use `className="hidden md:block"` if you want it on desktop
   }
   const navItems = [

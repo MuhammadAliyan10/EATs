@@ -2,8 +2,12 @@ import { ArrowUpRight, BadgePercent, MapPin, Search, Store, Utensils } from "luc
 
 export function LandingAppPreview() {
   return (
-    <div className="relative mx-auto w-full max-w-[34rem]" aria-hidden="true">
-      <div className="rounded-2xl border border-border/80 bg-card p-4 shadow-sm sm:rounded-3xl sm:p-5">
+    <div className="relative mx-auto w-full max-w-[34rem] animate-in fade-in slide-in-from-bottom-8 duration-1000" aria-hidden="true">
+      {/* Background Glow */}
+      <div className="absolute -inset-1 rounded-[2.5rem] bg-gradient-to-br from-primary/30 via-transparent to-primary/10 blur-2xl opacity-60"></div>
+      
+      {/* Main Container - Floating Animation */}
+      <div className="relative rounded-3xl border border-border/60 bg-card/80 backdrop-blur-md p-4 shadow-2xl shadow-primary/5 sm:rounded-[2.5rem] sm:p-6 transition-transform hover:-translate-y-2 duration-500">
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">Eats</p>

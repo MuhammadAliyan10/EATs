@@ -232,11 +232,9 @@ export const MobileNavToggle = ({
 
 export const NavbarLogo = () => {
   return (
-    <Link href="/" className="relative z-20 flex items-center gap-0 outline-none">
-      <Image src="/Eats/Logo.png" alt="Eats Logo" width={50} height={50} className="object-contain -translate-y-[6px] mr-[1px]" />
-      <h1 className="text-4xl font-black tracking-tighter text-zinc-900 uppercase">
-        AT<span className="text-primary lowercase text-3xl">s</span>
-      </h1>
+    <Link href="/" className="relative z-20 flex items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Image src="/Eats/Logo.png" alt="Eats Logo" width={36} height={36} className="object-contain shrink-0" />
+      <span className="font-sans text-[34px] font-extrabold tracking-tight -ml-1 leading-none text-zinc-900 dark:text-white">ats<span className="text-primary">.</span></span>
     </Link>
   );
 };
