@@ -22,8 +22,8 @@ import type { StorefrontCapabilities } from "@/lib/storefront/storefront-capabil
 type RestaurantIdentityProps = {
   restaurant: Pick<
     StorefrontCapabilities,
-    | "restaurantName" | "logoUrl" | "bannerUrl" | "headline" | "description" | "location"
-    | "menuImages"
+    | "restaurantName" | "logoUrl" | "themeColor" | "bannerUrl" | "headline" | "description" | "location"
+    | "menuImages" | "ownerAdminName" | "ownerAdminPhone"
     | "latitude" | "longitude" | "phoneNumber" | "socialLinks"
     | "acceptedPayments" | "isOpen" | "isPaused"
   >;
@@ -71,6 +71,9 @@ function RestaurantInfoDrawer({ restaurant }: { restaurant: RestaurantIdentityPr
   const location = restaurant.location?.trim();
   const phone = restaurant.phoneNumber?.trim() || "";
   const phoneHref = phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
+  const ownerPhone = restaurant.ownerAdminPhone?.trim() || "";
+  const ownerPhoneHref = ownerPhone ? `tel:${ownerPhone.replace(/[^\d+]/g, "")}` : null;
+  const ownerName = restaurant.ownerAdminName?.trim() || null;
   const socials = [
     { key: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp },
     { key: "instagram", label: "Instagram", icon: IconBrandInstagram },
@@ -100,6 +103,14 @@ function RestaurantInfoDrawer({ restaurant }: { restaurant: RestaurantIdentityPr
           {phoneHref ? <a className="flex min-h-10 items-center gap-2 text-foreground underline-offset-4 hover:underline" href={phoneHref}><Phone className="size-4" aria-hidden="true" />{phone}</a> : null}
           {socials.length ? <div className="flex flex-wrap gap-2">{socials.map(({ key, label, href, Icon }) => <Button key={key} asChild variant="outline" size="sm" className="h-10 rounded-lg"><a href={href} target="_blank" rel="noopener noreferrer"><Icon className="mr-2 size-4" aria-hidden="true" />{label}</a></Button>)}</div> : null}
         </section>
+        {ownerName || ownerPhoneHref ? <>
+          <Separator />
+          <section className="space-y-2" aria-label="Restaurant owner details">
+            <h3 className="font-semibold">Restaurant owner</h3>
+            {ownerName ? <p className="text-muted-foreground">{ownerName}</p> : null}
+            {ownerPhoneHref ? <a className="flex min-h-10 items-center gap-2 text-foreground underline-offset-4 hover:underline" href={ownerPhoneHref}><Phone className="size-4" aria-hidden="true" />{ownerPhone}</a> : null}
+          </section>
+        </> : null}
         {restaurant.acceptedPayments.length ? <>
           <Separator />
           <section className="space-y-2">
@@ -120,6 +131,7 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   const initial = Array.from(restaurant.restaurantName.trim())[0]?.toLocaleUpperCase() ?? "R";
   const bannerUrl = restaurant.bannerUrl?.trim() || null;
   const logoUrl = restaurant.logoUrl?.trim() || null;
+  const logoBorderColor = /^#[0-9a-fA-F]{6}$/.test(restaurant.themeColor) ? restaurant.themeColor : "#FF5733";
   const headline = restaurant.headline?.trim() || null;
   const description = restaurant.description?.trim() || null;
   const menuImages = restaurant.menuImages.filter((image) => image.trim().length > 0);
@@ -132,6 +144,7 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   const mapHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
   const phone = restaurant.phoneNumber?.trim() || "";
   const phoneHref = phone ? `tel:${phone.replace(/[^\d+]/g, "")}` : null;
+  const hasOwnerDetails = Boolean(restaurant.ownerAdminName?.trim() || restaurant.ownerAdminPhone?.trim());
   const socials = [
     { key: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp },
     { key: "instagram", label: "Instagram", icon: IconBrandInstagram },
@@ -159,9 +172,11 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
       : { label: "Closed", className: "border-red-200 bg-red-50 text-red-800", Icon: Store };
 
   return (
-    <header className="bg-background">
-      <div className="relative aspect-[16/7] w-full overflow-hidden bg-muted sm:aspect-[16/6]">
-        {bannerUrl ? <Image src={bannerUrl} alt={`${restaurant.restaurantName} cover photo`} fill sizes="100vw" className="object-cover" preload /> : <div className="absolute inset-0 bg-muted" aria-hidden="true" />}
+    <header className="relative z-10 bg-background">
+      <div className="relative aspect-[16/7] w-full bg-muted shadow-[0_5px_8px_-6px_rgba(0,0,0,0.45)] sm:aspect-[16/6]">
+        <div className="absolute inset-0 overflow-hidden">
+          {bannerUrl ? <Image src={bannerUrl} alt={`${restaurant.restaurantName} cover photo`} fill sizes="100vw" className="object-cover" preload /> : <div className="absolute inset-0 bg-muted" aria-hidden="true" />}
+        </div>
         <div className="absolute inset-x-0 top-0 flex items-center justify-between gap-3 p-3 sm:p-5">
           <Button type="button" variant="secondary" size="sm" onClick={() => {
             if (window.history.length > 1) router.back();
@@ -176,8 +191,8 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
       </div>
 
       <div className="mx-auto max-w-6xl px-4 pb-5 sm:px-6 lg:px-8">
-        <div className="relative -mt-6 flex min-w-0 items-end gap-3 sm:-mt-6 sm:gap-4">
-          <div className="relative size-[76px] shrink-0 overflow-hidden rounded-xl border-4 border-background bg-background shadow-sm sm:size-20">
+        <div className="relative -mt-4 flex min-w-0 items-end gap-3 sm:-mt-4 sm:gap-4">
+          <div className="relative size-[76px] shrink-0 overflow-hidden rounded-full border-[3px] bg-background shadow-sm sm:size-20" style={{ borderColor: logoBorderColor }}>
             {logoUrl ? <Image src={logoUrl} alt={`${restaurant.restaurantName} logo`} fill sizes="80px" className="object-contain p-1.5" /> : <div className="flex size-full items-center justify-center bg-muted text-2xl font-semibold text-foreground" aria-hidden="true">{initial}</div>}
           </div>
           <div className="min-w-0 flex-1 pb-1">
@@ -191,10 +206,10 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
           <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="line-clamp-2 min-w-0 break-words">{location}</span>
         </a> : null}
 
-        {phoneHref || socials.length || restaurant.acceptedPayments.length > 0 ? <nav aria-label="Restaurant contact and social links" className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {phoneHref || socials.length || hasOwnerDetails || restaurant.acceptedPayments.length > 0 ? <nav aria-label="Restaurant contact and social links" className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {phoneHref ? <Button asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={phoneHref} aria-label={`Call ${restaurant.restaurantName}`}><Phone className="mr-2 size-4" aria-hidden="true" />Call</a></Button> : null}
           {socials.map(({ key, label, href, Icon }) => <Button key={key} asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} on ${label}`}><Icon className="mr-2 size-4" aria-hidden="true" />{label}</a></Button>)}
-          {restaurant.acceptedPayments.length > 0 ? <Drawer><DrawerTrigger asChild><Button type="button" variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><Info className="mr-2 size-4" aria-hidden="true" />More info</Button></DrawerTrigger><RestaurantInfoDrawer restaurant={restaurant} /></Drawer> : null}
+          {hasOwnerDetails || restaurant.acceptedPayments.length > 0 ? <Drawer><DrawerTrigger asChild><Button type="button" variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><Info className="mr-2 size-4" aria-hidden="true" />{hasOwnerDetails ? "Owner details" : "More info"}</Button></DrawerTrigger><RestaurantInfoDrawer restaurant={restaurant} /></Drawer> : null}
         </nav> : null}
 
         {tableName ? <p className="mt-2 text-xs font-medium text-muted-foreground sm:hidden">Dine-in · Table {tableName}</p> : null}

@@ -1,7 +1,7 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
-import { orderTypeEnum, restaurants } from "@/database/schema";
+import { and, asc, eq } from "drizzle-orm";
+import { orderTypeEnum, restaurants, users } from "@/database/schema";
 import { db } from "@/database/db";
 import type { RestaurantFeatures } from "@/lib/restaurant-features";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
@@ -27,8 +27,11 @@ export interface StorefrontCapabilities {
   restaurantSlug: string;
   citySlug: string;
   logoUrl: string | null;
+  themeColor: string;
   bannerUrl: string | null;
   menuImages: string[];
+  ownerAdminName: string | null;
+  ownerAdminPhone: string | null;
   headline: string | null;
   description: string | null;
   location: string | null;
@@ -73,6 +76,7 @@ export async function getStorefrontCapabilities(
     citySlug: restaurants.citySlug,
     isActive: restaurants.isActive,
     logoUrl: restaurants.logoUrl,
+    themeColor: restaurants.themeColor,
     bannerUrl: restaurants.bannerUrl,
     menuImages: restaurants.menuImages,
     headline: restaurants.headline,
@@ -93,7 +97,15 @@ export async function getStorefrontCapabilities(
 
   if (!restaurant) return null;
 
-  const availability = await getCachedStoreAvailability(restaurant.id, restaurant.isActive)();
+  const [availability, ownerAdmin] = await Promise.all([
+    getCachedStoreAvailability(restaurant.id, restaurant.isActive)(),
+    db.select({ name: users.name, phone: users.phone })
+      .from(users)
+      .where(and(eq(users.restaurantId, restaurant.id), eq(users.role, "admin"), eq(users.isActive, true)))
+      .orderBy(asc(users.createdAt), asc(users.id))
+      .limit(1)
+      .then((rows) => rows[0] ?? null),
+  ]);
   const features = parseRestaurantFeatures(restaurant.features);
   const parsedSocialLinks = socialLinksSchema.safeParse(restaurant.socialLinks);
   const parsedPaymentOptions = paymentOptionsSchema.safeParse(restaurant.paymentOptions);
@@ -117,10 +129,13 @@ export async function getStorefrontCapabilities(
     restaurantSlug: restaurant.slug,
     citySlug: restaurant.citySlug,
     logoUrl: restaurant.logoUrl,
+    themeColor: restaurant.themeColor,
     bannerUrl: restaurant.bannerUrl,
     menuImages: Array.isArray(restaurant.menuImages)
       ? restaurant.menuImages.filter((image): image is string => typeof image === "string")
       : [],
+    ownerAdminName: ownerAdmin?.name ?? null,
+    ownerAdminPhone: ownerAdmin?.phone ?? null,
     headline: restaurant.headline,
     description: restaurant.description,
     location: restaurant.location,

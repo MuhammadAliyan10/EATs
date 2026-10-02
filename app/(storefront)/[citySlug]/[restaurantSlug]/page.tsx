@@ -43,7 +43,7 @@ export default async function RestaurantMenuPage({
   const menuCategories = await getPublicMenuNavigation(tenant);
 
   return (
-    <div className="min-h-[calc(100svh-3.5rem)] bg-background text-foreground">
+    <div className="min-h-[calc(100svh-3.5rem)] bg-muted/40 text-foreground">
       <RestaurantIdentity
         restaurant={capabilities}
         tableName={tableContext?.tableName ?? null}
