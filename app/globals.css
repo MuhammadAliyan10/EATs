@@ -49,6 +49,27 @@
   --radius-2xl: calc(var(--radius) * 1.5);
   --radius-3xl: calc(var(--radius) * 1.75);
   --radius-4xl: calc(var(--radius) * 2);
+  --color-chart-scale-pattern-color: var(----chart-scale-pattern-color);
+  --color-chart-scale-05: var(----chart-scale-05);
+  --color-chart-scale-04: var(----chart-scale-04);
+  --color-chart-scale-03: var(----chart-scale-03);
+  --color-chart-scale-02: var(----chart-scale-02);
+  --color-chart-scale-01: var(----chart-scale-01);
+  --color-chart-label: var(----chart-label);
+  --color-chart-marker-foreground: var(----chart-marker-foreground);
+  --color-chart-marker-border: var(----chart-marker-border);
+  --color-chart-marker-background: var(----chart-marker-background);
+  --color-chart-tooltip-muted: var(----chart-tooltip-muted);
+  --color-chart-tooltip-foreground: var(----chart-tooltip-foreground);
+  --color-chart-tooltip-background: var(----chart-tooltip-background);
+  --chart-brush-border: var(----chart-brush-border);
+  --color-chart-grid: var(----chart-grid);
+  --color-chart-crosshair: var(----chart-crosshair);
+  --chart-line-secondary: var(----chart-line-secondary);
+  --chart-line-primary: var(----chart-line-primary);
+  --color-chart-foreground-muted: var(----chart-foreground-muted);
+  --color-chart-foreground: var(----chart-foreground);
+  --color-chart-background: var(----chart-background);
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -88,10 +109,30 @@
   --radius: 0rem;
 
   --chart-1: oklch(0.72 0.14 52);
-  --chart-2: oklch(0.65 0.12 75);
-  --chart-3: oklch(0.55 0.08 200);
-  --chart-4: oklch(0.78 0.1 90);
-  --chart-5: oklch(0.60 0.15 30);
+  --chart-2: oklch(0.62 0.13 250);
+  --chart-3: oklch(0.62 0.13 155);
+  --chart-4: oklch(0.62 0.14 300);
+  --chart-5: oklch(0.72 0.13 82);
+  /* Shared Eats analytics semantics: keep each metric consistent on every dashboard. */
+  --eats-chart-revenue: oklch(0.62 0.13 155);
+  --eats-chart-failure: oklch(0.58 0.18 25);
+  --eats-chart-neutral: oklch(0.68 0.015 65);
+  --chart-grid: oklch(0.9 0.015 80);
+  --chart-foreground: var(--foreground);
+  --chart-foreground-muted: var(--muted-foreground);
+  --chart-background: var(--card);
+  --chart-line-primary: var(--chart-1);
+  --chart-line-secondary: var(--chart-2);
+  --chart-crosshair: color-mix(in oklch, var(--foreground) 38%, transparent);
+  --chart-tooltip-background: color-mix(in oklch, var(--foreground) 90%, transparent);
+  --chart-tooltip-foreground: oklch(0.985 0 0);
+  --chart-tooltip-muted: oklch(0.83 0.01 80);
+  --chart-label: var(--muted-foreground);
+  --chart-marker-background: var(--muted);
+  --chart-marker-border: var(--border);
+  --chart-marker-foreground: var(--foreground);
+  --chart-segment-background: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --chart-segment-line: color-mix(in oklch, var(--foreground) 22%, transparent);
 
   --sidebar: oklch(0.985 0.008 80);
   --sidebar-foreground: oklch(0.2 0.015 60);
@@ -101,6 +142,27 @@
   --sidebar-accent-foreground: oklch(0.2 0.015 60);
   --sidebar-border: oklch(0.9 0.015 80);
   --sidebar-ring: oklch(0.72 0.14 52);
+  --chart-background: oklch(1 0 0);
+  --chart-foreground: oklch(0.145 0.004 285);
+  --chart-foreground-muted: oklch(0.55 0.014 260);
+  --chart-line-primary: var(--chart-1);
+  --chart-line-secondary: var(--chart-2);
+  --chart-crosshair: oklch(0.4 0.1828 274.34);
+  --chart-grid: oklch(0.9 0 0);
+  --chart-brush-border: var(--chart-grid);
+  --chart-tooltip-background: oklch(0.21 0.006 285 / 0.8);
+  --chart-tooltip-foreground: oklch(0.985 0 0);
+  --chart-tooltip-muted: oklch(0.65 0.01 260);
+  --chart-marker-background: oklch(0.97 0.005 260);
+  --chart-marker-border: oklch(0.85 0.01 260);
+  --chart-marker-foreground: oklch(0.3 0.01 260);
+  --chart-label: oklch(0.45 0.01 260);
+  --chart-scale-01: oklch(0.98 0.003 106);
+  --chart-scale-02: oklch(0.92 0.008 106);
+  --chart-scale-03: oklch(0.82 0.015 106);
+  --chart-scale-04: oklch(0.68 0.02 106);
+  --chart-scale-05: oklch(0.55 0.025 106);
+  --chart-scale-pattern-color: oklch(0.96 0.005 106);
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -148,6 +210,22 @@
   --sidebar-accent-foreground: oklch(0.96 0.008 80);
   --sidebar-border: oklch(0.28 0.015 60);
   --sidebar-ring: oklch(0.75 0.14 52);
+  --chart-background: oklch(0.145 0 0);
+  --chart-foreground: oklch(0.45 0 0);
+  --chart-foreground-muted: oklch(0.65 0.01 260);
+  --chart-crosshair: oklch(0.45 0 0);
+  --chart-grid: oklch(0.25 0 0);
+  --chart-brush-border: var(--chart-grid);
+  --chart-marker-background: oklch(0.25 0.01 260);
+  --chart-marker-border: oklch(0.4 0.01 260);
+  --chart-marker-foreground: oklch(0.9 0 0);
+  --chart-label: oklch(0.75 0.01 260);
+  --chart-scale-01: oklch(0.28 0.03 270);
+  --chart-scale-02: oklch(0.38 0.04 270);
+  --chart-scale-03: oklch(0.48 0.05 270);
+  --chart-scale-04: oklch(0.58 0.06 270);
+  --chart-scale-05: oklch(0.68 0.07 270);
+  --chart-scale-pattern-color: oklch(0.145 0 0);
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -303,7 +381,7 @@
   .dark .admin-theme .receipt-edge {
     --card-bg: oklch(0.145 0 0);
   }
-  
+
   /* Mask-based bottom zigzag for premium receipt look */
   .receipt-bottom {
     -webkit-mask-image: linear-gradient(to top, transparent 10px, black 10.5px), radial-gradient(circle at 10px 10px, black 10px, transparent 10.5px);

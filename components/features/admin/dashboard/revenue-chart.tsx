@@ -1,15 +1,12 @@
 "use client";
 
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { EatsTrendChart } from "@/components/charts/eats-visualizations";
+import { eatsChartColors } from "@/components/charts/eats-chart-colors";
 import type { WeeklyRevenuePoint } from "@/types/analytics";
 import { formatCurrency } from "@/lib/utils";
 
 interface RevenueChartProps { data: WeeklyRevenuePoint[] }
-
-const chartConfig = { revenue: { label: "Order value", color: "#6366f1" } } satisfies ChartConfig;
-const orderConfig = { orders: { label: "Orders", color: "#06b6d4" } } satisfies ChartConfig;
 
 export function RevenueChart({ data }: RevenueChartProps) {
   const total = data.reduce((sum, point) => sum + point.revenue, 0);
@@ -27,27 +24,11 @@ export function RevenueChart({ data }: RevenueChartProps) {
       </CardHeader>
       <CardContent className="pt-2">
         {totalOrders === 0 ? <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">No orders this week yet. They will show here as orders arrive.</div> : (
-          <ChartContainer config={chartConfig} className="h-[250px] w-full">
-            <AreaChart accessibilityLayer data={data} margin={{ left: 4, right: 10, top: 12, bottom: 0 }}>
-              <defs><linearGradient id="adminRevenueFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--color-revenue)" stopOpacity={0.3} /><stop offset="95%" stopColor="var(--color-revenue)" stopOpacity={0.02} /></linearGradient></defs>
-              <CartesianGrid vertical={false} strokeDasharray="3 5" className="stroke-border" />
-              <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} tick={{ fontSize: 11 }} />
-              <YAxis tickLine={false} axisLine={false} tick={{ fontSize: 11 }} tickFormatter={(value: number) => value >= 1000 ? `Rs. ${Math.round(value / 1000)}k` : `Rs. ${value}`} width={62} />
-              <ChartTooltip cursor={false} content={<ChartTooltipContent indicator="line" formatter={(value) => formatCurrency(Number(value))} />} />
-              <Area dataKey="revenue" type="monotone" stroke="var(--color-revenue)" strokeWidth={3} fill="url(#adminRevenueFill)" activeDot={{ r: 5 }} />
-            </AreaChart>
-          </ChartContainer>
+          <EatsTrendChart data={data} xKey="date" area emptyMessage="No order value recorded this week." series={[{ key: "revenue", label: "Order value", color: eatsChartColors.revenue, format: formatCurrency }]} />
         )}
         {totalOrders > 0 && <div className="mt-3 rounded-xl bg-cyan-50/70 px-3 pt-3 dark:bg-cyan-950/20">
           <p className="px-1 text-xs font-medium text-cyan-900 dark:text-cyan-100">Orders each day</p>
-          <ChartContainer config={orderConfig} className="h-[105px] w-full">
-            <BarChart accessibilityLayer data={data} margin={{ left: 0, right: 8, top: 8, bottom: 0 }}>
-              <XAxis dataKey="date" tickLine={false} axisLine={false} tick={{ fontSize: 10 }} />
-              <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 10 }} width={25} />
-              <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
-              <Bar dataKey="orders" fill="var(--color-orders)" radius={[5, 5, 0, 0]} maxBarSize={34} />
-            </BarChart>
-          </ChartContainer>
+          <EatsTrendChart data={data} xKey="date" series={[{ key: "orders", label: "Orders", color: eatsChartColors.orders }]} emptyMessage="No orders recorded this week." />
         </div>}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
           <span>{totalOrders.toLocaleString()} orders across {activeDays} {activeDays === 1 ? "day" : "days"}</span>

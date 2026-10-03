@@ -6,25 +6,12 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/utils";
-import { format, parseISO } from "date-fns";
-import { 
-  AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend
-} from "recharts";
-import { ChartContainer, ChartTooltipContent } from "@/components/ui/chart";
+import { format } from "date-fns";
+import { EatsRingChart, EatsTrendChart } from "@/components/charts/eats-visualizations";
+import { eatsChartColors } from "@/components/charts/eats-chart-colors";
 import { Store, TrendingUp, PackageCheck, Percent, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-
-const COLORS = ["#f97316", "#3b82f6", "#10b981", "#8b5cf6", "#f59e0b"];
-
-const chartConfigArea = {
-  revenue: { label: "GMV", color: "#f97316" },
-  orders: { label: "Orders", color: "#3b82f6" }
-};
-const chartConfigPie = {
-  value: { label: "Orders", color: "#3b82f6" }
-};
 
 export function TenantAnalyticsClient({ tenantId }: { tenantId: string }) {
   const { data, isLoading } = useQuery({
@@ -98,41 +85,7 @@ export function TenantAnalyticsClient({ tenantId }: { tenantId: string }) {
             <CardTitle>Daily Order Timeline (Last 30 Days)</CardTitle>
             <CardDescription>Visualizing order volume velocity.</CardDescription>
           </CardHeader>
-          <CardContent className="px-2">
-            <ChartContainer config={chartConfigArea} className="h-[300px] w-full">
-              <AreaChart data={data.chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="fillOrders" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="var(--color-orders)" stopOpacity={0.3} />
-                    <stop offset="95%" stopColor="var(--color-orders)" stopOpacity={0.0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e4e4e7" />
-                <XAxis 
-                  dataKey="date" 
-                  tickFormatter={(val) => format(parseISO(val), "MMM dd")}
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fontSize: 12, fill: "#71717a" }}
-                  dy={10}
-                />
-                <YAxis 
-                  axisLine={false}
-                  tickLine={false}
-                  tick={{ fontSize: 12, fill: "#71717a" }}
-                  dx={-10}
-                />
-                <Tooltip content={<ChartTooltipContent />} />
-                <Area
-                  type="monotone"
-                  dataKey="orders"
-                  stroke="var(--color-orders)"
-                  strokeWidth={3}
-                  fill="url(#fillOrders)"
-                />
-              </AreaChart>
-            </ChartContainer>
-          </CardContent>
+          <CardContent className="px-2"><EatsTrendChart data={data.chartData} xKey="date" area series={[{ key: "orders", label: "Orders", color: eatsChartColors.orders }]} emptyMessage="No orders in the last 30 days." /></CardContent>
         </Card>
 
         <Card className="lg:col-span-3">
@@ -140,27 +93,7 @@ export function TenantAnalyticsClient({ tenantId }: { tenantId: string }) {
             <CardTitle>Traffic Source Breakdown</CardTitle>
             <CardDescription>WhatsApp vs Website acquisition.</CardDescription>
           </CardHeader>
-          <CardContent>
-            <ChartContainer config={chartConfigPie} className="h-[300px] w-full">
-              <PieChart>
-                <Tooltip content={<ChartTooltipContent />} />
-                <Legend />
-                <Pie
-                  data={data.sourceChartData}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={60}
-                  outerRadius={100}
-                  paddingAngle={2}
-                  dataKey="value"
-                >
-                  {data.sourceChartData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                  ))}
-                </Pie>
-              </PieChart>
-            </ChartContainer>
-          </CardContent>
+          <CardContent><EatsRingChart data={data.sourceChartData.map((row, index) => ({ label: row.name, value: row.value, color: index === 0 ? eatsChartColors.traffic : eatsChartColors.comparison }))} emptyMessage="No attributed orders in the last 90 days." /></CardContent>
         </Card>
       </div>
       
