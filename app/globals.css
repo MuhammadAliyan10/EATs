@@ -406,6 +406,109 @@
   }
 }
 
+/* Analytics reports use a readable, paginated document layout instead of the
+   thermal receipt page settings above. The named page only applies when an
+   analytics report is printed. */
+.analytics-print-report {
+  page: analytics-report;
+}
+
+@page analytics-report {
+  size: A4 landscape;
+  margin: 12mm;
+}
+
+@media print {
+  body:has(.analytics-print-report) {
+    color: #111827;
+    background: #fff;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 9pt;
+    line-height: 1.4;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body:has(.analytics-print-report) .admin-theme {
+    display: block !important;
+    min-height: 0 !important;
+  }
+
+  body:has(.analytics-print-report) .admin-theme [data-sidebar="sidebar"],
+  body:has(.analytics-print-report) .admin-theme [data-sidebar="trigger"] {
+    display: none !important;
+  }
+
+  body:has(.analytics-print-report) .admin-theme main {
+    width: 100% !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body:has(.analytics-print-report) .admin-theme main > div.flex-1 {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .analytics-print-report {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    color: #111827 !important;
+  }
+
+  .analytics-screen-only,
+  .analytics-screen-header {
+    display: none !important;
+  }
+
+  .analytics-print-cover {
+    display: block !important;
+    margin-bottom: 14pt;
+  }
+
+  .analytics-print-report [data-slot="tabs-content"][hidden] {
+    display: block !important;
+    margin-top: 12pt;
+    break-inside: avoid;
+  }
+
+  .analytics-print-report [data-slot="tabs-content"].grid[hidden] {
+    display: grid !important;
+  }
+
+  .analytics-print-report [data-slot="tabs-list"],
+  .analytics-print-report button {
+    display: none !important;
+  }
+
+  .analytics-print-report article {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  .analytics-print-report .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .analytics-print-report table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse;
+    font-size: 7.5pt;
+  }
+
+  .analytics-print-report th,
+  .analytics-print-report td {
+    padding: 4pt !important;
+    border-bottom: 0.5pt solid #d1d5db;
+  }
+}
+
 /* ─────────────────────────────────────────────────────────────
    GLOBAL SCROLLBAR STYLES
    ───────────────────────────────────────────────────────────── */

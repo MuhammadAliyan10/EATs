@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { analyticsSourceSchema } from "@/lib/analytics/events";
 
 const uuidSchema = z.string().uuid();
 const quantitySchema = z.number().int().min(1).max(99);
@@ -64,6 +65,7 @@ export const publicCheckoutRequestSchema = z.object({
   // A display-only snapshot used to reject a stale cart. Never used for charging.
   expectedUnitPrices: z.array(z.number().int().min(0).max(1_000_000)).min(1).max(50),
   idempotencyKey: uuidSchema,
+  analytics: z.object({ visitorId: uuidSchema, sessionId: uuidSchema, source: analyticsSourceSchema, campaignId: uuidSchema.optional() }).strict().optional(),
   qrToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
 }).strict().superRefine((request, ctx) => {
   if (request.expectedUnitPrices.length !== request.items.length) {

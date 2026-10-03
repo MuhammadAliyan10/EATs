@@ -19,6 +19,7 @@ import { getCityMenuCustomization, getCityMenuReviews } from "@/server/actions/c
 import type { CityMenuCustomization, CityMenuRecommendation } from "@/lib/storefront/city-menu-types";
 import { useCartStore, type CartItemInput } from "@/lib/store/cart-store";
 import { formatCurrency } from "@/lib/utils";
+import { trackAnalyticsEvent } from "@/lib/analytics/client";
 
 export interface CustomizationProduct {
   id: string;
@@ -256,6 +257,7 @@ function ProductExperienceContent({
       setReplaceCartOpen(true);
       return;
     }
+    if (result.status === "added" || result.status === "same_restaurant" || result.status === "replaced") trackAnalyticsEvent({ type: "add_to_cart", citySlug: product.citySlug, restaurantId: product.restaurantId, itemId: product.id });
     addSelectedDrinks();
     const drinkCount = selectedDrinkItems.reduce((total, drink) => total + (selectedDrinks[drink.id]?.quantity ?? 0), 0);
     if (reportCartAddResult(result, `${quantity} × ${details?.name ?? product.name}${drinkCount > 0 ? ` and ${drinkCount} drink${drinkCount === 1 ? "" : "s"}` : ""} added to bucket`)) onClose();
@@ -266,6 +268,7 @@ function ProductExperienceContent({
     const result = replaceCartForRestaurant(pendingCartItem);
     setPendingCartItem(null);
     setReplaceCartOpen(false);
+    trackAnalyticsEvent({ type: "add_to_cart", citySlug: product.citySlug, restaurantId: product.restaurantId, itemId: product.id });
     addSelectedDrinks();
     const drinkCount = selectedDrinkItems.reduce((total, drink) => total + (selectedDrinks[drink.id]?.quantity ?? 0), 0);
     if (reportCartAddResult(result, `${pendingCartItem.quantity} × ${pendingCartItem.name}${drinkCount > 0 ? ` and ${drinkCount} drink${drinkCount === 1 ? "" : "s"}` : ""} added to bucket`)) onClose();

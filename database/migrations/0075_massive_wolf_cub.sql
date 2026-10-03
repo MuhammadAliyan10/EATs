@@ -1,0 +1,1 @@
+CREATE INDEX "analytics_daily_aggregates_day_idx" ON "analytics_daily_aggregates" USING btree ("day");

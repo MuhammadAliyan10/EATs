@@ -9,6 +9,7 @@ import { StorefrontProductCard } from "@/components/storefront/StorefrontProduct
 import { Badge } from "@/components/ui/badge";
 import { getSessionMenuCoordinates } from "@/components/storefront/menu/SmartSearchPanel";
 import { getCityHomeLocationOrder } from "@/server/actions/city-home-location";
+import { useAnalyticsImpression } from "@/components/storefront/analytics/useAnalyticsImpression";
 import type { CityHomeProduct, CityHomeRestaurant } from "@/lib/storefront/city-home-data";
 
 const subscribeToNothing = () => () => {};
@@ -40,6 +41,7 @@ function DiscoveryRail({ title, subtitle, seeAllHref, children }: {
 }
 
 export function HomeRestaurantCard({ restaurant }: { restaurant: CityHomeRestaurant }) {
+  const impressionRef = useAnalyticsImpression<HTMLElement>({ type: "restaurant_impression", citySlug: restaurant.citySlug, restaurantId: restaurant.id });
   const hasCoordinates = restaurant.latitude !== null && restaurant.longitude !== null
     && restaurant.latitude >= -90 && restaurant.latitude <= 90
     && restaurant.longitude >= -180 && restaurant.longitude <= 180;
@@ -48,7 +50,7 @@ export function HomeRestaurantCard({ restaurant }: { restaurant: CityHomeRestaur
     : [restaurant.name, restaurant.location].filter(Boolean).join(", ");
   const mapHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
   const restaurantHref = `/${restaurant.citySlug}/${restaurant.slug}`;
-  return <article className="group w-[64%] shrink-0 snap-start overflow-hidden rounded-xl border border-border/70 bg-card transition-colors hover:border-primary/40 sm:w-[40%] md:w-[30%] lg:w-[23%] motion-reduce:transition-none">
+  return <article ref={impressionRef} className="group w-[64%] shrink-0 snap-start overflow-hidden rounded-xl border border-border/70 bg-card transition-colors hover:border-primary/40 sm:w-[40%] md:w-[30%] lg:w-[23%] motion-reduce:transition-none">
     <Link href={restaurantHref} aria-label={`View ${restaurant.name}`} className="relative block aspect-[16/9] overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {restaurant.imageUrl ? <Image src={restaurant.imageUrl} alt={`${restaurant.name} restaurant`} fill sizes="(max-width: 639px) 64vw, (max-width: 1023px) 40vw, 280px" loading="lazy" className="object-cover transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none" /> : <span className="flex size-full items-center justify-center text-muted-foreground"><Utensils className="size-8" aria-hidden="true" /></span>}
     </Link>

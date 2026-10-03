@@ -18,11 +18,12 @@ import {
   DrawerTrigger,
 } from "@/components/ui/drawer";
 import type { StorefrontCapabilities } from "@/lib/storefront/storefront-capabilities";
+import { flushEngagement, startAnalyticsActivity, trackAnalyticsEvent } from "@/lib/analytics/client";
 
 type RestaurantIdentityProps = {
   restaurant: Pick<
     StorefrontCapabilities,
-    | "restaurantName" | "logoUrl" | "themeColor" | "bannerUrl" | "headline" | "description" | "location"
+    | "restaurantId" | "citySlug" | "restaurantName" | "logoUrl" | "themeColor" | "bannerUrl" | "headline" | "description" | "location"
     | "menuImages" | "ownerAdminName" | "ownerAdminPhone"
     | "latitude" | "longitude" | "phoneNumber" | "socialLinks"
     | "acceptedPayments" | "isOpen" | "isPaused"
@@ -172,6 +173,12 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   }, [description]);
 
   useEffect(() => {
+    trackAnalyticsEvent({ type: "restaurant_view", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId });
+    const stop = startAnalyticsActivity(window.location.pathname, restaurant.restaurantId);
+    return () => { stop(); flushEngagement(restaurant.restaurantId); };
+  }, [restaurant.citySlug, restaurant.restaurantId]);
+
+  useEffect(() => {
     const frame = menuImageFrameRef.current;
     if (!frame || selectedMenuImageIndex === null) return;
     const observer = new ResizeObserver(([entry]) => {
@@ -263,13 +270,13 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
           {tableName ? <Badge variant="secondary" className="mb-1 hidden max-w-36 truncate rounded-md sm:inline-flex">Table {tableName}</Badge> : null}
         </div>
 
-        {location ? <a href={mapHref} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} location in Google Maps`} className="mt-3 flex w-fit min-h-10 max-w-full items-center gap-1.5 text-sm text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {location ? <a href={mapHref} onClick={() => trackAnalyticsEvent({ type: "location_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId })} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} location in Google Maps`} className="mt-3 flex w-fit min-h-10 max-w-full items-center gap-1.5 text-sm text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="line-clamp-2 min-w-0 break-words">{location}</span>
         </a> : null}
 
         {phoneHref || socials.length || hasOwnerDetails || restaurant.acceptedPayments.length > 0 ? <nav aria-label="Restaurant contact and social links" className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {phoneHref ? <Button asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={phoneHref} aria-label={`Call ${restaurant.restaurantName}`}><Phone className="mr-2 size-4" aria-hidden="true" />Call</a></Button> : null}
-          {socials.map(({ key, label, href, Icon }) => <Button key={key} asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={href} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} on ${label}`}><Icon className="mr-2 size-4" aria-hidden="true" />{label}</a></Button>)}
+          {phoneHref ? <Button asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={phoneHref} onClick={() => trackAnalyticsEvent({ type: "phone_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId })} aria-label={`Call ${restaurant.restaurantName}`}><Phone className="mr-2 size-4" aria-hidden="true" />Call</a></Button> : null}
+          {socials.map(({ key, label, href, Icon }) => <Button key={key} asChild variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><a href={href} onClick={() => trackAnalyticsEvent({ type: "social_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, network: key as "whatsapp" | "instagram" | "facebook" | "tiktok" })} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} on ${label}`}><Icon className="mr-2 size-4" aria-hidden="true" />{label}</a></Button>)}
           {hasOwnerDetails || restaurant.acceptedPayments.length > 0 ? <Drawer><DrawerTrigger asChild><Button type="button" variant="outline" size="sm" className="h-10 shrink-0 rounded-lg px-3"><Info className="mr-2 size-4" aria-hidden="true" />{hasOwnerDetails ? "Owner details" : "More info"}</Button></DrawerTrigger><RestaurantInfoDrawer restaurant={restaurant} /></Drawer> : null}
         </nav> : null}
 

@@ -19,6 +19,7 @@ import { checkoutSchema, type CheckoutValues } from "@/lib/validations/checkout"
 import { submitOrder } from "@/server/actions/checkout";
 import { getPublicCheckoutContext, getPublicDeliveryQuote, type PublicCheckoutContext } from "@/server/actions/public-checkout";
 import { addRecentOrder } from "@/lib/storefront/recent-orders";
+import { getAnalyticsContext, trackAnalyticsEvent } from "@/lib/analytics/client";
 
 import "leaflet/dist/leaflet.css";
 
@@ -267,6 +268,7 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
       return;
     }
     const idempotencyKey = getCheckoutAttemptKey(restaurant.citySlug, restaurant.restaurantId);
+    trackAnalyticsEvent({ type: "checkout_started", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, orderType: values.orderType });
     try {
       const response = await submitOrder({
         route: { citySlug: restaurant.citySlug, restaurantSlug: restaurant.restaurantSlug },
@@ -283,6 +285,7 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
             }),
         expectedUnitPrices: items.map((item) => Math.round(item.unitPrice)),
         idempotencyKey,
+        ...(getAnalyticsContext() ? { analytics: getAnalyticsContext()! } : {}),
         ...(qrToken ? { qrToken } : {}),
       });
       if (!response.success) {

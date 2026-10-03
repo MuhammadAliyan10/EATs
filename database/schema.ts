@@ -154,6 +154,15 @@ export const orderSourceEnum = pgEnum("order_source", [
   "system"
 ]);
 
+export const analyticsEventTypeEnum = pgEnum("analytics_event_type", [
+  "marketplace_view", "search_performed", "restaurant_impression", "restaurant_view",
+  "item_impression", "item_view", "add_to_cart", "checkout_started", "order_completed",
+  "campaign_impression", "campaign_clicked", "phone_clicked", "location_clicked", "social_clicked",
+  "engagement_summary",
+]);
+export const analyticsSourceEnum = pgEnum("analytics_source", ["marketplace", "search", "direct", "qr", "social", "campaign", "external", "unknown"]);
+export const analyticsDeviceEnum = pgEnum("analytics_device", ["mobile", "desktop", "tablet", "other"]);
+
 export const outboundMessageStatusEnum = pgEnum("outbound_message_status", [
   "pending",
   "sending",
@@ -901,6 +910,77 @@ export const tenantBillingLedger = pgTable("tenant_billing_ledger", {
 }, (table) => ({
   tenantIdx: index("tenant_billing_ledger_tenant_idx").on(table.restaurantId),
 }));
+
+// -----------------------------------------------------------------------------
+// Privacy-limited customer analytics. No operational PII or foreign keys are
+// stored here; historical aggregates survive restaurant/item archival.
+// -----------------------------------------------------------------------------
+export const analyticsEvents = pgTable("analytics_events", {
+  eventId: uuid("event_id").primaryKey(),
+  type: analyticsEventTypeEnum("type").notNull(),
+  occurredAt: timestamp("occurred_at", { withTimezone: true }).defaultNow().notNull(),
+  visitorHash: varchar("visitor_hash", { length: 64 }),
+  sessionHash: varchar("session_hash", { length: 64 }),
+  citySlug: varchar("city_slug", { length: 120 }).notNull().default(""),
+  restaurantId: uuid("restaurant_id"),
+  itemId: uuid("item_id"),
+  campaignId: uuid("campaign_id"),
+  orderId: varchar("order_id", { length: 12 }),
+  source: analyticsSourceEnum("source").notNull().default("unknown"),
+  deviceClass: analyticsDeviceEnum("device_class").notNull().default("other"),
+  metadata: jsonb("metadata").$type<Record<string, string | number | boolean>>().notNull().default({}),
+  isDevelopment: boolean("is_development").notNull().default(false),
+  aggregatedAt: timestamp("aggregated_at", { withTimezone: true }),
+}, (table) => ({
+  occurredIdx: index("analytics_events_occurred_idx").on(table.occurredAt),
+  pendingIdx: index("analytics_events_pending_idx").on(table.occurredAt).where(sql`${table.aggregatedAt} is null`),
+  restaurantOccurredIdx: index("analytics_events_restaurant_occurred_idx").on(table.restaurantId, table.occurredAt),
+  cityOccurredIdx: index("analytics_events_city_occurred_idx").on(table.citySlug, table.occurredAt),
+  typeOccurredIdx: index("analytics_events_type_occurred_idx").on(table.type, table.occurredAt),
+  orderCompletedUnq: uniqueIndex("analytics_events_order_completed_unq").on(table.orderId).where(sql`${table.type} = 'order_completed' and ${table.orderId} is not null`),
+}));
+
+export const analyticsDailyAggregates = pgTable("analytics_daily_aggregates", {
+  day: varchar("day", { length: 10 }).notNull(),
+  citySlug: varchar("city_slug", { length: 120 }).notNull().default(""),
+  restaurantId: varchar("restaurant_id", { length: 36 }).notNull().default(""),
+  itemId: varchar("item_id", { length: 36 }).notNull().default(""),
+  campaignId: varchar("campaign_id", { length: 36 }).notNull().default(""),
+  searchTerm: varchar("search_term", { length: 80 }).notNull().default(""),
+  type: analyticsEventTypeEnum("type").notNull(),
+  source: analyticsSourceEnum("source").notNull(),
+  deviceClass: analyticsDeviceEnum("device_class").notNull(),
+  eventCount: integer("event_count").notNull().default(0),
+  zeroResultCount: integer("zero_result_count").notNull().default(0),
+  engagedSeconds: integer("engaged_seconds").notNull().default(0),
+}, (table) => ({
+  grainUnique: uniqueIndex("analytics_daily_aggregates_grain_unq").on(table.day, table.citySlug, table.restaurantId, table.itemId, table.campaignId, table.searchTerm, table.type, table.source, table.deviceClass),
+  restaurantDayIdx: index("analytics_daily_aggregates_restaurant_day_idx").on(table.restaurantId, table.day),
+  cityDayIdx: index("analytics_daily_aggregates_city_day_idx").on(table.citySlug, table.day),
+  typeDayIdx: index("analytics_daily_aggregates_type_day_idx").on(table.type, table.day),
+  dayIdx: index("analytics_daily_aggregates_day_idx").on(table.day),
+}));
+
+/** Day-scoped pseudonymous identities support exact distinct visitor/session reports. Purge after 13 months. */
+export const analyticsDailyIdentities = pgTable("analytics_daily_identities", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  day: varchar("day", { length: 10 }).notNull(),
+  citySlug: varchar("city_slug", { length: 120 }).notNull().default(""),
+  restaurantId: varchar("restaurant_id", { length: 36 }).notNull().default(""),
+  identityType: varchar("identity_type", { length: 10 }).notNull(),
+  source: analyticsSourceEnum("source").notNull().default("unknown"),
+  identityHash: varchar("identity_hash", { length: 64 }).notNull(),
+}, (table) => ({
+  identityUnq: uniqueIndex("analytics_daily_identities_unq").on(table.day, table.citySlug, table.restaurantId, table.identityType, table.source, table.identityHash),
+  dayIdx: index("analytics_daily_identities_day_idx").on(table.day, table.identityType),
+  restaurantDayIdx: index("analytics_daily_identities_restaurant_day_idx").on(table.restaurantId, table.day, table.identityType),
+}));
+
+export const analyticsVisitors = pgTable("analytics_visitors", {
+  visitorHash: varchar("visitor_hash", { length: 64 }).primaryKey(),
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
+}, (table) => ({ lastSeenIdx: index("analytics_visitors_last_seen_idx").on(table.lastSeenAt) }));
 
 // -----------------------------------------------------------------------------
 // Relations

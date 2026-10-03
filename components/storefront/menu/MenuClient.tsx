@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useCallback, useEffect, useMemo, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useDebounce } from "use-debounce";
 import { Search, X } from "lucide-react";
@@ -13,6 +13,7 @@ import { StorefrontProductCard } from "@/components/storefront/StorefrontProduct
 import { getCityMenuPage } from "@/server/actions/city-menu";
 import type { CityMenuFilters, CityMenuPageResult, CityMenuSmartFilters, CityMenuSmartOptions, CityMenuTag } from "@/lib/storefront/city-menu-types";
 import { CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
+import { trackSearchPerformed } from "@/lib/analytics/client";
 
 type FilterState = Omit<CityMenuFilters, "cursor" | "limit">;
 
@@ -117,6 +118,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
   }));
   const [search, setSearch] = useState(initialFilters.search);
   const [debouncedSearch] = useDebounce(search, 300);
+  const lastSearchTracked = useRef("");
   const [coordinates, setCoordinates] = useState<{ latitude: number; longitude: number } | null>(null);
   const querySearch = debouncedSearch.trim().length >= 2 ? debouncedSearch.trim() : "";
   const activeSmartFilters: CityMenuSmartFilters = {
@@ -195,6 +197,13 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
       return true;
     });
   }, [query.data]);
+
+  useEffect(() => {
+    const normalized = debouncedSearch.trim().toLocaleLowerCase();
+    if (normalized.length < 2 || query.isFetching || lastSearchTracked.current === normalized) return;
+    lastSearchTracked.current = normalized;
+    trackSearchPerformed(citySlug, normalized, items.length);
+  }, [citySlug, debouncedSearch, items.length, query.isFetching]);
 
   const patchFilters = useCallback((patch: Partial<FilterState>, historyMode: "push" | "replace" = "push") => {
     const next = { ...filters, ...patch };

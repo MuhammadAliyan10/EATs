@@ -12,6 +12,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { PublicRestaurantListing, RestaurantDirectoryPage, RestaurantDiscoveryInput } from "@/lib/storefront/restaurant-directory";
 import { loadRestaurantDirectory } from "@/server/actions/storefront-directory";
 import { PageHeader } from "@/components/shared/page-header";
+import { useAnalyticsImpression } from "@/components/storefront/analytics/useAnalyticsImpression";
+import { trackSearchPerformed } from "@/lib/analytics/client";
 
 type Filters = { openNow: boolean; nearMe: boolean; delivery: boolean; pickup: boolean; dineIn: boolean };
 type Sort = RestaurantDiscoveryInput["sort"];
@@ -42,11 +44,12 @@ function getStoredCoordinates(citySlug: string): Coordinates | null {
 }
 
 function RestaurantCard({ restaurant }: { restaurant: PublicRestaurantListing }) {
+  const impressionRef = useAnalyticsImpression<HTMLElement>({ type: "restaurant_impression", citySlug: restaurant.citySlug, restaurantId: restaurant.id });
   const status = restaurant.isPaused ? "Paused" : restaurant.isOpen ? "Open" : "Closed";
   const statusStyle = restaurant.isPaused ? "border-amber-200 bg-amber-50 text-amber-900" : restaurant.isOpen ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-red-200 bg-red-50 text-red-900";
   const location = [restaurant.distanceKm === null ? null : `${restaurant.distanceKm.toFixed(1)} km`, restaurant.location].filter(Boolean).join(" · ");
   const mapUrl = `https://www.google.com/maps/search/?api=1&query=${restaurant.latitude},${restaurant.longitude}`;
-  return <article className="group overflow-hidden rounded-2xl border bg-card transition-colors hover:border-primary/50">
+  return <article ref={impressionRef} className="group overflow-hidden rounded-2xl border bg-card transition-colors hover:border-primary/50">
     <Link href={`/${restaurant.citySlug}/${restaurant.slug}`} aria-label={`View ${restaurant.name}`} className="relative block aspect-[16/8] w-full overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:aspect-[16/7]">
       {restaurant.bannerUrl ? <Image src={restaurant.bannerUrl} alt={`${restaurant.name} restaurant`} fill sizes="(max-width: 767px) 100vw, (max-width: 1279px) 50vw, 33vw" className="object-cover transition-transform duration-300 group-hover:scale-[1.02]" /> : <div className="absolute inset-0 flex items-center justify-center text-muted-foreground"><Utensils className="size-9" aria-hidden="true" /></div>}
       <Badge variant="outline" className={`absolute left-3 top-3 rounded-full font-semibold ${statusStyle}`}>{status}</Badge>
@@ -85,6 +88,7 @@ export function RestaurantDirectoryClient({ citySlug, cityName, initialData, ini
   const requestRef = useRef(0);
   const requestResultsRef = useRef<(cursor: number, append?: boolean, overrides?: { filters?: Filters; sort?: Sort; keywords?: string[]; search?: string; coords?: Coordinates | null }) => Promise<void>>(async () => {});
   const initialQueryRef = useRef(true);
+  const lastSearchTracked = useRef("");
   const filterCount = Number(filters.openNow) + Number(filters.nearMe) + Number(filters.delivery) + Number(filters.pickup) + Number(filters.dineIn);
 
   const requestResults = useCallback(async (cursor: number, append = false, overrides?: { filters?: Filters; sort?: Sort; search?: string; coords?: Coordinates | null }) => {
@@ -120,6 +124,13 @@ export function RestaurantDirectoryClient({ citySlug, cityName, initialData, ini
   useEffect(() => {
     window.history.replaceState(null, "", makeHref(citySlug, search, filters, sort));
   }, [citySlug, filters, search, sort]);
+
+  useEffect(() => {
+    const normalized = search.trim().toLocaleLowerCase();
+    if (loading || normalized.length < 2 || lastSearchTracked.current === normalized) return;
+    lastSearchTracked.current = normalized;
+    trackSearchPerformed(citySlug, normalized, data.restaurants.length);
+  }, [citySlug, data.restaurants.length, loading, search]);
 
   useEffect(() => {
     if (!initialFilters.nearMe) return;

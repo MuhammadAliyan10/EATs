@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useDebounce } from "use-debounce";
@@ -12,6 +12,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
 import { searchCityHome } from "@/server/actions/city-home-search";
 import { ItemCustomizationDrawer, type CustomizationProduct } from "@/components/storefront/menu/ItemCustomizationDrawer";
 import type { CityHomeProduct } from "@/lib/storefront/city-home-data";
+import { trackSearchPerformed } from "@/lib/analytics/client";
 
 function getGreeting(date: Date): string {
   const hour = date.getHours();
@@ -43,6 +44,13 @@ export function HomeWelcomeHeader({ citySlug, luckyProducts }: { citySlug: strin
     gcTime: 2 * 60_000,
     retry: 1,
   });
+  const lastSearchTracked = useRef("");
+  useEffect(() => {
+    const normalized = debouncedSearch.trim().toLocaleLowerCase();
+    if (!focused || normalized.length < 2 || query.isFetching || !query.data || lastSearchTracked.current === normalized) return;
+    lastSearchTracked.current = normalized;
+    trackSearchPerformed(citySlug, normalized, query.data.products.length + query.data.restaurants.length + query.data.deals.length);
+  }, [citySlug, debouncedSearch, focused, query.data, query.isFetching]);
   const greeting = useSyncExternalStore(subscribeToClock, getClientGreeting, getServerGreeting);
   const results = search.trim() === debouncedSearch ? query.data : undefined;
   const hasResults = Boolean(results && (results.products.length || results.restaurants.length || results.deals.length));

@@ -3,6 +3,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { db } from "@/database/db";
 import {
   coupons,
@@ -28,6 +29,7 @@ import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import { paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
 import { publicCheckoutRequestSchema, type PublicCheckoutRequest } from "@/lib/validations/checkout";
 import type { DealSelection } from "@/lib/store/cart-store";
+import { recordAuthoritativeOrderAnalytics } from "@/server/analytics/order-completed";
 
 type CheckoutErrorCode =
   | "INVALID_REQUEST"
@@ -527,6 +529,13 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     });
 
     revalidatePath("/admin/orders");
+    if (request.analytics) after(async () => {
+      try {
+        await recordAuthoritativeOrderAnalytics({ orderId, restaurantId: verifiedRestaurantId, citySlug: tenant.citySlug, visitorId: request.analytics!.visitorId, sessionId: request.analytics!.sessionId, source: request.analytics!.source, campaignId: request.analytics!.campaignId, occurredAt: createdAt });
+      } catch (error) {
+        console.warn("[analytics] authoritative order event failed", error instanceof Error ? error.message : "unknown error");
+      }
+    });
     return {
       success: true,
       orderNumber: orderId,

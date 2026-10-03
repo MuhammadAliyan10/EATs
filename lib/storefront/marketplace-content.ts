@@ -15,8 +15,10 @@ export type MarketplaceHomeEntity =
   | { type: "item"; id: string; product: CityHomeProduct }
   | { type: "deal"; id: string; deal: CityDealSummary };
 
-/** Customer-safe DTO: no campaign IDs, internal names, author/audit fields, or lifecycle metadata. */
+/** Customer-safe DTO exposes an opaque campaign ID for aggregate impression/click attribution only. */
 export type MarketplaceHomeSection = {
+  campaignId: string;
+  citySlug: string;
   type: "hero" | "banner" | "collection" | "announcement";
   collectionType: "restaurants" | "items" | "deals" | null;
   title: string;
@@ -233,6 +235,8 @@ async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePay
     if (campaign.type === "collection" && !campaignEntities.length) return [];
     if (campaign.ctaType === "restaurant" && !ctaHref) return [];
     return [{
+      campaignId: campaign.id,
+      citySlug,
       type: campaign.type as MarketplaceHomeSection["type"], collectionType: campaign.collectionType as MarketplaceHomeSection["collectionType"],
       title: campaign.title, subtitle: campaign.subtitle, message: campaign.message,
       imageUrl, mobileImageUrl, ctaLabel: campaign.ctaLabel, ctaHref, entities: campaignEntities,

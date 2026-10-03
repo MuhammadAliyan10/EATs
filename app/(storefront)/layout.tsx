@@ -3,6 +3,7 @@ import { FloatingBucket } from "@/components/storefront/bucket/FloatingBucket";
 import { getPublicStorefrontSettings } from "@/server/actions/storefront";
 import { getContrastingForeground } from "@/lib/utils/color";
 import { RouteTransitionProvider } from "@/components/ui/route-transition-provider";
+import { AnalyticsRuntime } from "@/components/storefront/analytics/AnalyticsRuntime";
 
 export default async function StorefrontLayout({
   children,
@@ -26,6 +27,7 @@ export default async function StorefrontLayout({
         </div>
         <FloatingBucket suppressOnRestaurantRoute />
       </div>
+      <AnalyticsRuntime />
     </RouteTransitionProvider>
   );
 }

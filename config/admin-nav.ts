@@ -10,6 +10,7 @@ import {
   History,
   Contact,
   TrendingUp,
+  ChartNoAxesCombined,
   Tag,
   Ticket,
   Megaphone,
@@ -38,6 +39,7 @@ export type NavItem = {
 export const adminNavConfig: Record<string, NavItem[]> = {
   operations: [
     { title: "Dashboard", url: "/admin/dashboard", icon: LayoutDashboard },
+    { title: "Growth Analytics", url: "/admin/analytics", icon: ChartNoAxesCombined, permission: "adminOnly" },
     { title: "Live Orders", url: "/admin/orders", icon: ShoppingBag, permission: "canReadOrders" },
     { title: "Order History", url: "/admin/orders/history", icon: History, permission: "canReadOrders" },
     { title: "Exceptions Log", url: "/admin/orders/exceptions", icon: AlertCircle, permission: "canReadOrders" },

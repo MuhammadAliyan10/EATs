@@ -63,6 +63,7 @@ type NavGroup = { title: string; icon: LucideIcon; items: NavLink[] };
 const overviewItems: NavLink[] = [
   { title: "Overview", url: "/super-admin", icon: LayoutDashboard },
   { title: "Platform Analytics", url: "/super-admin/matrix", icon: TrendingUp },
+  { title: "Traffic & Growth", url: "/super-admin/traffic", icon: Activity },
 ];
 
 const superAdminNav: NavGroup[] = [

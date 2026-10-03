@@ -5,6 +5,7 @@ import { StorefrontProductCard } from "@/components/storefront/StorefrontProduct
 import { HomeRestaurantCard } from "@/components/storefront/home/HomeDiscoveryRails";
 import { HomeDealsRail } from "@/components/storefront/home/HomeDealsRail";
 import type { MarketplaceHomeEntity, MarketplaceHomeSection } from "@/lib/storefront/marketplace-content";
+import { CampaignAnalyticsBoundary } from "@/components/storefront/analytics/CampaignAnalyticsBoundary";
 
 function CampaignImage({ src, mobileSrc, alt, priority = false, sizes }: {
   src: string | null; mobileSrc?: string | null; alt: string; priority?: boolean; sizes: string;
@@ -34,7 +35,7 @@ function EntityRail({ section }: { section: MarketplaceHomeSection }) {
 }
 
 function CampaignSection({ section, priority }: { section: MarketplaceHomeSection; priority: boolean }) {
-  if (section.type === "hero") return <section aria-label={section.title} className="relative min-h-52 w-full overflow-hidden bg-neutral-900 sm:min-h-72 lg:min-h-80">
+  if (section.type === "hero") return <CampaignAnalyticsBoundary campaignId={section.campaignId} citySlug={section.citySlug}><section aria-label={section.title} className="relative min-h-52 w-full overflow-hidden bg-neutral-900 sm:min-h-72 lg:min-h-80">
     <CampaignImage src={section.imageUrl} mobileSrc={section.mobileImageUrl} alt={section.title} priority={priority} sizes="100vw" />
     <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/35 to-transparent" aria-hidden="true" />
     <div className="relative z-10 flex min-h-52 max-w-2xl flex-col items-start justify-center gap-2 p-5 text-white sm:min-h-72 sm:p-9 lg:min-h-80 lg:p-12">
@@ -42,26 +43,26 @@ function CampaignSection({ section, priority }: { section: MarketplaceHomeSectio
       {section.subtitle ? <p className="max-w-xl text-sm text-white/90 sm:text-base">{section.subtitle}</p> : null}
       {section.ctaHref && section.ctaLabel ? <Link href={section.ctaHref} className="mt-1 inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">{section.ctaLabel}<ArrowRight className="size-4" aria-hidden="true" /></Link> : null}
     </div>
-  </section>;
+  </section></CampaignAnalyticsBoundary>;
 
-  if (section.type === "announcement") return <aside role="status" className="flex w-full items-center justify-between gap-3 border-b border-primary/10 bg-primary/5 px-4 py-3 sm:px-6 lg:px-8">
+  if (section.type === "announcement") return <CampaignAnalyticsBoundary campaignId={section.campaignId} citySlug={section.citySlug}><aside role="status" className="flex w-full items-center justify-between gap-3 border-b border-primary/10 bg-primary/5 px-4 py-3 sm:px-6 lg:px-8">
     <div className="min-w-0"><p className="truncate text-sm font-semibold text-foreground">{section.title}</p>{section.message ? <p className="line-clamp-2 text-xs text-muted-foreground">{section.message}</p> : null}</div>
     {section.ctaHref && section.ctaLabel ? <Link className="inline-flex min-h-10 shrink-0 items-center gap-1 text-sm font-semibold text-primary" href={section.ctaHref}>{section.ctaLabel}<ArrowRight className="size-4" aria-hidden="true" /></Link> : null}
-  </aside>;
+  </aside></CampaignAnalyticsBoundary>;
 
-  if (section.type === "banner") return <Link href={section.ctaHref!} className="group relative block min-h-28 w-full overflow-hidden bg-muted sm:min-h-32">
+  if (section.type === "banner") return <CampaignAnalyticsBoundary campaignId={section.campaignId} citySlug={section.citySlug}><Link href={section.ctaHref!} className="group relative block min-h-28 w-full overflow-hidden bg-muted sm:min-h-32">
     <CampaignImage src={section.imageUrl} alt={section.title} sizes="100vw" />
     <div className="absolute inset-0 bg-gradient-to-r from-black/70 to-transparent" aria-hidden="true" />
     <div className="relative z-10 flex min-h-28 flex-col justify-center px-5 py-4 text-white sm:px-7"><p className="font-bold">{section.title}</p>{section.subtitle ? <p className="text-sm text-white/90">{section.subtitle}</p> : null}{section.ctaLabel ? <span className="mt-1 inline-flex items-center gap-1 text-sm font-semibold">{section.ctaLabel}<ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span> : null}</div>
-  </Link>;
+  </Link></CampaignAnalyticsBoundary>;
 
   if (!section.entities.length) return null;
-  return <section className="mx-auto w-full max-w-7xl space-y-3" aria-label={section.title}>
+  return <CampaignAnalyticsBoundary campaignId={section.campaignId} citySlug={section.citySlug}><section className="mx-auto w-full max-w-7xl space-y-3" aria-label={section.title}>
     <header className="flex items-end justify-between gap-3 px-4 sm:px-6 lg:px-0"><div className="min-w-0"><h2 className="text-lg font-bold leading-tight sm:text-xl">{section.title}</h2>{section.subtitle ? <p className="text-sm text-muted-foreground">{section.subtitle}</p> : null}</div>
       {section.ctaHref && section.ctaLabel ? <Link className="inline-flex min-h-9 shrink-0 items-center gap-1 text-sm font-semibold text-primary" href={section.ctaHref}>{section.ctaLabel}<ArrowRight className="size-4" aria-hidden="true" /></Link> : null}
     </header>
     <EntityRail section={section} />
-  </section>;
+  </section></CampaignAnalyticsBoundary>;
 }
 
 export function MarketplaceHero({ sections }: { sections: MarketplaceHomeSection[] }) {
