@@ -112,7 +112,11 @@ export async function getLaunchReadinessDirectory(input: z.input<typeof launchDi
   filtered.sort((a, b) => {
     const groupA = a.isActive && a.readiness.status === "blocked" ? -1 : !a.isActive ? 2 : priority[a.readiness.status];
     const groupB = b.isActive && b.readiness.status === "blocked" ? -1 : !b.isActive ? 2 : priority[b.readiness.status];
-    return groupA - groupB || b.lastUpdatedAt.getTime() - a.lastUpdatedAt.getTime();
+    // Raw SQL aggregates can be returned as ISO strings by the PostgreSQL
+    // driver, while timestamp columns may be Date instances. Normalize both.
+    const updatedAtA = Date.parse(String(a.lastUpdatedAt));
+    const updatedAtB = Date.parse(String(b.lastUpdatedAt));
+    return groupA - groupB || updatedAtB - updatedAtA;
   });
   const pageCount = Math.ceil(filtered.length / parsed.pageSize);
   const page = Math.min(parsed.page, Math.max(1, pageCount));

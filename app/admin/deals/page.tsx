@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 // app/admin/deals/page.tsx
 import { getAllDeals } from "@/server/actions/deals";
-import { getPublicMenu } from "@/server/actions/storefront";
+import { getDealMenuOptions } from "@/server/actions/storefront";
 import { DealsAdmin } from "@/components/features/admin/deals/deals-admin";
 import { requireAdmin } from "@/lib/auth/session";
 
@@ -12,12 +12,11 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function AdminDealsPage() {
-  const session = await requireAdmin();
-  if (!session.restaurantId) throw new Error("No restaurant context");
+  await requireAdmin();
   
   const [dealsRes, menuRes] = await Promise.all([
     getAllDeals(), 
-    getPublicMenu(session.restaurantId)
+    getDealMenuOptions()
   ]);
 
   const categories = menuRes.success && menuRes.data ? menuRes.data : [];

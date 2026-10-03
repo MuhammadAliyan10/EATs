@@ -6,6 +6,7 @@ import { getCityDealsPage } from "@/server/actions/city-deals";
 import { getRestaurantDirectory } from "@/lib/storefront/restaurant-directory";
 import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import type { CityMenuProductSummary } from "@/lib/storefront/city-menu-types";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 
 const inputSchema = z.object({
   citySlug: z.string().trim().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -31,6 +32,10 @@ const emptyResults = (): CityHomeSearchResults => ({
   products: [], restaurants: [], deals: [],
   failed: { products: false, restaurants: false, deals: false },
 });
+const unavailableResults = (): CityHomeSearchResults => ({
+  ...emptyResults(),
+  failed: { products: true, restaurants: true, deals: true },
+});
 
 function textRank(query: string, values: Array<string | null | undefined>): number {
   const needle = query.toLowerCase();
@@ -45,6 +50,12 @@ function textRank(query: string, values: Array<string | null | undefined>): numb
 export async function searchCityHome(input: unknown): Promise<CityHomeSearchResults> {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) return emptyResults();
+  try {
+    if (!(await consumePublicAttempt("search", 120))) return unavailableResults();
+  } catch {
+    console.error("City marketplace search limiter unavailable.");
+    return unavailableResults();
+  }
   const { citySlug, query } = parsed.data;
   const smartFilters = {
     product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },

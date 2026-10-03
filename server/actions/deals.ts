@@ -4,7 +4,7 @@ import { db } from "@/database/db";
 import { deals, dealSlots, menuItems, categories, itemVariants } from "@/database/schema";
 import { eq, and, gte, lte, or, isNull, inArray } from "drizzle-orm";
 import { revalidatePath, unstable_cache, updateTag } from "next/cache";
-import { requireManagerPermission, getSession } from "@/lib/auth/session";
+import { requireManagerPermission } from "@/lib/auth/session";
 import { deleteTenantAsset } from "@/lib/s3";
 import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
 import { z } from "zod";
@@ -145,14 +145,10 @@ const getCachedDeals = (restaurantId: string) => unstable_cache(
   { revalidate: 60, tags: [`public-deals-${restaurantId}`] }
 );
 
-export async function getPublicDeals(tenantId?: string) {
-  let targetId = tenantId;
-  if (!targetId) {
-    const session = await getSession();
-    targetId = session?.restaurantId;
-  }
-  if (!targetId) return { success: false, error: "No restaurant context" };
-  return getCachedDeals(targetId)();
+export async function getPublicDeals() {
+  const session = await requireManagerPermission("orders", "create");
+  if (!session.restaurantId) return { success: false as const, error: "No restaurant context" };
+  return getCachedDeals(session.restaurantId)();
 }
 
 export async function getAllDeals() {

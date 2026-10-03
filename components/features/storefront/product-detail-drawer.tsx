@@ -49,7 +49,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
       setCrossSellSelections({});
       
       // Fetch drinks for upselling, passing the item's categoryId to prevent recursive cross-selling
-      getCrossSellDrinks(item.restaurantId, item.categoryId).then(res => {
+      getCrossSellDrinks(item.id).then(res => {
         if (res.success && "data" in res && res.data) setCrossSellDrinks(res.data);
       });
     }

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { verifySignatureAppRouter } from "@upstash/qstash/nextjs";
 import { db } from "@/database/db";
 import { whatsappMessages } from "@/database/schema";
-import { eq, and, lte, lt } from "drizzle-orm";
+import { eq, and, lte, lt, isNotNull } from "drizzle-orm";
 import { Client } from "@upstash/qstash";
 
 const qstashClient = new Client({ token: process.env.QSTASH_TOKEN || "" });
@@ -14,9 +14,11 @@ async function handler() {
   const stuckMessages = await db.query.whatsappMessages.findMany({
     where: and(
       eq(whatsappMessages.status, "pending"),
+      isNotNull(whatsappMessages.whatsappMessageId),
       lte(whatsappMessages.createdAt, twoMinutesAgo),
       lt(whatsappMessages.attemptCount, 5)
     ),
+    orderBy: (messages, { asc }) => [asc(messages.createdAt), asc(messages.id)],
     limit: 50,
   });
 
@@ -24,7 +26,10 @@ async function handler() {
     return new NextResponse("No stuck messages found", { status: 200 });
   }
 
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+  const configuredBaseUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : process.env.NODE_ENV === "production" ? undefined : "http://localhost:3000");
+  if (!configuredBaseUrl) throw new Error("Public application URL is not configured.");
+  const parsedBaseUrl = new URL(configuredBaseUrl);
+  if (parsedBaseUrl.protocol !== "https:" && parsedBaseUrl.hostname !== "localhost") throw new Error("Public application URL must use HTTPS.");
 
   let recoveredCount = 0;
 
@@ -34,26 +39,24 @@ async function handler() {
       
       // We publish using a unique deduplication ID for this attempt to prevent runaway queues
       await qstashClient.publishJSON({
-        url: `${baseUrl}/api/jobs/process-whatsapp`,
+        url: new URL("/api/jobs/process-whatsapp", parsedBaseUrl).toString(),
         body: {
           phone: msg.phone,
           message: msg.payload, // payload was originally the 'message' object
           contact: null, // we might not have it saved explicitly, but processor handles it
           restaurantId: msg.restaurantId,
+          messageId: msg.whatsappMessageId,
         },
         deduplicationId: `msg_${msg.whatsappMessageId}_attempt_${newAttemptCount}`,
       });
 
       await db.update(whatsappMessages)
-        .set({ 
-          attemptCount: newAttemptCount, 
-          lastAttemptAt: new Date(),
-        })
+        .set({ attemptCount: newAttemptCount })
         .where(eq(whatsappMessages.id, msg.id));
       
       recoveredCount++;
-    } catch (error) {
-      console.error(`[Webhook Sweeper] Failed to republish message ${msg.whatsappMessageId}:`, error);
+    } catch {
+      console.error("[Webhook Sweeper] Failed to republish inbound message.");
       
       // If we failed to publish, just increment attempt count so we don't retry forever
       const newAttemptCount = msg.attemptCount + 1;

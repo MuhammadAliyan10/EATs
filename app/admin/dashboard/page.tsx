@@ -44,7 +44,7 @@ export default async function DashboardPage() {
           description="Today’s order value, kitchen activity, and store health."
         />
         <Suspense fallback={<Skeleton className="h-[88px] w-full md:w-[420px]" />}>
-          <StoreStatusWrapper editable={session.role === "admin"} restaurantId={session.restaurantId} />
+          <StoreStatusWrapper editable={session.role === "admin"} />
         </Suspense>
       </div>
       
@@ -89,8 +89,8 @@ async function RecentOrdersWrapper({ canUpdate }: { canUpdate: boolean }) {
   return <RecentOrdersTable data={recentOrders} canUpdate={canUpdate} />;
 }
 
-async function StoreStatusWrapper({ editable, restaurantId }: { editable: boolean; restaurantId: string | undefined }) {
-  const isStoreOpen = await getStoreStatus(restaurantId);
+async function StoreStatusWrapper({ editable }: { editable: boolean }) {
+  const isStoreOpen = await getStoreStatus();
   return <div className="w-full md:w-[420px]"><StoreStatusToggle key={`${isStoreOpen}-${editable}`} initialStatus={isStoreOpen} editable={editable} /></div>;
 }
 

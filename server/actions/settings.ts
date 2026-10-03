@@ -4,8 +4,7 @@ import { db } from "@/database/db";
 import { tenantSettings, restaurants, users, activityLog } from "@/database/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
-import { getSession, requireRole } from "@/lib/auth/session";
-import { STORE_CONSTANTS } from "@/lib/constants";
+import { requireRole } from "@/lib/auth/session";
 import { businessHoursSchema, type BusinessHours } from "@/lib/store-hours";
 import { restaurantProfileSchema } from "@/lib/validations/restaurant-profile";
 import { getCachedStoreAvailability } from "@/lib/storefront/store-availability";
@@ -15,8 +14,9 @@ import { z } from "zod";
 import { deleteTenantAsset } from "@/lib/s3";
 import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
 
-export async function getStoreStatus(restaurantId?: string) {
-  const tenantId = restaurantId ?? (await getSession())?.restaurantId ?? STORE_CONSTANTS.RESTAURANT_ID;
+export async function getStoreStatus() {
+  const session = await requireRole(["admin", "manager"]);
+  const tenantId = session.restaurantId;
   if (!tenantId) return false;
   const [restaurant] = await db.select({ isActive: restaurants.isActive })
     .from(restaurants).where(eq(restaurants.id, tenantId)).limit(1);

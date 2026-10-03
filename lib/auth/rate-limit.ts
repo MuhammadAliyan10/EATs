@@ -14,8 +14,11 @@ function digest(value: string): string {
 
 async function requestAddress(): Promise<string> {
   const requestHeaders = await headers();
-  const forwarded = requestHeaders.get("x-forwarded-for")?.split(",", 1)[0]?.trim();
-  return requestHeaders.get("x-real-ip")?.trim() || forwarded || "unknown";
+  // x-forwarded-for is client-influenced unless the exact trusted proxy chain
+  // is configured. Use the platform-supplied single-address header; when
+  // unavailable, fail closed into a shared bucket instead of allowing spoofed
+  // addresses to bypass limits.
+  return requestHeaders.get("x-real-ip")?.trim() || "unknown";
 }
 
 async function consume(key: string, limit: number, windowMs = WINDOW_MS): Promise<boolean> {
@@ -61,7 +64,9 @@ export async function clearLoginAttempts(scope: "staff" | "platform", email: str
   await db.delete(authRateLimits).where(inArray(authRateLimits.key, keys));
 }
 
-export async function consumePublicAttempt(scope: "checkout" | "review", limit: number, windowMs = WINDOW_MS): Promise<boolean> {
+export type PublicRateLimitScope = "checkout" | "checkout_context" | "delivery_quote" | "review" | "tracking" | "search" | "geo" | "coupon" | "analytics";
+
+export async function consumePublicAttempt(scope: PublicRateLimitScope, limit: number, windowMs = WINDOW_MS): Promise<boolean> {
   const ip = await requestAddress();
   const allowed = await consume(digest(`public:${scope}:${ip}`), limit, windowMs);
   if (Math.random() < 0.01) {

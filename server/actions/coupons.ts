@@ -8,6 +8,25 @@ import { requireManagerPermission } from "@/lib/auth/session";
 import { z } from "zod";
 import { getDatabaseErrorDetails } from "@/lib/db-error";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
+
+const publicCouponInputSchema = z.object({
+  code: z.string().trim().min(2).max(50).regex(/^[A-Za-z0-9_-]+$/),
+  orderTotal: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  route: z.object({
+    citySlug: z.string().trim().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    restaurantSlug: z.string().trim().min(1).max(150).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+  }).strict(),
+}).strict();
+const couponCalculationSchema = z.object({
+  valid: z.boolean(),
+  couponId: z.string().uuid().optional(),
+  message: z.string().max(200).optional(),
+  discountType: z.enum(["flat", "percent"]).optional(),
+  discountValue: z.number().int().nonnegative().max(100_000_000).optional(),
+  applicableItemIds: z.array(z.string().uuid()).max(500).nullable().optional(),
+  cartItems: z.array(z.object({ menuItemId: z.string().uuid(), subtotal: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict()).max(100),
+}).strict();
 
 const couponInputFields = z.object({
   code: z.string().trim().min(2).max(50).regex(/^[A-Za-z0-9_-]+$/),
@@ -47,14 +66,17 @@ export interface CouponValidationResult {
  * Per-item scope: if applicableItemIds is set, discount only applies to those items.
  */
 export async function validateCoupon(
-  code: string,
-  orderTotal: number,
-  route: { citySlug: string; restaurantSlug: string },
+  rawCode: unknown,
+  rawOrderTotal: unknown,
+  rawRoute: unknown,
 ): Promise<CouponValidationResult> {
   try {
-    if (!/^[A-Za-z0-9_-]{2,50}$/.test(code) || !Number.isSafeInteger(orderTotal) || orderTotal < 0) {
+    const parsed = publicCouponInputSchema.safeParse({ code: rawCode, orderTotal: rawOrderTotal, route: rawRoute });
+    if (!parsed.success) {
       return { valid: false, message: "Invalid coupon code" };
     }
+    if (!(await consumePublicAttempt("coupon", 40))) return { valid: false, message: "Too many coupon attempts. Please try again later." };
+    const { code, orderTotal, route } = parsed.data;
     const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
     if (!tenant) return { valid: false, message: "Invalid coupon code" };
     const coupon = await db.query.coupons.findFirst({
@@ -86,8 +108,8 @@ export async function validateCoupon(
       discountValue: coupon.discountValue,
       applicableItemIds: coupon.applicableItemIds as string[] | null,
     };
-  } catch (error) {
-    console.error("Coupon validation error:", error);
+  } catch {
+    console.error("Coupon validation failed.");
     return { valid: false, message: "Failed to validate coupon" };
   }
 }
@@ -97,9 +119,13 @@ export async function validateCoupon(
  * Per-item scope: applies discount per qualifying item subtotal.
  */
 export async function calculateCouponDiscount(
-  coupon: CouponValidationResult,
-  cartItems: { menuItemId: string; subtotal: number }[]
+  rawCoupon: unknown,
+  rawCartItems: unknown
 ): Promise<number> {
+  const parsed = couponCalculationSchema.safeParse({ ...(typeof rawCoupon === "object" && rawCoupon !== null ? rawCoupon : {}), cartItems: rawCartItems });
+  if (!parsed.success) return 0;
+  const { cartItems } = parsed.data;
+  const coupon = parsed.data;
   if (!coupon.valid) return 0;
 
   const eligibleItems = coupon.applicableItemIds?.length

@@ -4,6 +4,7 @@ import { asc, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/database/db";
 import { orderStatusEnum, orderStatusHistory, orders } from "@/database/schema";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 
 const trackingTokenSchema = z.string().uuid();
 const trackingTokenListSchema = z.array(trackingTokenSchema).min(1).max(10);
@@ -62,7 +63,8 @@ async function loadTrackingOrders(tokens: string[]): Promise<PublicTrackingOrder
       createdAt: orderStatusHistory.createdAt,
     }).from(orderStatusHistory)
       .where(inArray(orderStatusHistory.orderId, orderIds))
-      .orderBy(asc(orderStatusHistory.createdAt), asc(orderStatusHistory.id));
+      .orderBy(asc(orderStatusHistory.createdAt), asc(orderStatusHistory.id))
+      .limit(Math.min(orderIds.length * 30, 300));
   const historyByOrderId = new Map<string, PublicTrackingOrder["statusHistory"]>();
   for (const entry of history) {
     const entries = historyByOrderId.get(entry.orderId) ?? [];
@@ -99,6 +101,7 @@ export async function getOrderTrackingStatus(rawToken: unknown): Promise<Trackin
   const parsedToken = trackingTokenSchema.safeParse(rawToken);
   if (!parsedToken.success) return { success: false, error: "We could not find that order." };
   try {
+    if (!(await consumePublicAttempt("tracking", 30))) return { success: false, error: "Too many tracking requests. Please try again later." };
     const [data] = await loadTrackingOrders([parsedToken.data]);
     return data ? { success: true, data } : { success: false, error: "We could not find that order." };
   } catch (error) {
@@ -117,6 +120,7 @@ export async function getRecentOrderTrackingStatuses(rawTokens: unknown): Promis
   if (!tokens.length) return { success: true, data: [] };
 
   try {
+    if (!(await consumePublicAttempt("tracking", 30))) return { success: false, error: "Too many tracking requests. Please try again later." };
     return { success: true, data: await loadTrackingOrders(tokens) };
   } catch (error) {
     console.error("Recent order tracking lookup failed.", error);

@@ -1,12 +1,14 @@
 "use server";
 
 import { db } from "@/database/db";
-import { menuItems, categories, orders, restaurants } from "@/database/schema";
+import { menuItems, categories, restaurants } from "@/database/schema";
 import { eq, asc, and } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { DEFAULT_PAYMENT_OPTIONS, paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { z } from "zod";
+import { requireManagerPermission } from "@/lib/auth/session";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 
 const defaultPublicPaymentOptions = paymentOptionsSchema.parse(DEFAULT_PAYMENT_OPTIONS);
 
@@ -41,18 +43,18 @@ export async function getPublicStorefrontSettings(route?: { citySlug: string; re
 // ─── Public Menu ─────────────────────────────────────────────────────────────
 // Cached per-restaurant for 60s. Invalidated by revalidateTag on menu mutations.
 
-const getCachedMenu = (restaurantId: string) =>
+const getCachedDealMenu = (restaurantId: string) =>
   unstable_cache(
     async () => {
       try {
         const [activeCategories, availableItems] = await Promise.all([
           db
-            .select()
+            .select({ id: categories.id, name: categories.name, sortOrder: categories.sortOrder })
             .from(categories)
             .where(and(eq(categories.isActive, true), eq(categories.restaurantId, restaurantId)))
             .orderBy(asc(categories.sortOrder)),
           db
-            .select()
+            .select({ id: menuItems.id, name: menuItems.name, basePrice: menuItems.basePrice, categoryId: menuItems.categoryId })
             .from(menuItems)
             .where(and(eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(menuItems.restaurantId, restaurantId)))
             .orderBy(asc(menuItems.name)),
@@ -66,21 +68,16 @@ const getCachedMenu = (restaurantId: string) =>
         const itemIds = availableItems.map(i => i.id);
 
         // Single parallel fetch — no per-chunk loop
-        const [allVariants, allAddOns] = await Promise.all([
-          db.query.itemVariants.findMany({
-            where: (t, { inArray }) => inArray(t.menuItemId, itemIds),
-          }),
-          db.query.itemAddOns.findMany({
-            where: (t, { inArray }) => inArray(t.menuItemId, itemIds),
-          }),
-        ]);
+        const allVariants = await db.query.itemVariants.findMany({
+            where: (t, { and, eq, inArray }) => and(inArray(t.menuItemId, itemIds), eq(t.isAvailable, true), eq(t.isArchived, false)),
+            columns: { id: true, menuItemId: true, name: true, price: true, isAvailable: true },
+          });
 
         const formattedCategories = activeCategories.map(category => {
           const catItems = availableItems.filter(item => item.categoryId === category.id);
           const populatedItems = catItems.map(item => ({
             ...item,
             variants: allVariants.filter(v => v.menuItemId === item.id),
-            addOns:   allAddOns.filter(a => a.menuItemId === item.id),
           }));
           return { ...category, items: populatedItems };
         });
@@ -95,8 +92,10 @@ const getCachedMenu = (restaurantId: string) =>
     { tags: [`public-menu-${restaurantId}`], revalidate: 60 }
   )();
 
-export async function getPublicMenu(restaurantId: string) {
-  return getCachedMenu(restaurantId);
+export async function getDealMenuOptions() {
+  const session = await requireManagerPermission("menu", "read");
+  if (!session.restaurantId) return { success: false as const, error: "No restaurant context" };
+  return getCachedDealMenu(session.restaurantId);
 }
 
 // ─── City/Geo Data ────────────────────────────────────────────────────────────
@@ -121,7 +120,15 @@ const getActiveRestaurantGeoData = unstable_cache(
 );
 
 export async function findCityByLocation(lat: number, lng: number) {
+  const parsedCoordinates = z.object({
+    lat: z.number().finite().min(-90).max(90),
+    lng: z.number().finite().min(-180).max(180),
+  }).safeParse({ lat, lng });
+  if (!parsedCoordinates.success) return { success: false, error: "Enter a valid location." };
   try {
+    if (!(await consumePublicAttempt("geo", 60))) {
+      return { success: false, error: "Too many location requests. Please try again later." };
+    }
     const { calculateDistanceKm } = await import("@/lib/utils/delivery-math");
 
     // Hits cache — no DB query after first call within the hour
@@ -131,7 +138,7 @@ export async function findCityByLocation(lat: number, lng: number) {
     let minDistance = Infinity;
 
     for (const rest of allRestaurants) {
-      const distance = calculateDistanceKm(lat, lng, Number(rest.latitude), Number(rest.longitude));
+      const distance = calculateDistanceKm(parsedCoordinates.data.lat, parsedCoordinates.data.lng, Number(rest.latitude), Number(rest.longitude));
       if (distance <= Number(rest.maxDeliveryRadiusKm) && distance < minDistance) {
         minDistance = distance;
         closestCitySlug = rest.citySlug;
@@ -143,59 +150,5 @@ export async function findCityByLocation(lat: number, lng: number) {
   } catch (error) {
     console.error("Error finding city by location:", error);
     return { success: false, error: "Failed to find location" };
-  }
-}
-
-// ─── Order Status ─────────────────────────────────────────────────────────────
-
-export async function getOrderStatus(orderId: string, trackingToken: string) {
-  try {
-    const parsed = z.object({ orderId: z.string().min(1).max(12), trackingToken: z.string().uuid() }).safeParse({ orderId, trackingToken });
-    if (!parsed.success) return { success: false, error: "Order not found" };
-    const order = await db.query.orders.findFirst({
-      where: and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken)),
-      columns: { id: true, status: true, customerName: true, totalAmount: true, createdAt: true },
-    });
-    if (!order) return { success: false, error: "Order not found" };
-    return { success: true, data: order };
-  } catch (error) {
-    console.error("Error fetching order status:", error);
-    return { success: false, error: "Failed to fetch order status" };
-  }
-}
-
-export async function getOrderDetails(orderId: string, trackingToken: string) {
-  try {
-    const parsed = z.object({ orderId: z.string().min(1).max(12), trackingToken: z.string().uuid() }).safeParse({ orderId, trackingToken });
-    if (!parsed.success) return { success: false, error: "Order not found" };
-    const orderData = await db.query.orders.findFirst({
-      where: and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken)),
-      with: { items: true },
-    });
-    if (!orderData) return { success: false, error: "Order not found" };
-    return { success: true, data: orderData };
-  } catch (error) {
-    console.error("Error fetching order details:", error);
-    return { success: false, error: "Failed to fetch order details" };
-  }
-}
-
-export async function cancelOrder(orderId: string, trackingToken: string) {
-  try {
-    const parsed = z.object({ orderId: z.string().min(1).max(12), trackingToken: z.string().uuid() }).safeParse({ orderId, trackingToken });
-    if (!parsed.success) return { success: false, error: "Order not found" };
-    const order = await db.query.orders.findFirst({
-      where: and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken)),
-      columns: { status: true },
-    });
-    if (!order) return { success: false, error: "Order not found" };
-    if (order.status !== "pending") {
-      return { success: false, error: "Order can no longer be cancelled because it is " + order.status };
-    }
-    await db.update(orders).set({ status: "cancelled" }).where(and(eq(orders.id, parsed.data.orderId), eq(orders.trackingToken, parsed.data.trackingToken), eq(orders.status, "pending")));
-    return { success: true };
-  } catch (error) {
-    console.error("Error cancelling order:", error);
-    return { success: false, error: "Failed to cancel order" };
   }
 }

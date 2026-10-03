@@ -1,4 +1,6 @@
 import { ingestAnalyticsBatch, isAnalyticsBot } from "@/server/analytics/ingest";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
+import { readLimitedBody } from "@/lib/http/read-limited-body";
 
 export const runtime = "nodejs";
 const MAX_BODY_BYTES = 24 * 1024;
@@ -16,19 +18,18 @@ export async function POST(request: Request) {
   }
   const userAgent = request.headers.get("user-agent") ?? "";
   if (isAnalyticsBot(userAgent, request.headers)) return new Response(null, { status: 204 });
-  const contentLength = Number(request.headers.get("content-length") ?? 0);
-  if (contentLength > MAX_BODY_BYTES) return new Response(null, { status: 413 });
-
   try {
-    const body = await request.text();
-    if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) return new Response(null, { status: 413 });
-    const result = await ingestAnalyticsBatch(JSON.parse(body) as unknown, userAgent);
+    if (!(await consumePublicAttempt("analytics", 600))) return new Response(null, { status: 429 });
+    const body = await readLimitedBody(request, MAX_BODY_BYTES);
+    if (!body.ok) return new Response(null, { status: body.reason === "too-large" ? 413 : 400 });
+    let payload: unknown;
+    try { payload = JSON.parse(body.text) as unknown; } catch { return new Response(null, { status: 400 }); }
+    const result = await ingestAnalyticsBatch(payload, userAgent);
     const durationMs = Math.round(performance.now() - startedAt);
     if (durationMs > 500) console.warn(`[analytics] ingestion duration ${durationMs}ms; accepted=${result.accepted}`);
     return new Response(null, { status: 204 });
-  } catch (error) {
-    console.error("[analytics] batch ingestion failed", error instanceof Error ? error.message : "unknown error");
-    // Analytics is best-effort. A failed event batch never becomes a customer-facing failure.
-    return new Response(null, { status: 204 });
+  } catch {
+    console.error("[analytics] batch ingestion failed");
+    return new Response(null, { status: 503 });
   }
 }

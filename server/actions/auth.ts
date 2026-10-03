@@ -3,7 +3,7 @@
 
 import { db } from "@/database/db";
 import { eq, sql } from "drizzle-orm";
-import { users, staffPermissions, platformAdmins } from "@/database/schema";
+import { users, staffPermissions, platformAdmins, tenantSettings } from "@/database/schema";
 import { verifyPassword } from "@/lib/auth/password";
 import { createSession, deleteSession, getSession, PORTAL_ROUTES, type UserRole, type TenantRole, type SessionPayload } from "@/lib/auth/session";
 import { RBACMatrixSchema, DEFAULT_RBAC_MATRIX } from "@/lib/auth/rbac";
@@ -11,6 +11,8 @@ import { loginSchema, type LoginInput } from "@/lib/validations/auth";
 import { clearLoginAttempts, consumeLoginAttempt } from "@/lib/auth/rate-limit";
 
 const STAFF_ROLES: UserRole[] = ["admin", "manager", "kitchen", "waiter", "rider"];
+// Fixed bcrypt hash keeps unknown-email attempts on the same expensive path as real accounts.
+const DUMMY_PASSWORD_HASH = "$2b$12$GZdFyH700bnL5C60fQwNaOidrT.Qq2uXqSP1S3RE54aYl.CaVX20a";
 
 export interface LoginResponseSuccess {
   success: true;
@@ -96,19 +98,13 @@ export async function loginStaff(
 
     const user = await db.query.users.findFirst({
       where: sql`lower(${users.email}) = ${email}`,
-      with: { restaurant: { columns: { name: true } } },
+      with: { restaurant: { columns: { name: true, isActive: true } } },
     });
 
-    if (!user || !user.passwordHash || !user.isActive) {
+    const isValid = await verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !user.passwordHash || !isValid || !user.isActive || !STAFF_ROLES.includes(user.role as UserRole)) {
       return { error: "Invalid credentials or account is inactive." };
     }
-
-    if (!STAFF_ROLES.includes(user.role as UserRole)) {
-      return { error: "This account does not have portal access." };
-    }
-
-    const isValid = await verifyPassword(password, user.passwordHash);
-    if (!isValid) return { error: "Invalid credentials or account is inactive." };
 
     const ALL_TRUE = { read: true, create: true, update: true, delete: true };
     const ADMIN_PERMS = {
@@ -136,8 +132,13 @@ export async function loginStaff(
       }
     }
 
-    if (!user.restaurantId) {
-      return { error: "Configuration Error: Tenant user has no assigned restaurant." };
+    if (!user.restaurantId) return { error: "Invalid credentials or account is inactive." };
+    if (!user.restaurant?.isActive) {
+      const [setupState] = user.role === "admin"
+        ? await db.select({ value: tenantSettings.value }).from(tenantSettings)
+          .where(sql`${tenantSettings.restaurantId} = ${user.restaurantId} and ${tenantSettings.key} = 'onboarding_status'`).limit(1)
+        : [];
+      if (setupState?.value !== "setup") return { error: "Invalid credentials or account is inactive." };
     }
 
     const payload: SessionPayload = {
@@ -199,12 +200,10 @@ export async function loginPlatformAdmin(
       where: eq(platformAdmins.email, email),
     });
 
-    if (!adminUser || !adminUser.passwordHash || !adminUser.isActive) {
+    const isValid = await verifyPassword(password, adminUser?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!adminUser || !adminUser.passwordHash || !isValid || !adminUser.isActive) {
       return { error: "Invalid credentials or account is inactive." };
     }
-
-    const isValid = await verifyPassword(password, adminUser.passwordHash);
-    if (!isValid) return { error: "Invalid credentials or account is inactive." };
 
     const payload: SessionPayload = {
       id:             adminUser.id,

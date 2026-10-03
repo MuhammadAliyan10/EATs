@@ -10,6 +10,7 @@ import { calculateDistanceKm } from "@/lib/utils/delivery-math";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { resolveTableQrContext } from "@/lib/storefront/resolve-table-qr-context";
 import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 
 const routeSchema = z.object({
   citySlug: z.string().trim().min(1).max(100).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
@@ -31,13 +32,18 @@ export type PublicCheckoutContext = {
   verifiedTable: { name: string } | null;
 };
 
-export async function getPublicCheckoutContext(input: {
-  route: { citySlug: string; restaurantSlug: string };
-  qrToken?: string;
-}): Promise<{ success: true; context: PublicCheckoutContext } | { success: false; error: string }> {
-  const route = routeSchema.safeParse(input.route);
-  if (!route.success) return { success: false, error: "This restaurant link is invalid." };
-  const tenant = await resolvePublicRestaurantTenant(route.data.citySlug, route.data.restaurantSlug);
+const checkoutContextInputSchema = z.object({
+  route: routeSchema,
+  qrToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+}).strict();
+
+export async function getPublicCheckoutContext(rawInput: unknown): Promise<{ success: true; context: PublicCheckoutContext } | { success: false; error: string }> {
+  const parsed = checkoutContextInputSchema.safeParse(rawInput);
+  if (!parsed.success) return { success: false, error: "This restaurant link is invalid." };
+  try {
+  if (!(await consumePublicAttempt("checkout_context", 60))) return { success: false, error: "Too many checkout requests. Please try again shortly." };
+  const { route, qrToken } = parsed.data;
+  const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
   if (!tenant) return { success: false, error: "This restaurant is not available for online orders." };
 
   const [restaurant] = await db.select({
@@ -51,8 +57,8 @@ export async function getPublicCheckoutContext(input: {
     baseDeliveryFee: restaurants.baseDeliveryFee,
   }).from(restaurants).where(and(
     eq(restaurants.id, tenant.restaurantId),
-    eq(restaurants.citySlug, tenant.citySlug),
-    eq(restaurants.slug, tenant.restaurantSlug),
+    eq(restaurants.citySlug, route.citySlug),
+    eq(restaurants.slug, route.restaurantSlug),
     eq(restaurants.isActive, true),
   )).limit(1);
   if (!restaurant) return { success: false, error: "This restaurant is not available for online orders." };
@@ -62,10 +68,10 @@ export async function getPublicCheckoutContext(input: {
     return { success: false, error: "This restaurant's ordering settings need attention. Please try again later." };
   }
   const availability = await getBatchStoreAvailability([{ id: tenant.restaurantId, isActive: restaurant.isActive }]);
-  const table = input.qrToken
-    ? await resolveTableQrContext(input.qrToken, route.data)
+  const table = qrToken
+    ? await resolveTableQrContext(qrToken, route)
     : null;
-  if (input.qrToken && (!table || table.tenant.restaurantId !== tenant.restaurantId)) {
+  if (qrToken && (!table || table.tenant.restaurantId !== tenant.restaurantId)) {
     return { success: false, error: "This table QR is invalid or no longer active. Scan the table code again." };
   }
 
@@ -90,15 +96,21 @@ export async function getPublicCheckoutContext(input: {
       verifiedTable: table ? { name: table.tableName } : null,
     },
   };
+  } catch {
+    console.error("Public checkout context could not be loaded.");
+    return { success: false, error: "Checkout is temporarily unavailable. Please try again." };
+  }
 }
 
-export async function getPublicDeliveryQuote(input: {
-  route: { citySlug: string; restaurantSlug: string };
-  latitude: number;
-  longitude: number;
-}): Promise<{ success: true; distanceKm: number; deliveryFee: number } | { success: false; code: "INVALID_LOCATION" | "UNAVAILABLE" | "CLOSED" | "OUTSIDE_RADIUS"; error: string }> {
+export async function getPublicDeliveryQuote(input: unknown): Promise<{ success: true; distanceKm: number; deliveryFee: number } | { success: false; code: "INVALID_LOCATION" | "UNAVAILABLE" | "CLOSED" | "OUTSIDE_RADIUS" | "RATE_LIMITED"; error: string }> {
   const parsed = z.object({ route: routeSchema, latitude: z.number().finite().min(-90).max(90), longitude: z.number().finite().min(-180).max(180) }).strict().safeParse(input);
   if (!parsed.success) return { success: false, code: "INVALID_LOCATION", error: "Choose a valid map location." };
+  try {
+    if (!(await consumePublicAttempt("delivery_quote", 60))) return { success: false, code: "RATE_LIMITED", error: "Too many delivery checks. Please wait and try again." };
+  } catch {
+    return { success: false, code: "UNAVAILABLE", error: "Delivery checks are temporarily unavailable." };
+  }
+  try {
   const route = parsed.data.route;
   const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
   if (!tenant) return { success: false, code: "UNAVAILABLE", error: "This restaurant is not available for delivery." };
@@ -140,4 +152,8 @@ export async function getPublicDeliveryQuote(input: {
   const deliveryFee = Math.round(feeHundredths / 1000) * 10;
   if (!Number.isSafeInteger(deliveryFee) || deliveryFee < 0) return { success: false, code: "UNAVAILABLE", error: "Delivery fee could not be calculated. Contact the restaurant." };
   return { success: true, distanceKm: Number(distanceKm.toFixed(2)), deliveryFee };
+  } catch {
+    console.error("Public delivery quote failed.");
+    return { success: false, code: "UNAVAILABLE", error: "Delivery checks are temporarily unavailable." };
+  }
 }

@@ -28,6 +28,7 @@ import { resolveTableQrContext } from "@/lib/storefront/resolve-table-qr-context
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import { paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
 import { publicCheckoutRequestSchema, type PublicCheckoutRequest } from "@/lib/validations/checkout";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 import type { DealSelection } from "@/lib/store/cart-store";
 import { recordAuthoritativeOrderAnalytics } from "@/server/analytics/order-completed";
 
@@ -46,6 +47,7 @@ type CheckoutErrorCode =
   | "INVALID_COUPON"
   | "OUTSIDE_DELIVERY_RADIUS"
   | "DELIVERY_UNAVAILABLE"
+  | "RATE_LIMITED"
   | "ORDER_FAILED";
 
 type CheckoutResult =
@@ -194,6 +196,9 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     const parsed = publicCheckoutRequestSchema.safeParse(rawInput);
     if (!parsed.success) return fail("INVALID_REQUEST", "Check your order details and try again.");
     const request = parsed.data;
+    if (!(await consumePublicAttempt("checkout", 20))) {
+      return fail("RATE_LIMITED", "Too many order attempts. Please wait a little and try again.");
+    }
     const tenant = await resolvePublicRestaurantTenant(request.route.citySlug, request.route.restaurantSlug);
     if (!tenant) return fail("RESTAURANT_UNAVAILABLE", "This restaurant is not available for online ordering.");
     publicTenant = tenant;

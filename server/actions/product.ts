@@ -1,114 +1,52 @@
 "use server";
 
 import { db } from "@/database/db";
-import { reviews, categories } from "@/database/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { reviews, categories, menuItems, restaurants } from "@/database/schema";
+import { eq, and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 
-export async function getProductDetails(id: string) {
+const reviewInputSchema = z.object({
+  menuItemId: z.string().uuid(),
+  customerName: z.string().trim().min(2).max(120),
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().min(5).max(2000),
+}).strict();
+
+export async function submitReview(rawData: unknown) {
+  const parsed = reviewInputSchema.safeParse(rawData);
+  if (!parsed.success) return { success: false, error: "Check the review details and try again." };
+  let allowed: boolean;
   try {
-    const item = await db.query.menuItems.findFirst({
-      where: (item, { eq, and }) => and(eq(item.id, id), eq(item.isAvailable, true), eq(item.isArchived, false)),
-      with: {
-        category: true,
-        variants: true,
-        addOns: true,
-        reviews: {
-          orderBy: [desc(reviews.createdAt)],
-        },
-      },
-    });
-
-    if (!item) {
-      return { success: false, error: "Product not found" };
-    }
-
-    // Fetch recommended items (same category, excluding current item, limit 6)
-    const sourceTags = item.tags;
-    const recommendations = await db.query.menuItems.findMany({
-      where: (t, { and, eq, ne }) => and(
-        eq(t.restaurantId, item.restaurantId),
-        eq(t.categoryId, item.categoryId),
-        ne(t.id, id),
-        eq(t.isAvailable, true),
-        eq(t.isArchived, false),
-        ...(sourceTags?.isSweet && !sourceTags.isDrink ? [sql`COALESCE(${t.tags}->>'isDrink', 'false') <> 'true'`] : []),
-        ...(sourceTags?.isDrink && !sourceTags.isSweet ? [sql`COALESCE(${t.tags}->>'isSweet', 'false') <> 'true'`] : []),
-      ),
-      limit: 6,
-    });
-    const recommendedItems = recommendations;
-
-    // Fetch global addon categories
-    const addonCategories = await db.query.categories.findMany({
-      where: eq(categories.isGlobalAddon, true),
-    });
-
-    let globalAddons: { categoryId: string; categoryName: string; items: unknown[] }[] = [];
-
-    if (addonCategories.length > 0) {
-      const catIds = addonCategories.map(c => c.id);
-
-      // Single inArray query instead of N sequential queries (was: 1 DB call per category)
-      const allAddonItems = await db.query.menuItems.findMany({
-        where: (t, { and, eq, ne, inArray }) => and(
-          inArray(t.categoryId, catIds),
-          eq(t.isAvailable, true),
-          ne(t.id, id)
-        ),
-        with: { variants: true },
-      });
-
-      // Group in JS — O(n), zero extra DB round-trips
-      globalAddons = addonCategories
-        .map(cat => ({
-          categoryId: cat.id,
-          categoryName: cat.name,
-          items: allAddonItems.filter(i => i.categoryId === cat.id),
-        }))
-        .filter(g => g.items.length > 0);
-    }
-
-    const reviewList = item.reviews ?? [];
-    const averageRating =
-      reviewList.length > 0
-        ? reviewList.reduce((acc, r) => acc + r.rating, 0) / reviewList.length
-        : 0;
-
-    return {
-      success: true,
-      data: {
-        ...item,
-        averageRating: Number(averageRating.toFixed(1)),
-        reviewCount: reviewList.length,
-        recommendedItems,
-        globalAddons,
-      },
-    };
-  } catch (error) {
-    console.error("Error fetching product details:", error);
-    return { success: false, error: "Failed to load product" };
+    allowed = await consumePublicAttempt("review", 5);
+  } catch {
+    return { success: false, error: "Reviews are temporarily unavailable. Please try again." };
   }
-}
+  if (!allowed) return { success: false, error: "Too many review attempts. Please try again later." };
 
-export async function submitReview(data: {
-  menuItemId: string;
-  customerName: string;
-  rating: number;
-  comment: string;
-}) {
+  const data = parsed.data;
   try {
+    const [item] = await db.select({ id: menuItems.id }).from(menuItems)
+      .innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, menuItems.restaurantId)))
+      .innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId))
+      .where(and(
+        eq(menuItems.id, data.menuItemId), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false),
+        eq(categories.isActive, true), eq(categories.isArchived, false), eq(restaurants.isActive, true),
+      )).limit(1);
+    if (!item) return { success: false, error: "This menu item is not available for reviews." };
+
     await db.insert(reviews).values({
-      menuItemId:   data.menuItemId,
+      menuItemId: data.menuItemId,
       customerName: data.customerName,
-      rating:       data.rating,
-      comment:      data.comment,
+      rating: data.rating,
+      comment: data.comment,
     });
 
     revalidatePath(`/product/${data.menuItemId}`);
     return { success: true };
-  } catch (error) {
-    console.error("Error submitting review:", error);
+  } catch {
+    console.error("Review submission failed.");
     return { success: false, error: "Failed to submit review" };
   }
 }
