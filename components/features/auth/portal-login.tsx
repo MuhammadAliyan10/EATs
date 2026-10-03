@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -124,51 +125,57 @@ export function PortalLogin({ kind, checkEmail, login }: { kind: PortalKind; che
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 bg-white/15" />
       <section className="w-full max-w-[420px]" aria-labelledby="login-title">
         <Card
-          className="rounded-2xl border border-white/75 bg-transparent text-card-foreground shadow-[0_24px_80px_-24px_rgba(15,23,42,0.28)] ring-1 ring-slate-900/5"
+          className="rounded-2xl gap-0 border border-white/75 bg-transparent text-card-foreground shadow-[0_24px_80px_-24px_rgba(15,23,42,0.28)] ring-1 ring-slate-900/5"
           style={{
             backgroundColor: "rgba(255, 255, 255, 0.38)",
             backdropFilter: "blur(28px) saturate(155%)",
             WebkitBackdropFilter: "blur(28px) saturate(155%)",
           }}
         >
-          <CardHeader className="space-y-5 p-6 pb-4 sm:p-8 sm:pb-5">
-            <div className="flex items-center gap-4">
+          <CardHeader className="space-y-6 px-6 pb-0 sm:p-8 sm:pb-0">
+            <div className="flex items-center gap-x-2">
               <Image src="/Eats/Logo.png" alt="" width={40} height={40} className="block size-10 shrink-0 object-contain" priority />
               <span className="text-[21px] font-bold leading-none tracking-tight">Eats</span>
             </div>
-            <div className="space-y-1.5">
-              <CardTitle id="login-title" className="text-2xl font-semibold tracking-tight">{content.title}</CardTitle>
-              <CardDescription className="text-sm leading-6">
+            <div className="pb-2">
+              <CardTitle id="login-title" className="text-xl pb-0 font-bold tracking-tight">{content.title}</CardTitle>
+              <CardDescription className="text-xs leading-6">
                 {step === "email" ? "Enter your email address to continue." : "Enter your password to sign in."}
               </CardDescription>
             </div>
           </CardHeader>
 
-          <CardContent className="px-6 pb-6 sm:px-8 sm:pb-8">
+          <CardContent className="px-6 pb-6  sm:px-8">
             <Form {...form}>
-              <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+              <form onSubmit={handleSubmit} className="space-y-6" noValidate>
                 {step === "email" ? (
                   <FormField
                     control={form.control}
                     name="email"
                     render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Email</FormLabel>
+                      <FormItem className="pt-2">
                         <FormControl>
-                          <div className="relative">
-                            <Mail aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                            <Input
+                          <div className="relative z-0 mt-1">
+                            <input
                               {...field}
+                              id="floating_email"
                               type="email"
                               autoComplete="username"
                               inputMode="email"
                               autoCapitalize="none"
                               spellCheck={false}
                               maxLength={254}
-                              placeholder="you@restaurant.com"
+                              placeholder=" "
                               disabled={loginMutation.isPending || emailCheckMutation.isPending}
-                              className="h-11 border-white/90 bg-white/75 pl-10 shadow-sm focus-visible:bg-white"
+                              className="peer block w-full appearance-none border-0 border-b-2 border-foreground/20 bg-transparent px-0 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-0 disabled:opacity-50"
                             />
+                            <label
+                              htmlFor="floating_email"
+                              className="absolute top-3 -z-10 origin-[0] -translate-y-6 scale-75 transform inline-flex items-center text-sm text-muted-foreground duration-300 peer-placeholder-shown:translate-y-0 peer-placeholder-shown:scale-100 peer-focus:-translate-y-6 peer-focus:scale-75 peer-focus:start-0 peer-focus:text-primary rtl:peer-focus:left-auto rtl:peer-focus:translate-x-1/4"
+                            >
+                              <Mail aria-hidden="true" className="mr-1.5 size-4" />
+                              Email
+                            </label>
                           </div>
                         </FormControl>
                         <FormMessage />
@@ -176,7 +183,7 @@ export function PortalLogin({ kind, checkEmail, login }: { kind: PortalKind; che
                     )}
                   />
                 ) : (
-                  <div className="flex min-h-12 items-center justify-between gap-3 rounded-lg border border-white/80 bg-white/45 px-3.5 py-2.5">
+                  <div className="flex min-h-12 items-center justify-between gap-3 rounded-lg border border-white/80 bg-white/45 px-3.5">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <Mail aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                       <span className="truncate text-sm font-medium">{form.getValues("email")}</span>
@@ -205,27 +212,33 @@ export function PortalLogin({ kind, checkEmail, login }: { kind: PortalKind; che
                     control={form.control}
                     name="password"
                     render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Password</FormLabel>
+                      <FormItem className="pt-2">
                         <FormControl>
-                          <div className="relative">
-                            <LockKeyhole aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                            <Input
+                          <div className="relative z-0 mt-1">
+                            <input
                               {...field}
+                              id="floating_password"
                               type={showPassword ? "text" : "password"}
                               autoComplete="current-password"
                               maxLength={256}
-                              placeholder="Enter your password"
+                              placeholder=" "
                               disabled={loginMutation.isPending || emailCheckMutation.isPending}
-                              className="h-11 border-white/90 bg-white/75 pl-10 pr-12 shadow-sm focus-visible:bg-white"
+                              className="peer block w-full appearance-none border-0 border-b-2 border-foreground/20 bg-transparent px-0 pr-10 py-2.5 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-0 disabled:opacity-50"
                             />
+                            <label
+                              htmlFor="floating_password"
+                              className="absolute top-3 -z-10 origin-[0] -translate-y-6 scale-75 transform inline-flex items-center text-sm text-muted-foreground duration-300 peer-placeholder-shown:translate-y-0 peer-placeholder-shown:scale-100 peer-focus:-translate-y-6 peer-focus:scale-75 peer-focus:start-0 peer-focus:text-primary rtl:peer-focus:left-auto rtl:peer-focus:translate-x-1/4"
+                            >
+                              <LockKeyhole aria-hidden="true" className="mr-1.5 size-4" />
+                              Password
+                            </label>
                             <button
                               type="button"
                               aria-label={showPassword ? "Hide password" : "Show password"}
                               aria-pressed={showPassword}
                               onClick={() => setShowPassword((visible) => !visible)}
                               disabled={loginMutation.isPending}
-                              className="absolute right-1.5 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
+                              className="absolute right-0 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
                             >
                               {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                             </button>
@@ -243,16 +256,18 @@ export function PortalLogin({ kind, checkEmail, login }: { kind: PortalKind; che
                   </Alert>
                 )}
 
-                <Button type="submit" disabled={loginMutation.isPending || emailCheckMutation.isPending} className="h-11 w-full bg-primary font-semibold text-primary-foreground hover:bg-primary/90">
+                <Button type="submit" disabled={loginMutation.isPending || emailCheckMutation.isPending} className="h-11 w-full bg-primary font-semibold text-[15px] text-primary-foreground hover:bg-primary/90">
                   {loginMutation.isPending ? "Signing in…" : emailCheckMutation.isPending ? "Checking email…" : step === "email" ? "Continue" : "Sign In"}
                 </Button>
               </form>
             </Form>
-
-            <p className="mt-5 text-center text-xs leading-5 text-muted-foreground">{content.help}</p>
           </CardContent>
         </Card>
-        <p className="mt-5 text-center text-xs text-muted-foreground">© Eats</p>
+        <div className="mt-5 flex items-center justify-center gap-3 text-xs text-muted-foreground">
+          <span>© Eats</span>
+          <span>|</span>
+          <Link href="/terms" className="underline underline-offset-2 hover:text-foreground">Terms & Conditions</Link>
+        </div>
       </section>
     </main>
   );
