@@ -3,10 +3,12 @@ import { ArrowRight, BadgePercent, Bike, Check, MapPin, Search, ShoppingBag, Sto
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EatsBrand } from "@/components/branding/EatsBrand";
+import { LandingCoverageSection } from "@/components/landing/LandingCoverageSection";
 
 interface SupportedCity {
   slug: string;
   name: string;
+  mapRegionCode: string | null;
 }
 
 const steps = [
@@ -143,19 +145,7 @@ export function LandingMarketingSections({ cities }: { cities: SupportedCity[] }
         </div>
       </section>
 
-      <section aria-labelledby="supported-cities-title" className="border-y border-border/60 bg-muted/30 py-12 sm:py-16 md:py-18">
-        <div className="mx-auto max-w-7xl px-4 text-center sm:px-6 lg:px-8">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-primary">Availability</p>
-          <h2 id="supported-cities-title" className="text-3xl font-extrabold tracking-[-0.04em] text-foreground sm:text-4xl">Growing city by city.</h2>
-          <p className="mt-3 text-base text-muted-foreground">See if Eats is available where you live.</p>
-          {cities.length ? (
-            <ul className="mx-auto mt-6 grid max-w-3xl grid-cols-2 gap-3 sm:grid-cols-3">
-              {cities.slice(0, 6).map((city) => <li key={city.slug}><Button asChild variant="outline" className="h-12 w-full justify-start gap-2 bg-background px-3 sm:px-4"><Link href={`/${encodeURIComponent(city.slug)}`}><MapPin className="size-4 shrink-0 text-primary" aria-hidden="true" /><span className="truncate">{city.name}</span></Link></Button></li>)}
-            </ul>
-          ) : <p className="mt-6 text-sm text-muted-foreground">City marketplaces are coming soon.</p>}
-          {cities.length > 6 ? <Button asChild variant="link" className="mt-3 text-primary"><Link href="#find-food">View all supported cities <ArrowRight className="ml-1 size-4" aria-hidden="true" /></Link></Button> : null}
-        </div>
-      </section>
+      <LandingCoverageSection cities={cities} />
 
       <section aria-labelledby="final-landing-cta" className="py-12 sm:py-16 md:py-20">
         <div className="mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">

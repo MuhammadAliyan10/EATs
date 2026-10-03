@@ -8,7 +8,7 @@ import { cities } from "@/database/schema";
 const readSupportedCitySlugs = unstable_cache(
   async () => {
     const rows = await db
-      .select({ slug: cities.slug, name: cities.name })
+      .select({ slug: cities.slug, name: cities.name, mapRegionCode: cities.mapRegionCode })
       .from(cities)
       .where(eq(cities.isActive, true))
       .orderBy(desc(cities.priority), asc(cities.name))
@@ -16,10 +16,10 @@ const readSupportedCitySlugs = unstable_cache(
 
     return rows;
   },
-  ["public-supported-cities-v2"],
+  ["public-supported-cities-v3"],
   { revalidate: 600, tags: ["cities", "public-supported-cities"] },
 );
 
-export async function getSupportedCities(): Promise<{ slug: string; name: string }[]> {
-  return (await readSupportedCitySlugs()).map(({ slug, name }) => ({ slug, name }));
+export async function getSupportedCities(): Promise<{ slug: string; name: string; mapRegionCode: string | null }[]> {
+  return (await readSupportedCitySlugs()).map(({ slug, name, mapRegionCode }) => ({ slug, name, mapRegionCode }));
 }

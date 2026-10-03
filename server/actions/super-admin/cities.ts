@@ -7,6 +7,10 @@ import { db } from "@/database/db";
 import { activityLog, cities, orders, restaurants } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { loadPlatformRestaurantReadiness } from "@/lib/super-admin/restaurant-readiness";
+import pakistanRegions from "@/data/pakistan-tehsil-regions.json";
+
+const pakistanRegionCodes = new Set(pakistanRegions.map((region) => region.code));
+const pakistanRegionNames = new Map(pakistanRegions.map((region) => [region.code, region.name]));
 
 const slugSchema = z.string().trim().min(2).max(80).transform((value) => slugify(value)).pipe(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Use lowercase letters, numbers, and single hyphens."));
 const cityFieldsSchema = z.object({
@@ -14,6 +18,7 @@ const cityFieldsSchema = z.object({
   slug: z.string().trim().max(120).optional().or(z.literal("")),
   country: z.string().trim().min(2).max(80).default("Pakistan"),
   region: z.string().trim().max(120).default(""),
+  mapRegionCode: z.string().trim().max(64).nullable().optional(),
   priority: z.coerce.number().int().min(-10000).max(10000).default(0),
   isActive: z.boolean().default(false),
 });
@@ -59,7 +64,7 @@ export async function getCities(input: { page?: number; pageSize?: number; searc
   const total = Number(totalRow[0]?.total ?? 0);
   const pageCount = Math.ceil(total / parsed.pageSize);
   const page = Math.min(parsed.page, Math.max(1, pageCount));
-  const rows = await db.select({ id: cities.id, name: cities.name, slug: cities.slug, country: cities.country, region: cities.region, priority: cities.priority, isActive: cities.isActive, createdAt: cities.createdAt })
+  const rows = await db.select({ id: cities.id, name: cities.name, slug: cities.slug, country: cities.country, region: cities.region, mapRegionCode: cities.mapRegionCode, priority: cities.priority, isActive: cities.isActive, createdAt: cities.createdAt })
     .from(cities).where(where).orderBy(desc(cities.priority), cities.name).limit(parsed.pageSize).offset((page - 1) * parsed.pageSize);
   const slugs = rows.map((row) => row.slug);
   const [restaurantStats, tenantIds, liveCounts] = slugs.length ? await Promise.all([
@@ -81,7 +86,7 @@ export async function getCities(input: { page?: number; pageSize?: number; searc
     items: rows.map((city) => {
       const row = stats.get(city.slug) ?? { total: 0, active: 0, ordering: 0 };
       const legacySlug = !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(city.slug);
-      return { ...city, restaurantCount: row.total, activeRestaurantCount: row.active, orderingRestaurantCount: row.ordering, blockedRestaurantCount: issuesByCity.get(city.slug) ?? 0, liveOrderCount: liveByCity.get(city.slug) ?? 0, legacySlug };
+      return { ...city, mapRegionName: city.mapRegionCode ? pakistanRegionNames.get(city.mapRegionCode) ?? null : null, restaurantCount: row.total, activeRestaurantCount: row.active, orderingRestaurantCount: row.ordering, blockedRestaurantCount: issuesByCity.get(city.slug) ?? 0, liveOrderCount: liveByCity.get(city.slug) ?? 0, legacySlug };
     }),
     page, pageSize: parsed.pageSize, pageCount, total,
     kpis: {
@@ -109,7 +114,7 @@ export async function getCityDetail(slug: string) {
   const readinessById = new Map(allReadiness.map((row) => [row.id, row.readiness]));
   const tenants = visible.map((row) => ({ id: row.id, name: row.name, slug: row.slug, isActive: row.isActive, features: row.features, createdAt: row.createdAt, readiness: readinessById.get(row.id)?.status ?? "blocked" as const }));
   return {
-    city: { id: city.id, name: city.name, slug: city.slug, country: city.country, region: city.region, priority: city.priority, isActive: city.isActive, createdAt: city.createdAt, legacySlug: !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(city.slug), restaurantCount: cityRestaurantIds.length },
+    city: { id: city.id, name: city.name, slug: city.slug, country: city.country, region: city.region, mapRegionCode: city.mapRegionCode, priority: city.priority, isActive: city.isActive, createdAt: city.createdAt, legacySlug: !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(city.slug), restaurantCount: cityRestaurantIds.length },
     restaurants: tenants, hasMoreRestaurants: restaurantRows.length > 100,
     readinessCounts: { ready: allReadiness.filter((row) => row.readiness.status === "ready").length, blocked: allReadiness.filter((row) => row.readiness.status === "blocked").length, warning: allReadiness.filter((row) => row.readiness.status === "warning").length },
     liveOrderCount: Number(liveRows[0]?.total ?? 0),
@@ -131,10 +136,15 @@ export async function createCity(input: unknown) {
   const actor = await requireSuperAdmin();
   const data = cityFieldsSchema.parse(input);
   const slug = slugSchema.parse(data.slug || data.name);
+  validateMapRegion(data.mapRegionCode);
   const existing = await db.query.cities.findFirst({ where: eq(cities.slug, slug), columns: { id: true } });
   if (existing) throw new Error("That city URL slug is already in use.");
+  if (data.mapRegionCode) {
+    const regionInUse = await db.query.cities.findFirst({ where: eq(cities.mapRegionCode, data.mapRegionCode), columns: { id: true } });
+    if (regionInUse) throw new Error("That map region is already assigned to another city.");
+  }
   const city = await db.transaction(async (tx) => {
-    const [created] = await tx.insert(cities).values({ name: data.name, slug, country: data.country, region: data.region || null, priority: data.priority, isActive: data.isActive })
+    const [created] = await tx.insert(cities).values({ name: data.name, slug, country: data.country, region: data.region || null, mapRegionCode: data.mapRegionCode || null, priority: data.priority, isActive: data.isActive })
       .returning({ id: cities.id, slug: cities.slug });
     if (!created) throw new Error("City could not be created.");
     await tx.insert(activityLog).values({ action: "platform.city.created", targetType: "city", targetId: created.id, metadata: { actorPlatformAdminId: actor.id, slug } });
@@ -149,6 +159,7 @@ export async function updateCity(input: unknown) {
   const schema = cityFieldsSchema.extend({ id: z.string().uuid(), oldSlug: z.string().max(120) });
   const data = schema.parse(input);
   const nextSlug = slugSchema.parse(data.slug || data.name);
+  validateMapRegion(data.mapRegionCode);
   const changedSlug = nextSlug !== data.oldSlug;
   const result = await db.transaction(async (tx) => {
     const [city] = await tx.select().from(cities).where(eq(cities.id, data.id)).for("update").limit(1);
@@ -159,16 +170,24 @@ export async function updateCity(input: unknown) {
       const collision = await tx.query.cities.findFirst({ where: and(eq(cities.slug, nextSlug), sql`${cities.id} <> ${city.id}`), columns: { id: true } });
       if (collision) throw new Error("That city URL slug is already in use.");
     }
+    if (data.mapRegionCode) {
+      const regionInUse = await tx.query.cities.findFirst({ where: and(eq(cities.mapRegionCode, data.mapRegionCode), sql`${cities.id} <> ${city.id}`), columns: { id: true } });
+      if (regionInUse) throw new Error("That map region is already assigned to another city.");
+    }
     // Restaurant slugs are globally unique in the existing schema, which is
     // stricter than the required city + restaurant route uniqueness. The FK
     // cascades the city slug atomically to every tenant.
-    const [updated] = await tx.update(cities).set({ name: data.name, slug: nextSlug, country: data.country, region: data.region || null, priority: data.priority, updatedAt: new Date() }).where(eq(cities.id, city.id)).returning({ id: cities.id, slug: cities.slug });
+    const [updated] = await tx.update(cities).set({ name: data.name, slug: nextSlug, country: data.country, region: data.region || null, mapRegionCode: data.mapRegionCode || null, priority: data.priority, updatedAt: new Date() }).where(eq(cities.id, city.id)).returning({ id: cities.id, slug: cities.slug });
     if (!updated) throw new Error("City could not be updated.");
     await tx.insert(activityLog).values({ action: "platform.city.updated", targetType: "city", targetId: city.id, metadata: { actorPlatformAdminId: actor.id, oldSlug: city.slug, newSlug: nextSlug, affectedRestaurants: restaurantCount } });
     return { success: true as const, slug: updated.slug, affectedRestaurants: changedSlug ? restaurantCount : 0 };
   });
   invalidateCitySurfaces(data.oldSlug, result.slug);
   return result;
+}
+
+function validateMapRegion(code: string | null | undefined) {
+  if (code && !pakistanRegionCodes.has(code)) throw new Error("Choose a tehsil from the Pakistan map region list.");
 }
 
 export async function setCityActive(input: { id: string; isActive: boolean; confirmLiveOrders?: boolean }) {

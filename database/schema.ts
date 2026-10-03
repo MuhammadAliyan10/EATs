@@ -38,6 +38,7 @@ export const cities = pgTable("cities", {
   country: varchar("country", { length: 80 }).default("Pakistan").notNull(),
   region: varchar("region", { length: 120 }),
   priority: integer("priority").default(0).notNull(),
+  mapRegionCode: text("map_region_code").unique(),
   isActive: boolean("is_active").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),

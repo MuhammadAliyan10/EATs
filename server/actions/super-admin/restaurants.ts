@@ -12,6 +12,7 @@ import { restaurantFeaturesSchema, type RestaurantFeatures } from "@/lib/restaur
 import { businessHoursSchema } from "@/lib/store-hours";
 import { normalizeRestaurantKeywords, socialLinksSchema } from "@/lib/validations/restaurant-profile";
 import { evaluateRestaurantReadiness, loadPlatformRestaurantReadiness, type ReadinessInput } from "@/lib/super-admin/restaurant-readiness";
+import pakistanTehsils from "@/data/pakistan-tehsil-regions.json";
 
 const restaurantKeywordsSchema = z.array(z.string().trim().min(1).max(40)).max(5)
   .transform(normalizeRestaurantKeywords)
@@ -130,8 +131,9 @@ export async function getLaunchReadinessDirectory(input: z.input<typeof launchDi
 
 export async function getRestaurantCities() {
   await checkGodMode();
-  const rows = await db.select({ citySlug: cities.slug }).from(cities).where(eq(cities.isActive, true)).orderBy(asc(cities.name));
-  return rows.map((row) => row.citySlug);
+  const rows = await db.select({ citySlug: cities.slug, cityName: cities.name, mapRegionCode: cities.mapRegionCode }).from(cities).where(eq(cities.isActive, true)).orderBy(asc(cities.name));
+  const regionNames = new Map(pakistanTehsils.map((region) => [region.code, region.name]));
+  return rows.map((row) => ({ ...row, mapRegionName: row.mapRegionCode ? regionNames.get(row.mapRegionCode) ?? null : null }));
 }
 
 const onboardingInput = z.object({
