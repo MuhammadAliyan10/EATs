@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useMemo } from "react";
 import Image from "next/image";
 import Autoplay from "embla-carousel-autoplay";
 import {
@@ -33,14 +33,12 @@ export function DealsCarousel() {
     },
   ];
 
-  const plugin = React.useRef(
-    Autoplay({ delay: 4000, stopOnInteraction: true })
-  );
+  const plugin = useMemo(() => Autoplay({ delay: 4000, stopOnInteraction: true }), []);
 
   return (
     <div className="relative w-full overflow-hidden">
       <Carousel
-        plugins={[plugin.current]}
+        plugins={[plugin]}
         className="w-full"
         opts={{
           loop: true,

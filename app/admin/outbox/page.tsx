@@ -5,7 +5,7 @@ import { hasPermission } from "@/lib/auth/rbac";
 import { OutboxTable } from "@/components/features/admin/outbox/outbox-table";
 import { BroadcastDialog } from "@/components/features/admin/outbox/broadcast-dialog";
 import { Button } from "@/components/ui/button";
-import { Megaphone, ShieldAlert } from "lucide-react";
+import { Megaphone } from "lucide-react";
 import { redirect } from "next/navigation";
 
 export const metadata: Metadata = {

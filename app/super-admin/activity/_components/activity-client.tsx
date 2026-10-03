@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getActivityFeed } from "@/server/actions/super-admin/activity";
 import { PageHeader } from "@/components/shared/page-header";
@@ -9,9 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatDistanceToNow, format } from "date-fns";
-import { Activity, ChevronLeft, ChevronRight, Package, ShoppingBag, Users, Settings, Zap, AlertTriangle } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Activity, ChevronLeft, ChevronRight, Package, ShoppingBag, Users, Settings, Zap } from "lucide-react";
 
-const ACTION_ICONS: Record<string, any> = {
+const ACTION_ICONS: Record<string, LucideIcon> = {
   "order":    ShoppingBag,
   "menu":     Package,
   "staff":    Users,

@@ -7,8 +7,10 @@ import {
   isValidElement,
   type ReactElement,
   type ReactNode,
+  useCallback,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import { cn } from "@/lib/utils";
 import { Area, type AreaProps } from "./area";
@@ -185,6 +187,7 @@ interface ChartInnerProps {
   revealSignature?: string;
   children: ReactNode;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  containerElement: HTMLDivElement | null;
   barSize?: number;
   maxBarSize?: number;
   barGap?: number;
@@ -205,6 +208,7 @@ function ChartInner({
   revealSignature,
   children,
   containerRef,
+  containerElement,
   barSize,
   maxBarSize,
   barGap,
@@ -262,6 +266,7 @@ function ChartInner({
       composedStackGap={stackGap}
       composedStackOffsets={composedStackOffsets}
       containerRef={containerRef}
+      containerElement={containerElement}
       data={data}
       enterTransition={enterTransition}
       height={height}
@@ -297,12 +302,17 @@ export function ComposedChart({
   onPhaseChange,
 }: ComposedChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [containerElement, setContainerElement] = useState<HTMLDivElement | null>(null);
+  const setContainerRef = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node;
+    setContainerElement(node);
+  }, []);
   const margin = { ...DEFAULT_MARGIN, ...marginProp };
 
   return (
     <div
       className={cn("relative w-full", className)}
-      ref={containerRef}
+      ref={setContainerRef}
       style={{ aspectRatio, touchAction: "none" }}
     >
       <ParentSize debounceTime={10}>
@@ -313,6 +323,7 @@ export function ComposedChart({
             barGap={barGap}
             barSize={barSize}
             containerRef={containerRef}
+            containerElement={containerElement}
             data={data}
             enterTransition={enterTransition}
             height={height}

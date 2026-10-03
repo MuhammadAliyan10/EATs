@@ -1,6 +1,6 @@
 import { db } from "@/database/db";
 import { menuItems, restaurants } from "@/database/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { ProductCard } from "@/components/storefront/product-card";
 import { HorizontalSlider } from "@/components/ui/horizontal-slider";
 export async function TrendingItems() {

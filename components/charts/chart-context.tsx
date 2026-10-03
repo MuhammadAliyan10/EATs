@@ -2,10 +2,10 @@
 
 import type { scaleBand, scaleLinear, scaleTime } from "@visx/scale";
 
-type ScaleLinear<Output, _Input = number> = ReturnType<
+type ScaleLinear<Output> = ReturnType<
   typeof scaleLinear<Output>
 >;
-type ScaleTime<Output, _Input = Date | number> = ReturnType<
+type ScaleTime<Output> = ReturnType<
   typeof scaleTime<Output>
 >;
 type ScaleBand<Domain extends { toString(): string }> = ReturnType<
@@ -124,11 +124,11 @@ export interface ChartContextValue extends ChartHoverContextValue {
   renderData: Record<string, unknown>[];
 
   // Scales
-  xScale: ScaleTime<number, number>;
+  xScale: ScaleTime<number>;
   /** Primary (left) y-scale — alias for `yScales[DEFAULT_Y_AXIS_ID]`. */
-  yScale: ScaleLinear<number, number>;
+  yScale: ScaleLinear<number>;
   /** Per-axis y-scales keyed by `yAxisId`. */
-  yScales: Record<string, ScaleLinear<number, number>>;
+  yScales: Record<string, ScaleLinear<number>>;
 
   // Dimensions
   width: number;
@@ -142,6 +142,8 @@ export interface ChartContextValue extends ChartHoverContextValue {
 
   // Container ref for portals
   containerRef: RefObject<HTMLDivElement | null>;
+  /** Mounted container node, tracked through the root callback ref for portals. */
+  containerElement: HTMLDivElement | null;
 
   // Line configurations (extracted from children)
   lines: LineConfig[];
@@ -257,6 +259,7 @@ export function ChartProvider({
       margin: value.margin,
       columnWidth: value.columnWidth,
       containerRef: value.containerRef,
+      containerElement: value.containerElement,
       lines: value.lines,
       referenceAreas: value.referenceAreas,
       chartPhase: value.chartPhase,
@@ -302,6 +305,7 @@ export function ChartProvider({
       value.margin,
       value.columnWidth,
       value.containerRef,
+      value.containerElement,
       value.lines,
       value.referenceAreas,
       value.chartPhase,
@@ -387,7 +391,7 @@ export function useChartStable(): ChartStableContextValue {
 /** Y-scale for a series axis (`yAxisId` on Line / Area / YAxis). */
 export function useYScale(
   yAxisId?: string | number
-): ScaleLinear<number, number> {
+): ScaleLinear<number> {
   const { yScales, yScale } = useChartStable();
   const id =
     yAxisId == null || yAxisId === "" ? DEFAULT_Y_AXIS_ID : String(yAxisId);

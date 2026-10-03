@@ -1,5 +1,6 @@
-const fs = require("fs");
-const path = require("path");
+async function main() {
+const { default: fs } = await import("node:fs");
+const { default: path } = await import("node:path");
 
 const actionsDir = path.join(__dirname, "../server/actions");
 const filesToPatch = [
@@ -59,3 +60,9 @@ for (const file of filesToPatch) {
 }
 
 console.log(`Total files patched: ${totalPatched}`);
+}
+
+main().catch((error) => {
+  console.error("Failed to patch CRUD actions:", error);
+  process.exitCode = 1;
+});

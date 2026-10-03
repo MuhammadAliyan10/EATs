@@ -4,15 +4,6 @@ import { eq } from "drizzle-orm";
 
 async function run() {
   const all = await db.select().from(categories);
-  const orderedNames = [
-    "burger", 
-    "pizza", 
-    "unique flavour", 
-    "special pizza", 
-    "roll", 
-    "pasta"
-  ];
-  
   for (const cat of all) {
     let sortOrder = 999;
     const lowerName = cat.name.toLowerCase();

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { Minus, Plus, Flame, Leaf } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -9,16 +9,51 @@ import { toast } from "sonner";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 
+interface ProductVariant {
+  id: string;
+  name: string;
+  price: number;
+}
+
+interface ProductAddOn {
+  id: string;
+  name: string;
+  price: number;
+}
+
+interface ProductOrderItem {
+  id: string;
+  name: string;
+  basePrice: number;
+  price?: number;
+  imageUrl?: string | null;
+  restaurantId: string;
+  restaurantName: string;
+  restaurantSlug: string;
+  citySlug: string;
+  variants?: ProductVariant[];
+  addOns?: ProductAddOn[];
+  tags?: { isSpicy?: boolean; isVeg?: boolean };
+}
+
+interface GlobalAddonItem {
+  id: string;
+  name: string;
+  basePrice: number;
+  imageUrl?: string | null;
+  variants: ProductVariant[];
+}
+
 interface ProductOrderFormProps {
-  item: any;
-  globalAddons?: { categoryId: string; categoryName: string; items: any[] }[];
+  item: ProductOrderItem;
+  globalAddons?: { categoryId: string; categoryName: string; items: GlobalAddonItem[] }[];
 }
 
 export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormProps) {
   const addItemStore = useCartStore((state) => state.addItem);
   
   // Main Item State
-  const [selectedVariant, setSelectedVariant] = useState<any>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(item.variants?.[0]?.id ?? null);
   const [selectedAddOns, setSelectedAddOns] = useState<string[]>([]); // internal itemAddOns
   const [specialInstructions, setSpecialInstructions] = useState("");
   const [quantity, setQuantity] = useState(1);
@@ -32,11 +67,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
   const variants = item.variants || [];
   const addOns = item.addOns || [];
 
-  useEffect(() => {
-    if (variants.length > 0) {
-      setSelectedVariant(variants[0]);
-    }
-  }, [variants]);
+  const selectedVariant = variants.find((variant) => variant.id === selectedVariantId) ?? variants[0] ?? null;
 
   // Handle Internal Customizations
   const handleAddOnToggle = (addOnId: string) => {
@@ -76,7 +107,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
   const mainItemPrice =
     basePrice +
     selectedAddOns.reduce((sum, id) => {
-      const addon = addOns.find((a: { id: string; price: number }) => a.id === id);
+      const addon = addOns.find((a) => a.id === id);
       return sum + (Number(addon?.price) || 0);
     }, 0);
 
@@ -89,12 +120,10 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
       const qty = crossSellQuantities[crossItem.id] || 0;
       if (qty > 0) {
         let price = Number(crossItem.basePrice) || 0;
-        if (crossItem.variants?.length > 0) {
+        if (crossItem.variants.length > 0) {
           const selectedVariantId =
             crossSellVariantSelections[crossItem.id] ?? crossItem.variants[0].id;
-          const variant = crossItem.variants.find(
-            (v: { id: string; price: number }) => v.id === selectedVariantId
-          );
+          const variant = crossItem.variants.find((v) => v.id === selectedVariantId);
           if (variant) price = Number(variant.price) || 0;
         }
         crossSellsTotal += price * qty;
@@ -106,10 +135,10 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
 
   const handleAddToCart = () => {
     // 1. Add Main Item
-    const selectedAddOnsData = selectedAddOns.map(id => {
-      const a = addOns.find((addon: any) => addon.id === id);
-      return a ? { id: a.id, name: a.name, price: a.price } : null;
-    }).filter(Boolean) as { id: string; name: string; price: number }[];
+    const selectedAddOnsData = selectedAddOns.flatMap((id) => {
+      const addon = addOns.find((candidate) => candidate.id === id);
+      return addon ? [{ id: addon.id, name: addon.name, price: addon.price }] : [];
+    });
 
     const result = addItemStore({
       menuItemId: item.id,
@@ -139,12 +168,10 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
           let variantId: string | undefined = undefined;
           let unitPrice = Number(crossItem.basePrice) || 0;
 
-          if (crossItem.variants?.length > 0) {
+          if (crossItem.variants.length > 0) {
             const selectedVariantId =
               crossSellVariantSelections[crossItem.id] ?? crossItem.variants[0].id;
-            const variant = crossItem.variants.find(
-              (v: { id: string; name: string; price: number }) => v.id === selectedVariantId
-            );
+              const variant = crossItem.variants.find((v) => v.id === selectedVariantId);
             if (variant) {
               variantName = variant.name;
               variantId = variant.id;
@@ -200,7 +227,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
         <div>
           <h3 className="text-sm font-bold mt-6 mb-3 uppercase tracking-wider text-muted-foreground">Choose Size</h3>
           <div className="grid grid-cols-2 gap-3">
-            {variants.map((variant: any) => (
+                  {variants.map((variant) => (
               <label
                 key={variant.id}
                 className="relative cursor-pointer group"
@@ -210,7 +237,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
                   name="variant"
                   value={variant.id}
                   checked={selectedVariant?.id === variant.id}
-                  onChange={() => setSelectedVariant(variant)}
+                  onChange={() => setSelectedVariantId(variant.id)}
                   className="peer sr-only"
                 />
                 <div className="border border-muted bg-transparent p-3 transition-all peer-checked:border-primary peer-checked:bg-primary/5 flex flex-col justify-center items-center text-center">
@@ -228,7 +255,7 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
         <div>
           <h3 className="text-sm font-bold mt-6 mb-3 uppercase tracking-wider text-muted-foreground">Modify Your Item</h3>
           <div className="grid grid-cols-2 gap-3">
-            {addOns.map((addon: any) => (
+            {addOns.map((addon) => (
               <label
                 key={addon.id}
                 className="relative cursor-pointer group"
@@ -271,14 +298,12 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
               <div className="space-y-4">
                 {category.items.map(crossItem => {
                   const qty = crossSellQuantities[crossItem.id] || 0;
-                  const hasVariants = crossItem.variants?.length > 0;
-                  const selectedVariantId = crossSellVariantSelections[crossItem.id] || (hasVariants ? crossItem.variants[0].id : null);
+                  const hasVariants = crossItem.variants.length > 0;
+                  const selectedVariantId = crossSellVariantSelections[crossItem.id] ?? crossItem.variants[0]?.id ?? null;
                   
                   let displayPrice = Number(crossItem.basePrice) || 0;
                   if (hasVariants && selectedVariantId) {
-                    const v = crossItem.variants.find(
-                      (v: { id: string; price: number }) => v.id === selectedVariantId
-                    );
+                    const v = crossItem.variants.find((variant) => variant.id === selectedVariantId);
                     if (v) displayPrice = Number(v.price) || 0;
                   }
 
@@ -292,14 +317,14 @@ export function ProductOrderForm({ item, globalAddons = [] }: ProductOrderFormPr
                       <div className="flex items-center gap-3 w-full sm:w-auto shrink-0 justify-between sm:justify-end">
                         {hasVariants && (
                           <Select 
-                            value={selectedVariantId} 
+                            value={selectedVariantId ?? undefined}
                             onValueChange={(val) => setCrossSellVariant(crossItem.id, val)}
                           >
                             <SelectTrigger className="h-8 w-[120px] text-xs">
                               <SelectValue placeholder="Size" />
                             </SelectTrigger>
                             <SelectContent>
-                              {crossItem.variants.map((v: any) => (
+                      {crossItem.variants.map((v) => (
                                 <SelectItem key={v.id} value={v.id} className="text-xs">
                                   {v.name}
                                 </SelectItem>

@@ -10,7 +10,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage, FormDescription } from "@/components/ui/form";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { MapPin, Store, User, ChevronRight, ChevronLeft, CheckCircle2, Loader2, Eye, EyeOff } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -122,8 +121,8 @@ export function TenantOnboardingWizard({
     );
   }
 
-  function onSubmit(values: any) {
-    mutation.mutate(values as TenantOnboardingInput);
+  function onSubmit(values: WizardValues) {
+    mutation.mutate(values satisfies TenantOnboardingInput);
   }
 
   return (
@@ -181,7 +180,7 @@ export function TenantOnboardingWizard({
               {step === 1 && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-4">
-                    <FormField control={form.control as any} name="name" render={({ field }: any) => (
+                    <FormField control={form.control} name="name" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Restaurant Name</FormLabel>
                         <FormControl>
@@ -190,7 +189,7 @@ export function TenantOnboardingWizard({
                         <FormMessage />
                       </FormItem>
                     )} />
-                    <FormField control={form.control as any} name="slug" render={({ field }: any) => (
+                    <FormField control={form.control} name="slug" render={({ field }) => (
                       <FormItem>
                         <FormLabel>URL Slug</FormLabel>
                         <FormControl><Input placeholder="classy-crave" {...field} /></FormControl>
@@ -200,14 +199,14 @@ export function TenantOnboardingWizard({
                     )} />
                   </div>
                   <div className="grid grid-cols-2 gap-4">
-                    <FormField control={form.control as any} name="contactName" render={({ field }: any) => (
+                    <FormField control={form.control} name="contactName" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Contact Name</FormLabel>
                         <FormControl><Input placeholder="Ahmed Ali" {...field} /></FormControl>
                         <FormMessage />
                       </FormItem>
                     )} />
-                    <FormField control={form.control as any} name="contactPhone" render={({ field }: any) => (
+                    <FormField control={form.control} name="contactPhone" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Contact Phone</FormLabel>
                         <FormControl><Input placeholder="+923001234567" {...field} /></FormControl>
@@ -215,7 +214,7 @@ export function TenantOnboardingWizard({
                       </FormItem>
                     )} />
                   </div>
-                  <FormField control={form.control as any} name="subscriptionTier" render={({ field }: any) => (
+                  <FormField control={form.control} name="subscriptionTier" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Subscription Tier</FormLabel>
                       <div className="grid grid-cols-3 gap-3">
@@ -246,14 +245,14 @@ export function TenantOnboardingWizard({
                 <div className="space-y-4">
                   <div className="flex items-end gap-3">
                     <div className="grid grid-cols-2 gap-3 flex-1">
-                      <FormField control={form.control as any} name="latitude" render={({ field }: any) => (
+                      <FormField control={form.control} name="latitude" render={({ field }) => (
                         <FormItem>
                           <FormLabel>Latitude</FormLabel>
                           <FormControl><Input placeholder="31.5204" {...field} /></FormControl>
                           <FormMessage />
                         </FormItem>
                       )} />
-                      <FormField control={form.control as any} name="longitude" render={({ field }: any) => (
+                      <FormField control={form.control} name="longitude" render={({ field }) => (
                         <FormItem>
                           <FormLabel>Longitude</FormLabel>
                           <FormControl><Input placeholder="74.3587" {...field} /></FormControl>
@@ -267,14 +266,14 @@ export function TenantOnboardingWizard({
                     </Button>
                   </div>
                   <div className="grid grid-cols-2 gap-4">
-                    <FormField control={form.control as any} name="baseDeliveryFee" render={({ field }: any) => (
+                    <FormField control={form.control} name="baseDeliveryFee" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Base Delivery Fee (PKR)</FormLabel>
                         <FormControl><Input type="number" {...field} /></FormControl>
                         <FormMessage />
                       </FormItem>
                     )} />
-                    <FormField control={form.control as any} name="maxDeliveryRadiusKm" render={({ field }: any) => (
+                    <FormField control={form.control} name="maxDeliveryRadiusKm" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Max Delivery Radius (km)</FormLabel>
                         <FormControl><Input placeholder="7.0" {...field} /></FormControl>
@@ -283,14 +282,14 @@ export function TenantOnboardingWizard({
                     )} />
                   </div>
                   <div className="grid grid-cols-2 gap-4">
-                    <FormField control={form.control as any} name="commissionRate" render={({ field }: any) => (
+                    <FormField control={form.control} name="commissionRate" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Commission Rate (%)</FormLabel>
                         <FormControl><Input placeholder="5.00" {...field} /></FormControl>
                         <FormMessage />
                       </FormItem>
                     )} />
-                    <FormField control={form.control as any} name="fixedFeePerOrder" render={({ field }: any) => (
+                    <FormField control={form.control} name="fixedFeePerOrder" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Fixed Fee Per Order (PKR)</FormLabel>
                         <FormControl><Input type="number" {...field} /></FormControl>
@@ -308,14 +307,14 @@ export function TenantOnboardingWizard({
                     This creates the primary admin account. They can log in immediately and create more staff.
                   </div>
                   <div className="grid grid-cols-2 gap-4">
-                    <FormField control={form.control as any} name="adminName" render={({ field }: any) => (
+                    <FormField control={form.control} name="adminName" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Admin Full Name</FormLabel>
                         <FormControl><Input placeholder="Ali Hassan" {...field} /></FormControl>
                         <FormMessage />
                       </FormItem>
                     )} />
-                    <FormField control={form.control as any} name="adminPhone" render={({ field }: any) => (
+                    <FormField control={form.control} name="adminPhone" render={({ field }) => (
                       <FormItem>
                         <FormLabel>Admin Phone</FormLabel>
                         <FormControl><Input placeholder="+923001234567" {...field} /></FormControl>
@@ -323,14 +322,14 @@ export function TenantOnboardingWizard({
                       </FormItem>
                     )} />
                   </div>
-                  <FormField control={form.control as any} name="adminEmail" render={({ field }: any) => (
+                  <FormField control={form.control} name="adminEmail" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Admin Email</FormLabel>
                       <FormControl><Input type="email" placeholder="admin@restaurant.com" {...field} /></FormControl>
                       <FormMessage />
                     </FormItem>
                   )} />
-                  <FormField control={form.control as any} name="adminPassword" render={({ field }: any) => (
+                  <FormField control={form.control} name="adminPassword" render={({ field }) => (
                     <FormItem>
                       <FormLabel>Temporary Password</FormLabel>
                       <FormControl>

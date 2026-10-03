@@ -1,7 +1,7 @@
 "use client";
 
 import { motion, useSpring } from "motion/react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import {
   resolveTooltipBoxMotion,
@@ -131,7 +131,6 @@ const ChartTooltipInner = memo(function ChartTooltipInner({
     lines,
     xAccessor,
     dateLabels,
-    containerRef,
     orientation,
     barXAccessor,
     bandWidth,
@@ -319,7 +318,7 @@ const ChartTooltipInner = memo(function ChartTooltipInner({
         backgroundColor={backgroundColor}
         className={className}
         containerHeight={height}
-        containerRef={containerRef}
+        container={container}
         containerWidth={width}
         panelStyle={panelStyle}
         springConfig={boxMotion.springConfig}
@@ -357,16 +356,8 @@ const ChartTooltipInner = memo(function ChartTooltipInner({
 });
 
 export function ChartTooltip(props: ChartTooltipProps) {
-  const { containerRef } = useChartStable();
-  const [mounted, setMounted] = useState(false);
-
-  // Only render portals on client side after mount
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const container = containerRef.current;
-  if (!(mounted && container)) {
+  const { containerElement: container } = useChartStable();
+  if (!container) {
     return null;
   }
 
@@ -410,10 +401,9 @@ function DatePillTrackerInner({
     animatedX.set(xWithMargin);
   }
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: we need to jump the animatedX when the visible prop changes
   useEffect(() => {
     animatedX.set(xWithMargin);
-  }, [animatedX, visible]);
+  }, [animatedX, visible, xWithMargin]);
 
   return (
     <motion.div

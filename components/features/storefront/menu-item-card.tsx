@@ -37,7 +37,8 @@ export const MenuItemCard = React.memo(function MenuItemCard({
   const handleAddButton = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!isAvailable) return;
-    hasVariants ? onCustomize(item) : onAdd(item);
+    if (hasVariants) onCustomize(item);
+    else onAdd(item);
   };
 
   return (

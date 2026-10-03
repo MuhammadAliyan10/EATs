@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { AlertCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -11,6 +12,7 @@ export default function AdminError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
   useEffect(() => {
     console.error("Admin Panel Error:", error);
   }, [error]);
@@ -34,7 +36,7 @@ export default function AdminError({
       <div className="flex items-center gap-4">
         {error.message.includes("UNAUTHORIZED") ? (
           <Button 
-            onClick={() => window.location.href = "/admin/login"}
+            onClick={() => router.push("/admin/login")}
             size="lg"
             className="font-semibold"
           >
@@ -52,7 +54,7 @@ export default function AdminError({
             </Button>
             <Button 
               variant="outline" 
-              onClick={() => window.location.href = "/admin/dashboard"}
+              onClick={() => router.push("/admin/dashboard")}
               size="lg"
             >
               Go to Dashboard

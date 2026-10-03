@@ -7,13 +7,14 @@ import { ProductDetailDrawer } from "./product-detail-drawer";
 import { useCartStore } from "@/lib/store/cart-store";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 import { Star, Flame, ShoppingBag, ChevronRight } from "lucide-react";
+import type { StorefrontProduct } from "./product-types";
 
 interface SpecialItemSectionProps {
-  categories: { id: string; name: string; items: any[] }[];
+  categories: { id: string; name: string; items: StorefrontProduct[] }[];
 }
 
 export function SpecialItemSection({ categories }: SpecialItemSectionProps) {
-  const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  const [selectedItem, setSelectedItem] = useState<StorefrontProduct | null>(null);
   const addItem = useCartStore((state) => state.addItem);
 
   const allItems = categories.flatMap((c) => c.items || []).filter((i) => i.isAvailable !== false);
@@ -28,7 +29,7 @@ export function SpecialItemSection({ categories }: SpecialItemSectionProps) {
   if (!specialItem) return null;
 
   const handleAdd = () => {
-    if (specialItem.variants?.length || specialItem.addOns?.length) {
+    if ((specialItem.variants?.length ?? 0) > 0 || (specialItem.addOns?.length ?? 0) > 0) {
       setSelectedItem(specialItem);
       return;
     }
@@ -112,9 +113,9 @@ export function SpecialItemSection({ categories }: SpecialItemSectionProps) {
             )}
 
             {/* Variants pills */}
-            {specialItem.variants?.length > 0 && (
+            {(specialItem.variants?.length ?? 0) > 0 && (
               <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                {specialItem.variants.map((v: any) => (
+                {specialItem.variants?.map((v) => (
                   <span
                     key={v.id}
                     className="text-[11px] border border-white/20 bg-white/10 text-white/90 px-3 py-1 font-mono"

@@ -149,7 +149,7 @@ const RingChartCore = memo(function RingChartCore({
     number | null
   >(null);
   const [animationKey] = useState(0);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [loadedAnimationConfig, setLoadedAnimationConfig] = useState<object | null>(null);
 
   // Use controlled or uncontrolled hover state
   const isControlled = hoveredIndexProp !== undefined;
@@ -258,19 +258,18 @@ const RingChartCore = memo(function RingChartCore({
     arcRange,
   ]);
 
-  const effectiveIsLoaded = geometryScrubbing || isLoaded;
+  const animationConfigKey = useMemo(() => ({ enterTransition, enterStaggerScale }), [enterTransition, enterStaggerScale]);
+  const effectiveIsLoaded = geometryScrubbing || loadedAnimationConfig === animationConfigKey;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: enterTransition
   useEffect(() => {
     if (geometryScrubbing) {
       return;
     }
-    setIsLoaded(false);
     const timer = setTimeout(() => {
-      setIsLoaded(true);
+      setLoadedAnimationConfig(animationConfigKey);
     }, 100);
     return () => clearTimeout(timer);
-  }, [enterTransition, enterStaggerScale, geometryScrubbing]);
+  }, [animationConfigKey, geometryScrubbing]);
 
   // Separate SVG children (rings) from HTML children (RingCenter)
   // This avoids Safari's foreignObject positioning bugs (WebKit #23113)

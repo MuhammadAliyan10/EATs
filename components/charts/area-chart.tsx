@@ -129,6 +129,7 @@ interface ChartInnerProps {
   tweenYDomainOnXDomainChange?: boolean;
   children: ReactNode;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  containerElement: HTMLDivElement | null;
   onPhaseChange: (phase: ChartPhase) => void;
 }
 
@@ -151,6 +152,7 @@ function ChartInner({
   tweenYDomainOnXDomainChange,
   children,
   containerRef,
+  containerElement,
   onPhaseChange,
 }: ChartInnerProps) {
   const lines = useMemo(() => extractAreaConfigs(children), [children]);
@@ -162,6 +164,7 @@ function ChartInner({
       chartStatus={chartStatus}
       clipPathId="chart-area-grow-clip"
       containerRef={containerRef}
+      containerElement={containerElement}
       data={data}
       enterTransition={enterTransition}
       height={height}
@@ -205,6 +208,11 @@ export function AreaChart({
   children,
 }: AreaChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [containerElement, setContainerElement] = useState<HTMLDivElement | null>(null);
+  const setContainerRef = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node;
+    setContainerElement(node);
+  }, []);
   const margin = { ...DEFAULT_MARGIN, ...marginProp };
   const [chartPhase, setChartPhase] = useState<ChartPhase>(() =>
     resolveRestingChartPhase(status)
@@ -228,7 +236,7 @@ export function AreaChart({
   return (
     <div
       className={cn("relative w-full", className)}
-      ref={containerRef}
+      ref={setContainerRef}
       style={{ aspectRatio, touchAction: "none", ...style }}
     >
       <ParentSize debounceTime={10}>
@@ -238,6 +246,7 @@ export function AreaChart({
             animationEasing={animationEasing}
             chartStatus={status}
             containerRef={containerRef}
+            containerElement={containerElement}
             data={data}
             enterTransition={enterTransition}
             height={height}

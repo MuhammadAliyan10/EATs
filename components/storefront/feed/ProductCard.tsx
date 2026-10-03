@@ -2,8 +2,6 @@
 
 import React from "react";
 import Image from "next/image";
-import Link from "next/link";
-import { Plus } from "lucide-react";
 import { ItemCustomizationDrawer } from "@/components/storefront/menu/ItemCustomizationDrawer";
 
 export interface ProductCardProps {

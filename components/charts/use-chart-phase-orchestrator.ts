@@ -39,7 +39,10 @@ export function useChartPhaseOrchestrator({
   const [isLoaded, setIsLoaded] = useState(() => chartStatus === "ready");
   const prevStatusRef = useRef(chartStatus);
   const phaseRef = useRef(chartPhase);
-  phaseRef.current = chartPhase;
+
+  useEffect(() => {
+    phaseRef.current = chartPhase;
+  }, [chartPhase]);
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: status transition branches for animation durations
   useEffect(() => {
@@ -53,6 +56,8 @@ export function useChartPhaseOrchestrator({
       setIsLoaded(false);
       if (animationDuration <= 0) {
         if (yDomainTweenDuration <= 0) {
+          // Keep chart phase and the matching data snapshot atomic during this status transition.
+          // eslint-disable-next-line react-hooks/set-state-in-effect
           setPlotData(targetData);
           setChartPhase("revealing");
         } else {
@@ -106,10 +111,13 @@ export function useChartPhaseOrchestrator({
     switch (chartPhase) {
       case "loading":
         if (chartStatus === "loading") {
+          // Chart phase determines which dataset the SVG must render.
+          // eslint-disable-next-line react-hooks/set-state-in-effect
           setPlotData(skeletonData);
         }
         break;
       case "exiting":
+        // Preserve the exiting animation's skeleton snapshot until the next phase.
         setPlotData(skeletonData);
         break;
       case "exitingReady":
@@ -117,6 +125,7 @@ export function useChartPhaseOrchestrator({
       case "gridTweenReady":
       case "revealing":
       case "ready":
+        // Swap the chart's backing points with the settled lifecycle phase.
         setPlotData(targetData);
         break;
       default:
@@ -156,6 +165,8 @@ export function useChartPhaseOrchestrator({
       return;
     }
 
+    // The reveal epoch restarts the SVG clip animation when this phase begins.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setRevealEpoch((epoch) => epoch + 1);
     if (animationDuration <= 0) {
       setChartPhase("ready");

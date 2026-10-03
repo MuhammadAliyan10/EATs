@@ -6,7 +6,15 @@ import { SectionHeader } from "./section-header";
 import { cn } from "@/lib/utils";
 
 interface CategoryBentoProps {
-  categories: any[];
+  categories: BentoCategory[];
+}
+
+interface BentoCategory {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  imageUrl?: string | null;
 }
 
 export function CategoryBento({ categories }: CategoryBentoProps) {
@@ -16,7 +24,7 @@ export function CategoryBento({ categories }: CategoryBentoProps) {
   // We'll pad with static data if there are less than 3 for demonstration.
   const displayCategories = categories.slice(0, 3);
   
-  const getCategoryImage = (category: any) => {
+  const getCategoryImage = (category: BentoCategory) => {
     if (category.imageUrl) return category.imageUrl;
     
     const name = (category.name || "").toLowerCase();

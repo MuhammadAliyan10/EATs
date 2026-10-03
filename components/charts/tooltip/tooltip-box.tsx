@@ -1,7 +1,6 @@
 "use client";
 
 import { motion, useSpring } from "motion/react";
-import type { RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
@@ -15,8 +14,8 @@ export interface TooltipBoxProps {
   y: number;
   /** Whether the tooltip is visible */
   visible: boolean;
-  /** Container ref for portal rendering */
-  containerRef: RefObject<HTMLDivElement | null>;
+  /** Container element for portal rendering */
+  container: HTMLElement;
   /** Container width for flip detection */
   containerWidth: number;
   /** Container height for bounds clamping */
@@ -51,20 +50,10 @@ export interface TooltipBoxProps {
 // Inner-only-on-visible so `useSpring` initializes at the cursor's actual x/y
 // instead of (0, 0) on first hover.
 export function TooltipBox(props: TooltipBoxProps) {
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const container = props.containerRef.current;
-  if (!(mounted && container)) {
-    return null;
-  }
   if (!props.visible) {
     return null;
   }
-  return <TooltipBoxInner {...props} container={container} />;
+  return <TooltipBoxInner {...props} />;
 }
 
 function TooltipBoxInner({
@@ -84,19 +73,16 @@ function TooltipBoxInner({
   panelStyle,
   backgroundColor = chartCssVars.tooltipBackground,
   container,
-}: Omit<TooltipBoxProps, "visible" | "containerRef"> & {
-  container: HTMLElement;
-}) {
+}: Omit<TooltipBoxProps, "visible">) {
   const { tooltipBoxSpring } = useChartConfig();
   const effectiveSpring = springConfig ?? tooltipBoxSpring;
 
   const tooltipRef = useRef<HTMLDivElement>(null);
-  const tooltipWidthRef = useRef(180);
-  const tooltipHeightRef = useRef(80);
+  const [tooltipSize, setTooltipSize] = useState({ width: 180, height: 80 });
   const [staticPosition, setStaticPosition] = useState({ left: x, top: y });
 
-  const tw = tooltipWidthRef.current;
-  const th = tooltipHeightRef.current;
+  const tw = tooltipSize.width;
+  const th = tooltipSize.height;
   const shouldFlipX = x + tw + offset > containerWidth;
   const targetX = shouldFlipX ? x - offset - tw : x + offset;
   const targetY = Math.max(
@@ -106,6 +92,20 @@ function TooltipBoxInner({
 
   const animatedLeft = useSpring(targetX, effectiveSpring);
   const animatedTop = useSpring(targetY, effectiveSpring);
+
+  useEffect(() => {
+    const element = tooltipRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      setTooltipSize((current) => current.width === width && current.height === height
+        ? current
+        : { width, height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   if (animate && leftOverride === undefined) {
     animatedLeft.set(targetX);
@@ -121,14 +121,8 @@ function TooltipBoxInner({
     const el = tooltipRef.current;
     const w = el.offsetWidth;
     const h = el.offsetHeight;
-    if (w > 0) {
-      tooltipWidthRef.current = w;
-    }
-    if (h > 0) {
-      tooltipHeightRef.current = h;
-    }
-    const w2 = tooltipWidthRef.current;
-    const h2 = tooltipHeightRef.current;
+    const w2 = w || tooltipSize.width;
+    const h2 = h || tooltipSize.height;
     const flip = x + w2 + offset > containerWidth;
     const tx = flip ? x - offset - w2 : x + offset;
     const ty = Math.max(
@@ -156,6 +150,8 @@ function TooltipBoxInner({
     animate,
     animatedLeft,
     animatedTop,
+    tooltipSize.height,
+    tooltipSize.width,
   ]);
 
   const prevFlipRef = useRef(shouldFlipX);

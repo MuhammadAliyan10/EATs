@@ -3,7 +3,7 @@
 import { db } from "@/database/db";
 import { getSession } from "@/lib/auth/session";
 import { orders, restaurants } from "@/database/schema";
-import { eq, desc, and, sql, gte } from "drizzle-orm";
+import { eq, desc, and, gte } from "drizzle-orm";
 import { subDays } from "date-fns";
 import { unstable_cache } from "next/cache";
 

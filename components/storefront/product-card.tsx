@@ -21,7 +21,6 @@ export interface ProductCardProps {
 }
 
 export function ProductCard({
-  id,
   name,
   restaurantName,
   restaurantSlug = "store",

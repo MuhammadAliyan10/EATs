@@ -140,6 +140,7 @@ export interface TimeSeriesChartInnerProps {
   revealSignature?: string;
   children: ReactNode;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  containerElement: HTMLDivElement | null;
   /** Series keys driving y-domain and tooltip (Line / Area / SeriesBar configs). */
   lines: LineConfig[];
   /**
@@ -192,6 +193,7 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
   revealSignature = "",
   children,
   containerRef,
+  containerElement,
   lines,
   clipPathId,
   composedBarDataKeys,
@@ -528,6 +530,7 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
       tooltipData,
       setTooltipData,
       containerRef,
+      containerElement,
       lines,
       referenceAreas,
       chartPhase,
@@ -571,6 +574,7 @@ const TimeSeriesChartCore = memo(function TimeSeriesChartCore({
       tooltipData,
       setTooltipData,
       containerRef,
+      containerElement,
       lines,
       referenceAreas,
       chartPhase,

@@ -14,7 +14,7 @@ export default function PartnerLandingPage() {
       <div className="max-w-2xl w-full space-y-10 relative z-10">
         <div className="space-y-4">
           <h1 className="text-4xl md:text-6xl font-black tracking-tighter text-foreground leading-tight">
-            Let's build something <span className="text-primary">great.</span>
+            Let&apos;s build something <span className="text-primary">great.</span>
           </h1>
           <p className="text-lg md:text-xl text-muted-foreground font-medium">
             Reach out directly to get started or connect with me on GitHub.

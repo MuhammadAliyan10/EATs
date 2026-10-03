@@ -1,17 +1,18 @@
 "use client";
 
 import React, { useState } from "react";
-import { MenuItemCard } from "./menu-item-card";
+import { MenuItemCard, type MenuItemCardProps } from "./menu-item-card";
 import { ProductDetailDrawer } from "./product-detail-drawer";
 import { useCartStore } from "@/lib/store/cart-store";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import type { StorefrontProduct } from "./product-types";
 
 interface Category {
   id: string;
   name: string;
-  items: any[];
+  items: StorefrontProduct[];
 }
 
 interface TrendingSectionProps {
@@ -20,7 +21,7 @@ interface TrendingSectionProps {
 }
 
 export function TrendingSection({ categories, title = "Bestsellers" }: TrendingSectionProps) {
-  const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  const [selectedItem, setSelectedItem] = useState<StorefrontProduct | null>(null);
   const addItem = useCartStore(state => state.addItem);
 
   const allItems = categories.flatMap(c => c.items || []).filter(i => i.isAvailable !== false);
@@ -35,7 +36,9 @@ export function TrendingSection({ categories, title = "Bestsellers" }: TrendingS
 
   if (!displayItems.length) return null;
 
-  const handleQuickAdd = (item: any) => {
+  const handleQuickAdd = (cardItem: MenuItemCardProps["item"]) => {
+    const item = allItems.find((candidate) => candidate.id === cardItem.id);
+    if (!item) return;
     const result = addItem({
       menuItemId: item.id,
       restaurantId: item.restaurantId,
@@ -73,9 +76,9 @@ export function TrendingSection({ categories, title = "Bestsellers" }: TrendingS
             {displayItems.map((item, idx) => (
               <div key={item.id} className="snap-start shrink-0 w-[72vw] max-w-[260px]">
                 <MenuItemCard
-                  item={item}
+                  item={{ ...item, description: item.description ?? null, basePrice: item.basePrice ?? undefined, price: item.price ?? undefined, imageUrl: item.imageUrl ?? null }}
                   onAdd={handleQuickAdd}
-                  onCustomize={(item) => setSelectedItem(item)}
+                  onCustomize={(cardItem) => setSelectedItem(item.id === cardItem.id ? item : null)}
                   priority={idx < 2}
                 />
               </div>

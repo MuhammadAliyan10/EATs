@@ -161,6 +161,7 @@ interface ChartInnerProps {
   squareSnap?: { squareGap: number; groupGap?: number; fit?: boolean };
   children: ReactNode;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  containerElement: HTMLDivElement | null;
   onPhaseChange?: (phase: ChartPhase) => void;
   status: ChartStatus;
 }
@@ -191,6 +192,7 @@ const ChartCore = memo(function ChartCore({
   squareSnap,
   children,
   containerRef,
+  containerElement,
   onPhaseChange,
   status,
 }: ChartInnerProps) {
@@ -383,7 +385,7 @@ const ChartCore = memo(function ChartCore({
       setIsLoaded(true);
     }, animationDuration + staggerMs);
     return () => clearTimeout(timer);
-  }, [animationDuration, revealSignature, status]);
+  }, [animationDuration, data.length, revealSignature, status]);
 
   useEffect(() => {
     onPhaseChange?.(isLoaded ? "ready" : "revealing");
@@ -600,6 +602,7 @@ const ChartCore = memo(function ChartCore({
     tooltipData,
     setTooltipData,
     containerRef,
+    containerElement,
     lines,
     referenceAreas,
     isLoaded,
@@ -690,12 +693,17 @@ export function BarChart({
   status = "ready",
 }: BarChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [containerElement, setContainerElement] = useState<HTMLDivElement | null>(null);
+  const setContainerRef = useCallback((node: HTMLDivElement | null) => {
+    containerRef.current = node;
+    setContainerElement(node);
+  }, []);
   const margin = { ...DEFAULT_MARGIN, ...marginProp };
 
   return (
     <div
       className={cn("relative w-full overflow-visible", className)}
-      ref={containerRef}
+      ref={setContainerRef}
       style={{ aspectRatio }}
     >
       <ParentSize debounceTime={10}>
@@ -706,6 +714,7 @@ export function BarChart({
             barGap={barGap}
             barWidthProp={barWidth}
             containerRef={containerRef}
+            containerElement={containerElement}
             data={data}
             enterTransition={enterTransition}
             height={height}

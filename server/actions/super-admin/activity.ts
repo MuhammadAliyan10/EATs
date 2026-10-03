@@ -2,8 +2,8 @@
 
 import { db } from "@/database/db";
 import { getSession } from "@/lib/auth/session";
-import { activityLog, users, restaurants } from "@/database/schema";
-import { desc, gte, eq } from "drizzle-orm";
+import { activityLog } from "@/database/schema";
+import { desc, gte } from "drizzle-orm";
 import { subDays } from "date-fns";
 
 async function checkGodMode() {

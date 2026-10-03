@@ -1,6 +1,5 @@
 "use client";
 
-import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { SuperAdminSidebar } from "@/components/features/super-admin/super-admin-sidebar";
@@ -16,8 +15,6 @@ export function SuperAdminLayoutClient({
   session: SessionPayload | null;
   defaultOpen?: boolean;
 }) {
-  const pathname = usePathname();
-
   useEffect(() => {
     document.body.classList.add("admin-theme");
     return () => {

@@ -2,10 +2,7 @@
 
 import { curveNatural } from "@visx/curve";
 import { LinePath } from "@visx/shape";
-
-// CurveFactory type - simplified version compatible with visx
-// biome-ignore lint/suspicious/noExplicitAny: d3 curve factory type
-type CurveFactory = any;
+import type { CurveFactory } from "d3-shape";
 
 import {
   type RefObject,
@@ -282,13 +279,14 @@ export function Line({
   }, [lines, dataKey]);
 
   const pathRef = useRef<SVGPathElement>(null);
-  const { pathLength, pathD } = usePathStrokeMetrics(pathRef, [
+  const pathMetricsDependencies = useMemo(() => ({
     renderData,
     innerWidth,
     dashFromIndex,
     animate,
-    useDataTransitionPath ? animatedPathD : null,
-  ]);
+    animatedPathD: useDataTransitionPath ? animatedPathD : null,
+  }), [renderData, innerWidth, dashFromIndex, animate, useDataTransitionPath, animatedPathD]);
+  const { pathLength, pathD } = usePathStrokeMetrics(pathRef, pathMetricsDependencies);
 
   const reactId = useId();
   const gradientId = `line-gradient-${dataKey}-${reactId}`;
@@ -379,7 +377,7 @@ export function Line({
       <SeriesHighlightLayer
         enabled={effectiveShowHighlight}
         height={innerHeight}
-        pathRef={pathRef}
+        pathD={animatedPathD || pathD || ""}
         stroke={stroke}
         strokeWidth={strokeWidth}
       />

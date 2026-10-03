@@ -1,6 +1,6 @@
 import { db } from "./database/db";
 import { users, restaurants } from "./database/schema";
-import { eq, isNull, and, ne } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 
 async function run() {
   const allNull = await db.query.users.findMany({

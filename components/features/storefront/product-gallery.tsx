@@ -11,7 +11,7 @@ interface ProductGalleryProps {
   categoryName?: string;
 }
 
-export function ProductGallery({ imageUrl, name, categoryName }: ProductGalleryProps) {
+export function ProductGallery({ imageUrl, name }: ProductGalleryProps) {
   const router = useRouter();
   const fallbackImage = "https://images.unsplash.com/photo-1568901346375-23c9450c58cd?w=800&h=800&fit=crop&q=80";
   const displayImage = imageUrl || fallbackImage;

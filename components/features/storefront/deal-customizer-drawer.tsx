@@ -113,13 +113,14 @@ function SlotStep({
   const required = slot.requiredVariantName?.trim().toLowerCase();
 
   // For fixed menu slots: filter variants to only the required one (if specified)
+  const menuVariants = slot.menuItem?.variants;
   const filteredVariants = useMemo((): DealVariant[] => {
-    if (!slot.menuItem?.variants) return [];
-    if (!required) return slot.menuItem.variants;
-    return slot.menuItem.variants.filter(
+    if (!menuVariants) return [];
+    if (!required) return menuVariants;
+    return menuVariants.filter(
       (v) => v.name.trim().toLowerCase() === required
     );
-  }, [slot.menuItem?.variants, required]);
+  }, [menuVariants, required]);
 
   // Auto-select when exactly one variant matches requiredVariantName and nothing is selected yet
   useEffect(() => {
@@ -135,8 +136,7 @@ function SlotStep({
       variantName: only.name,
       quantity: slot.quantity,
     });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slot.id, filteredVariants.length]);
+  }, [isFixed, slot, filteredVariants, selection?.variantId, onSelect]);
 
   // Fixed Text slot - auto-completed, no user interaction required
   if (isFixedText) {
@@ -387,8 +387,9 @@ function SlotStep({
 
 export function DealCard({ deal }: { deal: DealItem }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [openedAt, setOpenedAt] = useState<number | null>(null);
   const [quantity, setQuantity] = useState(1);
-  const [selections, setSelections] = useState<Record<string, SlotSelection>>({});
+  const [selectionOverrides, setSelectionOverrides] = useState<Record<string, SlotSelection>>({});
 
   const addItemStore = useCartStore((state) => state.addItem);
 
@@ -397,8 +398,8 @@ export function DealCard({ deal }: { deal: DealItem }) {
     ? Math.round((savings / deal.originalPrice) * 100) 
     : 0;
 
-  const isExpiringSoon = deal.validUntil
-    ? (new Date(deal.validUntil).getTime() - Date.now()) < 24 * 60 * 60 * 1000
+  const isExpiringSoon = deal.validUntil && openedAt !== null
+    ? (new Date(deal.validUntil).getTime() - openedAt) < 24 * 60 * 60 * 1000
     : false;
 
   const dynamicSlots = useMemo(() =>
@@ -409,10 +410,19 @@ export function DealCard({ deal }: { deal: DealItem }) {
     deal.slots.filter((s) => s.menuItemId && !s.categoryId && !s.isTextOnly),
     [deal.slots]
   );
-  const fixedTextSlots = useMemo(() =>
-    deal.slots.filter((s) => s.isTextOnly || (!s.menuItemId && !s.categoryId)),
-    [deal.slots]
-  );
+  const selections = useMemo(() => {
+    const defaults: Record<string, SlotSelection> = {};
+    dynamicSlots.forEach((slot) => {
+      const choices = getSlotChoices(slot);
+      if (choices.length !== 1) return;
+      const item = choices[0];
+      if (!item) return;
+      const required = slot.requiredVariantName?.trim().toLowerCase();
+      const variant = required ? item.variants?.find((candidate) => candidate.name.trim().toLowerCase() === required) : undefined;
+      defaults[slot.id] = { slotId: slot.id, itemId: item.id, itemName: item.name, variantId: variant?.id, variantName: variant?.name, quantity: slot.quantity };
+    });
+    return { ...defaults, ...selectionOverrides };
+  }, [dynamicSlots, selectionOverrides]);
 
   const isComplete = useMemo(() => {
     // Fixed Text slots are always complete (no user interaction required)
@@ -439,28 +449,8 @@ export function DealCard({ deal }: { deal: DealItem }) {
     return dynamicComplete && fixedComplete;
   }, [dynamicSlots, fixedSlots, selections]);
 
-  useEffect(() => {
-    if (!drawerOpen) return;
-    const auto: Record<string, SlotSelection> = {};
-    
-    dynamicSlots.forEach((slot) => {
-      const choices = getSlotChoices(slot);
-      if (choices.length === 1 && !selections[slot.id]) {
-        // Auto-select when only one valid item exists
-        const item = choices[0];
-        const required = slot.requiredVariantName?.trim().toLowerCase();
-        const variant = required ? item.variants?.find((v) => v.name.trim().toLowerCase() === required) : undefined;
-        auto[slot.id] = { slotId: slot.id, itemId: item.id, itemName: item.name, variantId: variant?.id, variantName: variant?.name, quantity: slot.quantity };
-      }
-    });
-    
-    if (Object.keys(auto).length > 0) {
-      setSelections((prev) => ({ ...auto, ...prev }));
-    }
-  }, [drawerOpen, dynamicSlots]);
-
   const handleSelect = (sel: SlotSelection) => {
-    setSelections((prev) => ({ ...prev, [sel.slotId]: sel }));
+    setSelectionOverrides((prev) => ({ ...prev, [sel.slotId]: sel }));
   };
 
   const handleAddToCart = () => {
@@ -540,7 +530,7 @@ export function DealCard({ deal }: { deal: DealItem }) {
     if (!reportCartAddResult(result, `${quantity}× "${deal.name}" added to cart!`)) return;
     setDrawerOpen(false);
     setQuantity(1);
-    setSelections({});
+    setSelectionOverrides({});
   };
 
   return (
@@ -624,7 +614,7 @@ export function DealCard({ deal }: { deal: DealItem }) {
               )}
             </div>
             <Button
-              onClick={() => setDrawerOpen(true)}
+        onClick={() => { setOpenedAt(Date.now()); setDrawerOpen(true); }}
               className="h-11 px-5 font-bold text-xs uppercase tracking-wider rounded-none gap-2"
             >
               <ShoppingBag className="w-4 h-4" />

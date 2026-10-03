@@ -1,4 +1,5 @@
 import { db } from "../database/db";
+import type { InferInsertModel } from "drizzle-orm";
 import {
   categories,
   menuItems,
@@ -87,7 +88,7 @@ async function seedMenu() {
   ];
   await db.insert(menuItems).values(itemsData.map(i => ({...i, restaurantId: RESTAURANT_ID, isAvailable: true, slug: genSlug(i.name)})));
 
-  const variantData: any[] = [];
+  const variantData: InferInsertModel<typeof itemVariants>[] = [];
   const pizzaIds = [uuids.item_pizza_fajita, uuids.item_pizza_tikka, uuids.item_pizza_supreme, uuids.item_pizza_cheese];
   
   for (const p of pizzaIds) {
@@ -128,7 +129,7 @@ async function seedMenu() {
   ];
   await db.insert(deals).values(dealsConfig.map(d => ({ ...d, originalPrice: d.dealPrice + 100, description: "Exclusive Special Deal", isActive: true, restaurantId: "a0f82c48-4182-44f0-9e29-bdd5b08c72b0" })));
 
-  const slots: any[] = [];
+  const slots: InferInsertModel<typeof dealSlots>[] = [];
   const addSlot = (dealId: string, slotName: string, qty: number, catId?: string, variant?: string, itemId?: string) => {
     slots.push({ id: crypto.randomUUID(), dealId, slotName, quantity: qty, categoryId: catId || null, requiredVariantName: variant || null, menuItemId: itemId || null });
   };

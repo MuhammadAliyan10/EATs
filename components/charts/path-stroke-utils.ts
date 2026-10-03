@@ -42,7 +42,7 @@ const EMPTY_METRICS: PathStrokeMetrics = { pathD: null, pathLength: 0 };
  */
 export function usePathStrokeMetrics(
   pathRef: RefObject<SVGPathElement | null>,
-  deps: readonly unknown[]
+  deps: object
 ): PathStrokeMetrics {
   const [metrics, setMetrics] = useState<PathStrokeMetrics>(EMPTY_METRICS);
 
@@ -58,7 +58,7 @@ export function usePathStrokeMetrics(
         ? prev
         : { pathD: d, pathLength: len }
     );
-  }, deps);
+  }, [pathRef, deps]);
 
   return metrics;
 }

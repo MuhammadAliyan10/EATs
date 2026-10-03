@@ -37,7 +37,7 @@ export function LocationSearchCard() {
             } else {
               toast.error(res.error || "No restaurants deliver to this location.");
             }
-          } catch (err) {
+          } catch {
             toast.error("An error occurred while finding delivery zones.");
           } finally {
             setIsLoadingLocation(false);

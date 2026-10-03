@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { AlertCircle } from "lucide-react";
 
@@ -11,6 +12,7 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
   useEffect(() => {
     // Log the error to an error reporting service
     console.error("Global boundary caught an error:", error);
@@ -24,7 +26,7 @@ export default function GlobalError({
         We encountered an unexpected issue while processing your request. Our engineering team has been notified.
       </p>
       <div className="flex gap-4">
-        <Button onClick={() => window.location.href = "/"} variant="outline" className="rounded-none">
+        <Button onClick={() => router.push("/")} variant="outline" className="rounded-none">
           Go Home
         </Button>
         <Button onClick={() => reset()} className="rounded-none bg-primary text-primary-foreground">

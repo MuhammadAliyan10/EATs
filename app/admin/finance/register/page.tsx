@@ -7,8 +7,7 @@ import { OpenRegisterScreen } from "@/components/features/admin/finance/open-reg
 import { getSession } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { AlertCircle, Calculator, TrendingUp } from "lucide-react";
-import Link from "next/link";
+import { AlertCircle } from "lucide-react";
 import { PrintButton } from "./print-button";
 
 export const metadata: Metadata = {

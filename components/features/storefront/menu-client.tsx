@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useMemo, useRef, useEffect } from "react";
-import { MenuItemCard } from "./menu-item-card";
+import React, { useState, useMemo, useRef } from "react";
+import { MenuItemCard, type MenuItemCardProps } from "./menu-item-card";
 import { ProductDetailDrawer } from "./product-detail-drawer";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
@@ -9,20 +9,13 @@ import { Button } from "@/components/ui/button";
 import { Search, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useCartStore } from "@/lib/store/cart-store";
-import { toast } from "sonner";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
+import type { ProductVariant, StorefrontProduct } from "./product-types";
 
-interface MenuItem {
-  id: string;
-  restaurantId: string;
-  restaurantName: string;
-  restaurantSlug: string;
-  citySlug: string;
-  name: string;
-  description: string | null;
+interface MenuItem extends StorefrontProduct {
   basePrice: number;
   imageUrl: string | null;
-  variants: any[];
+  variants: ProductVariant[];
   isAvailable?: boolean;
 }
 
@@ -40,7 +33,7 @@ interface MenuClientProps {
 
 export function MenuClient({ categories, isStoreOpen = true }: MenuClientProps) {
   const [activeCategory, setActiveCategory] = useState<string>("all");
-  const [selectedItem, setSelectedItem] = useState<any | null>(null);
+  const [selectedItem, setSelectedItem] = useState<StorefrontProduct | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   
   const addItem = useCartStore(state => state.addItem);
@@ -83,17 +76,19 @@ export function MenuClient({ categories, isStoreOpen = true }: MenuClientProps) 
     }
   };
 
-  const handleQuickAdd = (item: any) => {
+  const handleQuickAdd = (item: MenuItemCardProps["item"]) => {
+    const product = categories.flatMap((category) => category.items).find((candidate) => candidate.id === item.id);
+    if (!product) return;
     const result = addItem({
-      menuItemId: item.id,
-      restaurantId: item.restaurantId,
-      restaurantName: item.restaurantName,
-      restaurantSlug: item.restaurantSlug,
-      citySlug: item.citySlug,
-      name: item.name,
-      unitPrice: Number(item.basePrice ?? item.price) || 0,
+      menuItemId: product.id,
+      restaurantId: product.restaurantId,
+      restaurantName: product.restaurantName,
+      restaurantSlug: product.restaurantSlug,
+      citySlug: product.citySlug,
+      name: product.name,
+      unitPrice: Number(product.basePrice ?? product.price) || 0,
       quantity: 1,
-      imageUrl: item.imageUrl ?? null,
+      imageUrl: product.imageUrl ?? null,
     });
     reportCartAddResult(result, "Added to cart");
   };
@@ -165,7 +160,7 @@ export function MenuClient({ categories, isStoreOpen = true }: MenuClientProps) 
             <Search className="w-12 h-12 text-muted-foreground/30 mb-4" />
             <h3 className="text-xl font-bold mb-2">No items found</h3>
             <p className="text-muted-foreground mb-6 text-sm">
-              We couldn't find any matches for "{searchTerm}".
+              We couldn&apos;t find any matches for &quot;{searchTerm}&quot;.
             </p>
             <Button onClick={() => setSearchTerm("")} className="rounded-none font-bold h-12 px-8">
               Clear Search
@@ -187,9 +182,9 @@ export function MenuClient({ categories, isStoreOpen = true }: MenuClientProps) 
                 {category.items.map((item) => (
                   <MenuItemCard
                     key={item.id}
-                    item={{ ...item, isAvailable: isStoreOpen ? (item.isAvailable !== false) : false }}
+                    item={{ ...item, description: item.description ?? null, price: item.price ?? undefined, isAvailable: isStoreOpen ? (item.isAvailable !== false) : false }}
                     onAdd={handleQuickAdd}
-                    onCustomize={(item) => setSelectedItem(item)}
+                    onCustomize={(cardItem) => setSelectedItem(item.id === cardItem.id ? item : null)}
                     priority={catIndex === 0}
                   />
                 ))}

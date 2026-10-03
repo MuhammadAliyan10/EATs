@@ -41,7 +41,7 @@ async function handler(req: NextRequest) {
   try { rawPayload = JSON.parse(body.text) as unknown; } catch { return new NextResponse("Invalid JSON", { status: 400 }); }
   const parsed = jobSchema.safeParse(rawPayload);
   if (!parsed.success) return new NextResponse("Invalid payload", { status: 400 });
-  const { phone, message, contact, restaurantId, messageId } = parsed.data;
+  const { phone, message, restaurantId, messageId } = parsed.data;
 
   const now = new Date();
   const claimed = await db.update(whatsappMessages)
@@ -144,7 +144,7 @@ async function handler(req: NextRequest) {
 
   // ─── Step 3: Process the message (lock is held) ──────────────────────────
   try {
-    await processWhatsAppMessage(phone, message, contact);
+    await processWhatsAppMessage(phone, message);
   } catch {
     console.error("[QStash Worker] Error processing message.");
     // Always release the lock on failure so subsequent retries aren't blocked.

@@ -36,7 +36,6 @@ import {
   sendWhatsAppInteractiveButtons,
   sendWhatsAppImage,
   downloadWhatsAppMedia,
-  sendWhatsAppItemCard,
 } from "./client";
 import { transcribeVoiceNote } from "./ai-helper";
 import { createOrderFromWhatsApp } from "@/server/actions/whatsapp-orders";
@@ -341,8 +340,7 @@ async function updateSessionState(
 
 export async function processWhatsAppMessage(
   phone: string,
-  message: Record<string, unknown>,
-  _contact: unknown
+  message: Record<string, unknown>
 ): Promise<void> {
   const restaurantId = "default";
 
@@ -1297,7 +1295,7 @@ async function handleItemSelection(
   // Fuzzy text search — use ILIKE DB query to avoid loading entire menu
   if (input.length >= 3) {
     const match = await db.query.menuItems.findFirst({
-      where: (m, { and, sql: s }) => and(
+      where: (m, { and }) => and(
         eq(m.isAvailable, true),
         sql`LOWER(${m.name}) LIKE ${'%' + input.toLowerCase() + '%'}`
       ),
@@ -1337,7 +1335,7 @@ async function processViewItem(
   phone: string,
   session: AppSession,
   itemId: string,
-  dbItemCheck: any
+  dbItemCheck: Pick<typeof menuItems.$inferSelect, "id" | "name" | "imageUrl">
 ): Promise<void> {
   const lang = session.language ?? "en";
   const td = (session.tempData ?? {}) as TempData;
@@ -1928,7 +1926,6 @@ async function handleDealBuilder(
 ): Promise<void> {
   const lang = session.language ?? "en";
   const td = (session.tempData ?? {}) as TempData;
-  const cart = (session.cart ?? []) as CartItem[];
 
   // Cancel deal builder
   if (["menu", "cancel", "back", "wapis", "mein menu", "cancel deal"].includes(input)) {

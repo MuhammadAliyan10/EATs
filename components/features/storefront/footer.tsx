@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { MapPin, Phone, Clock, MessageCircle } from "lucide-react";
+import { MapPin, Phone, Clock } from "lucide-react";
 import { STORE_CONSTANTS } from "@/lib/constants";
 import { usePathname } from "next/navigation";
 import { EatsBrand } from "@/components/branding/EatsBrand";

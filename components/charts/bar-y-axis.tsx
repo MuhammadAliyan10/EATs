@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "motion/react";
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 import { useChart, useChartStable } from "./chart-context";
@@ -56,15 +56,8 @@ function BarYAxisLabel({
 }
 
 export function BarYAxis(props: BarYAxisProps) {
-  const { containerRef, barScale } = useChartStable();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const container = containerRef.current;
-  if (!(mounted && container)) {
+  const { containerElement: container, barScale } = useChartStable();
+  if (!container) {
     return null;
   }
 

@@ -5,18 +5,17 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { PageLoader } from "./page-loader";
 
 function RouteTransitionLogic() {
-  const [isNavigating, setIsNavigating] = useState(false);
+  const [startedAtRoute, setStartedAtRoute] = useState<string | null>(null);
   const pathname = usePathname();
   const searchParams = useSearchParams();
-
-  useEffect(() => {
-    setIsNavigating(false);
-  }, [pathname, searchParams]);
+  const routeKey = `${pathname}?${searchParams.toString()}`;
+  const isNavigating = startedAtRoute === routeKey;
 
   useEffect(() => {
     const handleStart = () => {
-      setIsNavigating(true);
-      setTimeout(() => setIsNavigating(false), 5000);
+      const currentRouteKey = `${window.location.pathname}?${window.location.search.slice(1)}`;
+      setStartedAtRoute(currentRouteKey);
+      setTimeout(() => setStartedAtRoute((current) => current === currentRouteKey ? null : current), 5000);
     };
     window.addEventListener("start-route-transition", handleStart);
     return () => window.removeEventListener("start-route-transition", handleStart);
@@ -45,8 +44,9 @@ function RouteTransitionLogic() {
       const targetUrl = (target as HTMLAnchorElement).href.split('#')[0];
       
       if (targetUrl && targetUrl !== currentUrl) {
-        setIsNavigating(true);
-        setTimeout(() => setIsNavigating(false), 5000); 
+        const currentRouteKey = `${window.location.pathname}?${window.location.search.slice(1)}`;
+        setStartedAtRoute(currentRouteKey);
+        setTimeout(() => setStartedAtRoute((current) => current === currentRouteKey ? null : current), 5000);
       }
     };
 

@@ -40,12 +40,20 @@ const reviewSchema = z.object({
 
 interface ProductReviewsProps {
   menuItemId: string;
-  reviews: any[];
+  reviews: ProductReview[];
   averageRating: number;
   reviewCount: number;
 }
 
-export function ProductReviews({ menuItemId, reviews, averageRating, reviewCount }: ProductReviewsProps) {
+interface ProductReview {
+  id: string;
+  customerName: string;
+  rating: number;
+  comment: string;
+  createdAt: string | null;
+}
+
+export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductReviewsProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<z.infer<typeof reviewSchema>>({
@@ -188,7 +196,7 @@ export function ProductReviews({ menuItemId, reviews, averageRating, reviewCount
                     ))}
                   </div>
                   <span className="text-[10px] text-muted-foreground font-medium mt-0.5">
-                    {new Date(review.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+                    {review.createdAt ? new Date(review.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : "Date unavailable"}
                   </span>
                 </div>
               </div>

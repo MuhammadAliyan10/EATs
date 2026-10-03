@@ -13,45 +13,62 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getCrossSellDrinks } from "@/server/actions/cross-sell";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
+import type { CrossSellDrink, ProductAddOn, ProductVariant, StorefrontProduct } from "./product-types";
+
+interface DrinkOption {
+  id: string;
+  variantId?: string;
+  name: string;
+  variantName?: string;
+  price: number;
+  imageUrl: string | null;
+}
 
 export interface ProductDetailDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  item: any | null;
+  item: StorefrontProduct | null;
 }
 
 export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDrawerProps) {
+  return (
+    <ProductDetailDrawerContent
+      key={`${item?.id ?? "empty"}-${isOpen ? "open" : "closed"}`}
+      isOpen={isOpen}
+      onClose={onClose}
+      item={item}
+    />
+  );
+}
+
+interface CrossSellSelectionInput {
+  menuItemId: string;
+  name: string;
+  variantId?: string;
+  variantName?: string;
+  unitPrice: number;
+  imageUrl: string | null;
+}
+
+interface CrossSellSelection extends CrossSellSelectionInput {
+  quantity: number;
+}
+
+function ProductDetailDrawerContent({ isOpen, onClose, item }: ProductDetailDrawerProps) {
   const addItem = useCartStore((state) => state.addItem);
-  
-  const [selectedVariant, setSelectedVariant] = useState<any>(null);
+
+  const [selectedVariant, setSelectedVariant] = useState<ProductVariant | null>(() => item?.variants?.[0] ?? null);
   const [selectedAddOns, setSelectedAddOns] = useState<string[]>([]);
   const [quantity, setQuantity] = useState(1);
-  const [crossSellDrinks, setCrossSellDrinks] = useState<any[]>([]);
-  const [crossSellSelections, setCrossSellSelections] = useState<Record<string, {
-    menuItemId: string;
-    name: string;
-    variantId?: string;
-    variantName?: string;
-    unitPrice: number;
-    imageUrl?: string;
-    quantity: number;
-  }>>({});
+  const [crossSellDrinks, setCrossSellDrinks] = useState<CrossSellDrink[]>([]);
+  const [crossSellSelections, setCrossSellSelections] = useState<Record<string, CrossSellSelection>>({});
 
   useEffect(() => {
     if (item && isOpen) {
-      if (item.variants && item.variants.length > 0) {
-        setSelectedVariant(item.variants[0]);
-      } else {
-        setSelectedVariant(null);
-      }
-      setSelectedAddOns([]);
-      setQuantity(1);
-      setCrossSellSelections({});
-      
       // Fetch drinks for upselling, passing the item's categoryId to prevent recursive cross-selling
-      getCrossSellDrinks(item.id).then(res => {
+      getCrossSellDrinks(item.id).then((res) => {
         if (res.success && "data" in res && res.data) setCrossSellDrinks(res.data);
-      });
+      }).catch(() => setCrossSellDrinks([]));
     }
   }, [item, isOpen]);
 
@@ -69,13 +86,13 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
   };
 
   const handleVariantChange = (variantId: string) => {
-    const variant = variants.find((v: any) => v.id === variantId);
+    const variant = variants.find((candidate) => candidate.id === variantId);
     if (variant) setSelectedVariant(variant);
   };
 
-  const currentPrice = (selectedVariant ? selectedVariant.price : (item.basePrice || item.price)) + 
+  const currentPrice = (selectedVariant ? selectedVariant.price : (item.basePrice ?? item.price ?? 0)) +
     selectedAddOns.reduce((sum, id) => {
-      const addon = addOns.find((a: any) => a.id === id);
+      const addon = addOns.find((candidate) => candidate.id === id);
       return sum + (addon ? addon.price : 0);
     }, 0);
 
@@ -88,10 +105,10 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
       return;
     }
 
-    const selectedAddOnsData = selectedAddOns.map(id => {
-      const a = addOns.find((addon: any) => addon.id === id);
-      return { id: a.id, name: a.name, price: a.price };
-    }).filter(Boolean);
+    const selectedAddOnsData = selectedAddOns.flatMap((id) => {
+      const addon = addOns.find((candidate) => candidate.id === id);
+      return addon ? [{ id: addon.id, name: addon.name, price: addon.price }] : [];
+    });
 
     // Add main item
     const result = addItem({
@@ -131,7 +148,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
     onClose();
   };
 
-  const updateCrossSellQty = (key: string, data: any, delta: number) => {
+  const updateCrossSellQty = (key: string, data: CrossSellSelectionInput, delta: number) => {
     setCrossSellSelections(prev => {
       const currentQty = prev[key]?.quantity || 0;
       const newQty = Math.max(0, currentQty + delta);
@@ -185,7 +202,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                 onValueChange={handleVariantChange}
                 className="grid gap-2"
               >
-                {variants.map((variant: any) => (
+                {variants.map((variant) => (
                   <Label
                     key={variant.id}
                     htmlFor={`variant-${variant.id}`}
@@ -222,7 +239,7 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                 <span className="text-[10px] font-medium text-muted-foreground tracking-widest uppercase">Optional</span>
               </div>
               <div className="grid gap-2">
-                {addOns.map((addon: any) => (
+                {addOns.map((addon: ProductAddOn) => (
                   <Label
                     key={addon.id}
                     htmlFor={`addon-${addon.id}`}
@@ -257,14 +274,14 @@ export function ProductDetailDrawer({ isOpen, onClose, item }: ProductDetailDraw
                 <span className="text-[10px] font-medium text-muted-foreground tracking-widest uppercase">Optional</span>
               </div>
               <div className="border border-border bg-background divide-y divide-border">
-                {crossSellDrinks.flatMap(drink => {
+                {crossSellDrinks.flatMap<DrinkOption>((drink) => {
                   if (drink.variants && drink.variants.length > 0) {
-                    return drink.variants.map((v: any) => ({
+                    return drink.variants.map((variant) => ({
                       id: drink.id,
-                      variantId: v.id,
+                      variantId: variant.id,
                       name: drink.name,
-                      variantName: v.name,
-                      price: v.price,
+                      variantName: variant.name,
+                      price: variant.price,
                       imageUrl: drink.imageUrl
                     }));
                   }

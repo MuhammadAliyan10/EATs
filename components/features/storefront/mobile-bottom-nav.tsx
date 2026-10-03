@@ -1,11 +1,10 @@
 // components/features/storefront/mobile-bottom-nav.tsx
 "use client";
 
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Home, UtensilsCrossed, MapPin, Phone, Loader2, Tag } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useState, useEffect, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { CheckoutDrawer } from "./checkout-drawer";
 import { FloatingCart } from "./floating-cart";
 
@@ -13,17 +12,8 @@ export function MobileBottomNav({ isOpen = true }: { isOpen?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [mounted, setMounted] = useState(false);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [navigatingTo, setNavigatingTo] = useState<string | null>(null);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  useEffect(() => {
-    setNavigatingTo(null);
-  }, [pathname]);
 
   const handleNavClick = (href: string) => {
     if (pathname === href) return;
@@ -50,7 +40,7 @@ export function MobileBottomNav({ isOpen = true }: { isOpen?: boolean }) {
   }
 
   const isDealsActive = pathname === "/deals" || pathname.startsWith("/deals/");
-  const isDealsLoading = navigatingTo === "/deals";
+  const isDealsLoading = navigatingTo === "/deals" && isPending;
 
   return (
     <>
@@ -63,7 +53,7 @@ export function MobileBottomNav({ isOpen = true }: { isOpen?: boolean }) {
           {/* Left items */}
           {leftItems.map((item) => {
             const isActive = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href + "/"));
-            const isLoading = navigatingTo === item.href;
+            const isLoading = navigatingTo === item.href && isPending;
             return (
               <button
                 key={item.href}

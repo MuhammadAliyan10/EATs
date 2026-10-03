@@ -60,8 +60,8 @@ export function SettingsClient() {
     },
   });
 
-  function onSubmit(values: any) {
-    saveMutation.mutate(values as SystemSettingsConfig);
+  function onSubmit(values: SettingsFormValues) {
+    saveMutation.mutate(values satisfies SystemSettingsConfig);
   }
 
   if (isLoading) {
@@ -90,9 +90,9 @@ export function SettingsClient() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <FormField
-                  control={form.control as any}
+                  control={form.control}
                   name="metaApiToken"
-                  render={({ field }: any) => (
+                  render={({ field }) => (
                     <FormItem>
                       <FormLabel>Meta API Access Token</FormLabel>
                       <FormControl>
@@ -103,9 +103,9 @@ export function SettingsClient() {
                   )}
                 />
                 <FormField
-                  control={form.control as any}
+                  control={form.control}
                   name="whatsappPhoneNumberId"
-                  render={({ field }: any) => (
+                  render={({ field }) => (
                     <FormItem>
                       <FormLabel>Phone Number ID</FormLabel>
                       <FormControl>
@@ -129,9 +129,9 @@ export function SettingsClient() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <FormField
-                  control={form.control as any}
+                  control={form.control}
                   name="defaultCommissionRate"
-                  render={({ field }: any) => (
+                  render={({ field }) => (
                     <FormItem>
                       <FormLabel>Default Commission Rate (%)</FormLabel>
                       <FormControl>
@@ -146,9 +146,9 @@ export function SettingsClient() {
                   )}
                 />
                 <FormField
-                  control={form.control as any}
+                  control={form.control}
                   name="stripeSecretKey"
-                  render={({ field }: any) => (
+                  render={({ field }) => (
                     <FormItem>
                       <FormLabel>Stripe Secret Key</FormLabel>
                       <FormControl>
