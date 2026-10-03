@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/page-header";
-import { AnalyticsDateRangePicker } from "@/components/shared/analytics-date-range-picker";
+import { DateRangePicker } from "@/components/shared/date-range-picker";
 import { getRestaurantAnalytics } from "@/server/actions/analytics-reports";
 import { conversionRate, formatGrowth } from "@/lib/analytics/metrics";
 
@@ -52,7 +52,7 @@ export function RestaurantAnalyticsClient({ initialReport }: { initialReport: Re
       <div className="flex items-end justify-between gap-6"><div><p className="text-xs font-semibold uppercase tracking-[.18em] text-primary print:text-black">Eats · Restaurant report</p><h1 className="mt-1 text-2xl font-bold tracking-tight">Growth Analytics</h1><p className="mt-1 text-sm text-slate-700">{report.restaurantName}</p></div><div className="text-right text-xs text-slate-700"><p><strong>PERIOD</strong> · {report.filters.from} – {report.filters.to}</p><p className="mt-1"><strong>GENERATED</strong> · {new Intl.DateTimeFormat("en-PK", { dateStyle: "medium", timeZone: "Asia/Karachi" }).format(new Date())}</p></div></div>
     </div>
     <section className="analytics-screen-only flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3">
-      <label className="grid gap-1 text-xs text-muted-foreground">Date range<AnalyticsDateRangePicker from={from} to={to} onChange={(nextFrom, nextTo) => { setFrom(nextFrom); setTo(nextTo); }} disabled={busy} /></label>
+      <label className="grid gap-1 text-xs text-muted-foreground">Date range<DateRangePicker from={from} to={to} maxDays={400} onChange={(nextFrom, nextTo) => { setFrom(nextFrom); setTo(nextTo); }} disabled={busy} /></label>
       <div className="flex flex-wrap items-center gap-1">{[7, 30, 90].map((days) => <Button key={days} type="button" variant="ghost" size="sm" onClick={() => applyPreset(days)} disabled={busy}>{days} days</Button>)}</div>
       <Button onClick={() => void apply()} disabled={!from || !to || busy} className="h-10">{busy ? "Updating…" : "Update report"}</Button>
     </section>

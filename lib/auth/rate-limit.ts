@@ -5,8 +5,10 @@ import { db } from "@/database/db";
 import { authRateLimits } from "@/database/schema";
 
 const WINDOW_MS = 15 * 60 * 1000;
-const ACCOUNT_LIMIT = 5;
-const ADDRESS_LIMIT = 30;
+const LOGIN_LIMITS = {
+  staff: { account: 5, address: 30 },
+  platform: { account: 3, address: 15 },
+} as const;
 
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -42,9 +44,10 @@ export async function consumeLoginAttempt(scope: "staff" | "platform", email: st
   const normalizedEmail = email.trim().toLowerCase();
   const accountKey = digest(`${scope}:account:${normalizedEmail}`);
   const addressKey = digest(`${scope}:address:${ip}`);
+  const limits = LOGIN_LIMITS[scope];
   const [accountAllowed, addressAllowed] = await Promise.all([
-    consume(accountKey, ACCOUNT_LIMIT),
-    consume(addressKey, ADDRESS_LIMIT),
+    consume(accountKey, limits.account),
+    consume(addressKey, limits.address),
   ]);
 
   // Best-effort pruning keeps the persistent limiter table bounded without a

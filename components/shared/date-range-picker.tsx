@@ -7,22 +7,29 @@ import { CalendarDays } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 
 function toDate(value: string): Date | undefined {
   const parsed = parseISO(value);
   return isValid(parsed) ? parsed : undefined;
 }
 
-export function AnalyticsDateRangePicker({
+export function DateRangePicker({
   from,
   to,
   onChange,
   disabled = false,
+  label = "Choose date range",
+  className,
+  maxDays,
 }: {
   from: string;
   to: string;
   onChange: (from: string, to: string) => void;
   disabled?: boolean;
+  label?: string;
+  className?: string;
+  maxDays?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<{ base: string; range: DateRange | undefined } | null>(null);
@@ -31,11 +38,11 @@ export function AnalyticsDateRangePicker({
     ? pendingSelection.range
     : { from: toDate(from), to: toDate(to) };
 
-  const label = range?.from
+  const displayLabel = range?.from
     ? range.to
       ? `${format(range.from, "MMM d, yyyy")} – ${format(range.to, "MMM d, yyyy")}`
       : `${format(range.from, "MMM d, yyyy")} – Select end date`
-    : "Choose date range";
+    : label;
 
   return (
     <Popover
@@ -54,17 +61,18 @@ export function AnalyticsDateRangePicker({
           type="button"
           variant="outline"
           disabled={disabled}
-          aria-label="Choose analytics date range"
-          className="h-10 w-full justify-start gap-2 px-3 font-normal sm:w-[270px]"
+          aria-label={displayLabel}
+          className={cn("h-10 w-full justify-start gap-2 px-3 font-normal sm:w-[270px]", className)}
         >
           <CalendarDays className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate">{label}</span>
+          <span className="truncate">{displayLabel}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-0">
         <Calendar
           mode="range"
           min={1}
+          max={maxDays}
           numberOfMonths={2}
           defaultMonth={range?.from ?? toDate(from)}
           selected={range}

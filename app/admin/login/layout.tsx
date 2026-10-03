@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Admin Login",
+  title: "Sign In | Eats",
+  description: "Sign in to manage your restaurant on Eats.",
+  robots: { index: false, follow: false },
 };
 
 export default function LoginLayout({

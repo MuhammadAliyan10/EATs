@@ -262,6 +262,20 @@
   --sidebar-ring: oklch(0.546 0.245 262.881);
 }
 
+/* Keep both authentication entry points light and readable regardless of the user's theme preference. */
+.auth-light {
+  color-scheme: light;
+  --background: oklch(0.985 0 0);
+  --foreground: oklch(0.2 0.015 60);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.2 0.015 60);
+  --muted: oklch(0.96 0.008 80);
+  --muted-foreground: oklch(0.48 0.02 70);
+  --border: oklch(0.9 0.015 80);
+  --input: oklch(0.9 0.015 80);
+  --primary-foreground: oklch(1 0 0);
+}
+
 .dark .admin-theme {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);

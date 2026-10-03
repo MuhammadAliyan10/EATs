@@ -5,7 +5,7 @@ import { Download, RefreshCw } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/page-header";
-import { AnalyticsDateRangePicker } from "@/components/shared/analytics-date-range-picker";
+import { DateRangePicker } from "@/components/shared/date-range-picker";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { getSuperAdminTrafficReport } from "@/server/actions/analytics-reports";
 import { conversionRate, formatGrowth } from "@/lib/analytics/metrics";
@@ -37,7 +37,7 @@ export function SuperAdminTrafficClient({ initialReport }: { initialReport: Repo
     </div>
     <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">{kpis.map((metric) => <article key={metric.label} className="rounded-xl border bg-card p-3 sm:p-4"><p className="text-xs text-muted-foreground">{metric.label}</p><p className={`mt-1 text-xl font-bold ${metric.color}`}>{metric.value}</p></article>)}</section>
     <section className="analytics-screen-only flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3">
-      <label className="grid gap-1 text-xs text-muted-foreground">Date range<AnalyticsDateRangePicker from={filters.from} to={filters.to} onChange={(from, to) => setFilters((current) => ({ ...current, from, to }))} disabled={loading} /></label>
+      <label className="grid gap-1 text-xs text-muted-foreground">Date range<DateRangePicker from={filters.from} to={filters.to} maxDays={400} onChange={(from, to) => setFilters((current) => ({ ...current, from, to }))} disabled={loading} /></label>
       <Select value={filters.citySlug} onValueChange={(citySlug) => setFilters({ ...filters, citySlug })}><SelectTrigger className="h-10 w-44"><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{report.cities.map((city) => <SelectItem key={city.slug} value={city.slug}>{city.name}</SelectItem>)}</SelectContent></Select>
       <Select value={filters.restaurantId || "all"} onValueChange={(restaurantId) => setFilters({ ...filters, restaurantId: restaurantId === "all" ? "" : restaurantId })}><SelectTrigger className="h-10 w-52"><SelectValue placeholder="All restaurants" /></SelectTrigger><SelectContent><SelectItem value="all">All restaurants</SelectItem>{report.restaurants.map((r) => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}</SelectContent></Select>
       <Button onClick={() => void refresh()} disabled={loading} className="h-10">{loading ? <RefreshCw className="mr-2 size-4 animate-spin" /> : null}Apply</Button>

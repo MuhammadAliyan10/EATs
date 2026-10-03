@@ -1,13 +1,17 @@
 import { getSession } from "@/lib/auth/session";
+import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { AdminLayoutClient } from "./AdminLayoutClient";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 export default async function AdminLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const session = await getSession();
+  const requestPath = (await headers()).get("x-eats-request-pathname");
+  const session = requestPath === "/admin/login"
+    ? await getSession()
+    : await verifySessionOrRedirect(["admin", "manager"]);
   
   const cookieStore = await cookies();
   const sidebarState = cookieStore.get("sidebar_state")?.value;

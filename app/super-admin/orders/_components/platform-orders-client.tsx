@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Clock3, MapPin, RefreshCw, Search, ShoppingBag, Store, XCircle } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
+import { format, formatDistanceToNow, subDays } from "date-fns";
+import { DateRangePicker } from "@/components/shared/date-range-picker";
 import { getPlatformOrderDetails, getPlatformOrders, type PlatformOrderFilters } from "@/server/actions/super-admin/orders";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -173,7 +174,8 @@ export function PlatformOrdersClient() {
           <FilterSelect label="Date range" value={filters.range ?? "7d"} onChange={(value) => {
             if (value === "custom") {
               const today = format(new Date(), "yyyy-MM-dd");
-              setFilters((current) => ({ ...current, range: "custom", dateFrom: current.dateFrom ?? today, dateTo: current.dateTo ?? today, page: 1 }));
+              const defaultStart = format(subDays(new Date(), 6), "yyyy-MM-dd");
+              setFilters((current) => ({ ...current, range: "custom", dateFrom: current.dateFrom ?? defaultStart, dateTo: current.dateTo ?? today, page: 1 }));
             } else updateFilter("range", value as PlatformOrderFilters["range"]);
           }} options={[
             { value: "today", label: "Today" },
@@ -181,10 +183,17 @@ export function PlatformOrdersClient() {
             { value: "30d", label: "Last 30 days" },
             { value: "custom", label: "Custom · up to 90 days" }
           ]} />
-          {filters.range === "custom" && <>
-            <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">From<Input type="date" value={filters.dateFrom ?? ""} onChange={(event) => updateFilter("dateFrom", event.target.value)} className="h-9" /></label>
-            <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">To<Input type="date" value={filters.dateTo ?? ""} onChange={(event) => updateFilter("dateTo", event.target.value)} className="h-9" /></label>
-          </>}
+          {filters.range === "custom" && <div className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+            <Label>Date range</Label>
+            <DateRangePicker
+              from={filters.dateFrom ?? ""}
+              to={filters.dateTo ?? ""}
+              label="Choose order date range"
+              className="h-9 text-sm"
+              maxDays={90}
+              onChange={(dateFrom, dateTo) => setFilters((current) => ({ ...current, range: "custom", dateFrom, dateTo, page: 1 }))}
+            />
+          </div>}
           <label className="flex min-h-9 items-center gap-2 text-sm"><Checkbox checked={filters.issuesOnly} onCheckedChange={(value) => updateFilter("issuesOnly", value === true)} />Issues only</label>
         </div>
         <div className="flex items-center gap-3">

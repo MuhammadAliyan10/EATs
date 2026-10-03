@@ -26,6 +26,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useQueryClient } from "@tanstack/react-query";
 import { logoutAdmin } from "@/server/actions/auth";
 import { EatsBrand } from "@/components/branding/EatsBrand";
 import type { SessionPayload } from "@/lib/auth/session";
@@ -175,6 +176,7 @@ function GroupNavItem({ group, activeUrl }: { group: NavGroup; activeUrl: string
 export function SuperAdminSidebar({ session }: { session: SessionPayload | null }) {
   const pathname = usePathname();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { setTheme } = useTheme();
   const { state } = useSidebar();
   
@@ -261,7 +263,8 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
                   className="text-destructive focus:text-destructive cursor-pointer"
                   onClick={async () => {
                     await logoutAdmin();
-                    router.push("/platform/login");
+                    queryClient.clear();
+                    router.replace("/platform/login");
                   }}
                 >
                   <LogOut className="mr-2 size-4" />Log out

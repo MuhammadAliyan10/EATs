@@ -253,7 +253,7 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage,
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="start" className="w-auto p-0">
-                <Calendar mode="range" selected={selectedDateRange} numberOfMonths={2} onSelect={(range) => {
+                <Calendar mode="range" min={1} resetOnSelect selected={selectedDateRange} numberOfMonths={2} onSelect={(range) => {
                   setDateFrom(range?.from ? format(range.from, "yyyy-MM-dd") : "");
                   setDateTo(range?.to ? format(range.to, "yyyy-MM-dd") : "");
                   if (range?.from && range?.to) setDatePickerOpen(false);

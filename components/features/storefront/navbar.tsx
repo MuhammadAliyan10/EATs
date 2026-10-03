@@ -1,40 +1,20 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { 
   ShoppingBag, 
   User, 
-  Receipt,
-  Sun,
-  Moon,
-  Laptop,
   Menu,
-  MapPin,
-  Search
 } from "lucide-react";
-import { useTheme } from "next-themes";
 import { usePathname } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { AppDrawer } from "@/components/ui/app-drawer";
 import { useCartStore } from "@/lib/store/cart-store";
 import { CheckoutDrawer } from "./checkout-drawer";
 import { cn } from "@/lib/utils";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-  DropdownMenuSub,
-  DropdownMenuSubTrigger,
-  DropdownMenuSubContent,
-  DropdownMenuPortal,
-} from "@/components/ui/dropdown-menu";
 
 export function Navbar() {
   const [mounted, setMounted] = useState(false);
@@ -47,7 +27,8 @@ export function Navbar() {
   const totalItems = items.reduce((sum, i) => sum + i.quantity, 0);
 
   useEffect(() => {
-    setMounted(true);
+    const frame = window.requestAnimationFrame(() => setMounted(true));
+    return () => window.cancelAnimationFrame(frame);
   }, []);
 
   useEffect(() => {
@@ -127,12 +108,12 @@ export function Navbar() {
                     })}
                     <div className="h-px bg-border my-2 w-full" />
                     <Link
-                      href="/platform/login"
+                      href="/admin/login"
                       onClick={() => setIsMobileMenuOpen(false)}
                       className="text-sm uppercase tracking-widest text-muted-foreground hover:bg-muted font-semibold flex items-center gap-2 min-h-[48px] px-4 rounded-none border-l-2 border-transparent"
                     >
                       <User className="h-5 w-5" />
-                      Login
+                      Restaurant sign in
                     </Link>
                   </nav>
                 </div>
@@ -185,15 +166,18 @@ export function Navbar() {
           <div className="flex items-center gap-2 md:gap-4">
             {/* Mobile Register Button */}
             <Button asChild className="md:hidden h-8 px-4 text-[11px] font-bold uppercase tracking-wider rounded-none">
-              <Link href="/platform/login">Register now</Link>
+              <Link href="/partner">For Restaurants</Link>
             </Button>
 
-            <Button 
-              variant="ghost" 
-              size="icon" 
+            <Button
+              asChild
+              variant="ghost"
+              size="icon"
               className="relative p-2 transition-colors duration-300 text-zinc-950 hover:bg-zinc-100 min-h-[48px] min-w-[48px] hidden md:inline-flex"
             >
-              <User className="h-6 w-6" />
+              <Link href="/admin/login" aria-label="Restaurant sign in">
+                <User className="h-6 w-6" />
+              </Link>
             </Button>
             
             <Button 

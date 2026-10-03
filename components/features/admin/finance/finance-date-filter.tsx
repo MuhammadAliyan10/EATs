@@ -89,6 +89,8 @@ export function FinanceDateFilter({ from, to }: FinanceDateFilterProps) {
         <PopoverContent align="end" className="w-auto p-0">
           <Calendar
             mode="range"
+            min={1}
+            resetOnSelect
             selected={range}
             onSelect={(nextRange) => {
               setRange(nextRange);

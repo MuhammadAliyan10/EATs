@@ -5,17 +5,16 @@ import { useQuery } from "@tanstack/react-query";
 import { ChartTooltip, ComposedChart, Grid, Line, SeriesBar, XAxis, YAxis } from "@/components/charts";
 import { EatsBarChart, EatsRingChart } from "@/components/charts/eats-visualizations";
 import { eatsChartColors } from "@/components/charts/eats-chart-colors";
-import { Activity, Banknote, Building2, CalendarDays, Printer, RefreshCw, Search, ShoppingBag, TrendingUp } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { Activity, Banknote, Building2, Printer, RefreshCw, Search, ShoppingBag, TrendingUp } from "lucide-react";
+import { format } from "date-fns";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DatePicker } from "@/components/shared/date-picker";
 import { formatCurrency } from "@/lib/utils";
 import { getPlatformRevenueStats, type RevenueFilters } from "@/server/actions/super-admin/finance";
 
@@ -29,10 +28,7 @@ type TabName = "overview" | "restaurants" | "cities" | "payments";
 function Pkr({ value }: { value: number }) { return <>{formatCurrency(value)}</>; }
 function Percentage({ value }: { value: number | null }) { return <>{value === null ? "No prior-period baseline" : value === 100 ? "New vs zero baseline" : `${value > 0 ? "+" : ""}${value.toFixed(1)}% vs previous period`}</>; }
 function DateFilter({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  const selected = value ? parseISO(value) : undefined;
-  return <Popover><PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-9 justify-between gap-2 px-3 text-sm font-normal">
-    <span>{selected ? format(selected, "dd/MM/yyyy") : label}</span><CalendarDays className="size-4 shrink-0 text-muted-foreground" />
-  </Button></PopoverTrigger><PopoverContent align="start" className="w-auto p-0"><Calendar mode="single" selected={selected} onSelect={(date) => onChange(date ? format(date, "yyyy-MM-dd") : "")} /></PopoverContent></Popover>;
+  return <DatePicker label={label} value={value} onChange={onChange} className="h-9 text-sm" displayFormat="dd/MM/yyyy" />;
 }
 
 export function FinanceClient() {

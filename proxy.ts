@@ -23,9 +23,8 @@ const ROLE_HOME: Record<UserRole, string> = {
   customer: "/",
 };
 
-const PUBLIC_PATHS = [
-  "/platform/login",
-  "/admin/login",
+const PUBLIC_PATHS = ["/platform/login", "/admin/login"];
+const PUBLIC_PREFIXES = [
   "/api/",
   "/_next/",
   "/favicon.ico",
@@ -51,7 +50,7 @@ async function decodeSession(request: NextRequest): Promise<SessionPayload | nul
 }
 
 function isPublic(pathname: string): boolean {
-  return PUBLIC_PATHS.some(p => pathname.startsWith(p));
+  return PUBLIC_PATHS.includes(pathname) || PUBLIC_PREFIXES.some((path) => pathname.startsWith(path));
 }
 
 function matchedPortal(pathname: string): string | null {
@@ -72,6 +71,14 @@ function clearAndRedirect(request: NextRequest, dest: string): NextResponse {
   res.cookies.delete("cc_session");
   res.cookies.delete("cc_admin_session");
   return res;
+}
+
+function continueWithRequestPath(request: NextRequest): NextResponse {
+  const headers = new Headers(request.headers);
+  // Overwrite any client-supplied value; the Admin layout uses this only to
+  // distinguish its public login child from protected Admin pages.
+  headers.set("x-eats-request-pathname", request.nextUrl.pathname);
+  return NextResponse.next({ request: { headers } });
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
@@ -100,7 +107,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         return redirectTo(request, dest);
       }
     }
-    return NextResponse.next();
+    return continueWithRequestPath(request);
   }
 
   const portal = matchedPortal(pathname);
@@ -137,7 +144,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     return redirectTo(request, dest);
   }
 
-  return NextResponse.next();
+  return continueWithRequestPath(request);
 }
 
 export const config = {

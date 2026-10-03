@@ -70,18 +70,14 @@ function authFailureDiagnostics(error: unknown): Array<{ name: string; code?: st
 function loginFailureResponse(label: string, error: unknown): LoginResponseError {
   if (isMissingRateLimitTable(error)) {
     console.error(`${label}: auth_rate_limits table is missing. Apply the pending database migrations.`);
-    return {
-      error: process.env.NODE_ENV === "development"
-        ? "Database update required: apply the pending migrations, then try again."
-        : "Sign-in is temporarily unavailable. Please contact support.",
-    };
+    return { error: "Unable to sign in right now. Please try again later." };
   }
 
   // Keep credentials, SQL text, and query parameters out of logs while making
   // operational failures (for example, DB timeouts or missing relations)
   // distinguishable from normal invalid-credential responses.
   console.error(`${label}: authentication failed unexpectedly.`, authFailureDiagnostics(error));
-  return { error: "An unexpected error occurred. Please try again later." };
+  return { error: "Unable to sign in right now. Please try again later." };
 }
 
 export async function loginStaff(
@@ -89,11 +85,12 @@ export async function loginStaff(
 ): Promise<LoginResponse> {
   try {
     const parsed = loginSchema.safeParse(data);
-    if (!parsed.success) return { error: "Invalid input fields." };
+    if (!parsed.success) return { error: "Enter a valid email address and password." };
 
     const { email, password } = parsed.data;
     if (!(await consumeLoginAttempt("staff", email))) {
-      return { error: "Too many sign-in attempts. Try again in 15 minutes." };
+      console.warn("[AUTH_RATE_LIMIT]", { scope: "staff" });
+      return { error: "Too many sign-in attempts. Please wait 15 minutes and try again." };
     }
 
     const user = await db.query.users.findFirst({
@@ -102,8 +99,13 @@ export async function loginStaff(
     });
 
     const isValid = await verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    if (!user || !user.passwordHash || !isValid || !user.isActive || !STAFF_ROLES.includes(user.role as UserRole)) {
-      return { error: "Invalid credentials or account is inactive." };
+    if (!user || !user.passwordHash || !isValid || !STAFF_ROLES.includes(user.role as UserRole)) {
+      console.warn("[AUTH_FAILURE]", { scope: "staff", reason: "invalid_credentials" });
+      return { error: "Invalid email or password." };
+    }
+    if (!user.isActive) {
+      console.warn("[AUTH_FAILURE]", { scope: "staff", reason: "inactive_user" });
+      return { error: "Your account is inactive. Contact your restaurant administrator." };
     }
 
     const ALL_TRUE = { read: true, create: true, update: true, delete: true };
@@ -132,13 +134,16 @@ export async function loginStaff(
       }
     }
 
-    if (!user.restaurantId) return { error: "Invalid credentials or account is inactive." };
+    if (!user.restaurantId) return { error: "Invalid email or password." };
     if (!user.restaurant?.isActive) {
       const [setupState] = user.role === "admin"
         ? await db.select({ value: tenantSettings.value }).from(tenantSettings)
           .where(sql`${tenantSettings.restaurantId} = ${user.restaurantId} and ${tenantSettings.key} = 'onboarding_status'`).limit(1)
         : [];
-      if (setupState?.value !== "setup") return { error: "Invalid credentials or account is inactive." };
+      if (setupState?.value !== "setup") {
+        console.warn("[AUTH_FAILURE]", { scope: "staff", reason: "inactive_restaurant" });
+        return { error: "This restaurant account is currently unavailable. Contact your restaurant owner." };
+      }
     }
 
     const payload: SessionPayload = {
@@ -153,6 +158,7 @@ export async function loginStaff(
     };
 
     await createSession(payload);
+    console.info("[AUTH_SUCCESS]", { scope: "staff", role: user.role });
     try { await clearLoginAttempts("staff", email); } catch { console.error("Unable to clear staff login throttle."); }
 
     return {
@@ -176,6 +182,7 @@ export async function loginAdmin(data: LoginInput): Promise<LoginResponse> {
 
 export async function logoutStaff() {
   await deleteSession();
+  console.info("[AUTH_LOGOUT]", { scope: "session" });
   return { success: true };
 }
 
@@ -189,20 +196,22 @@ export async function loginPlatformAdmin(
 ): Promise<LoginResponse> {
   try {
     const parsed = loginSchema.safeParse(data);
-    if (!parsed.success) return { error: "Invalid input fields." };
+    if (!parsed.success) return { error: "Unable to sign in with those credentials." };
 
     const { email, password } = parsed.data;
     if (!(await consumeLoginAttempt("platform", email))) {
-      return { error: "Too many sign-in attempts. Try again in 15 minutes." };
+      console.warn("[AUTH_RATE_LIMIT]", { scope: "platform" });
+      return { error: "Too many sign-in attempts. Please wait 15 minutes and try again." };
     }
 
     const adminUser = await db.query.platformAdmins.findFirst({
-      where: eq(platformAdmins.email, email),
+      where: sql`lower(${platformAdmins.email}) = ${email}`,
     });
 
     const isValid = await verifyPassword(password, adminUser?.passwordHash ?? DUMMY_PASSWORD_HASH);
     if (!adminUser || !adminUser.passwordHash || !isValid || !adminUser.isActive) {
-      return { error: "Invalid credentials or account is inactive." };
+      console.warn("[AUTH_FAILURE]", { scope: "platform", reason: "invalid_credentials" });
+      return { error: "Unable to sign in with those credentials." };
     }
 
     const payload: SessionPayload = {
@@ -214,6 +223,7 @@ export async function loginPlatformAdmin(
     };
 
     await createSession(payload);
+    console.info("[AUTH_SUCCESS]", { scope: "platform" });
     try { await clearLoginAttempts("platform", email); } catch { console.error("Unable to clear platform login throttle."); }
 
     return {

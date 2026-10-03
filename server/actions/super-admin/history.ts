@@ -11,6 +11,21 @@ async function requireSuperAdmin() {
   if (!session || session.role !== "super-admin") throw new Error("Unauthorized");
 }
 
+const dateKeySchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}, "Choose a valid calendar date.");
+
+function validateDateRange(value: { from?: string; to?: string }, context: z.RefinementCtx) {
+  if (!value.from || !value.to) return;
+  if (value.from > value.to) {
+    context.addIssue({ code: "custom", path: ["to"], message: "End date must be on or after the start date." });
+    return;
+  }
+  const days = (Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`)) / 86_400_000;
+  if (days > 400) context.addIssue({ code: "custom", path: ["to"], message: "Choose a date range of 400 days or less." });
+}
+
 const inputSchema = z.object({
   page: z.number().int().min(1).max(100_000).default(1),
   pageSize: z.number().int().min(1).max(100).default(25),
@@ -19,9 +34,9 @@ const inputSchema = z.object({
   restaurant: z.string().trim().max(100).default(""),
   type: z.enum(["all", "payment", "refund", "adjustment"]).default("all"),
   paymentMethod: z.enum(["all", "COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"]).default("all"),
-  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-});
+  from: dateKeySchema.optional(),
+  to: dateKeySchema.optional(),
+}).superRefine(validateDateRange);
 
 export async function getTransactionHistory(input: z.input<typeof inputSchema> = {}) {
   await requireSuperAdmin();
@@ -68,7 +83,7 @@ export async function getTransactionHistory(input: z.input<typeof inputSchema> =
 /** Historical tenant-balance ledger, kept separate from register cash events because its signs are balance movements. */
 export async function getPlatformFeeHistory(input: { page?: number; pageSize?: number; search?: string; city?: string; from?: string; to?: string } = {}) {
   await requireSuperAdmin();
-  const parsed = z.object({ page: z.number().int().min(1).max(100_000).default(1), pageSize: z.number().int().min(1).max(100).default(25), search: z.string().trim().max(100).default(""), city: z.string().trim().max(100).default(""), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(input);
+  const parsed = z.object({ page: z.number().int().min(1).max(100_000).default(1), pageSize: z.number().int().min(1).max(100).default(25), search: z.string().trim().max(100).default(""), city: z.string().trim().max(100).default(""), from: dateKeySchema.optional(), to: dateKeySchema.optional() }).superRefine(validateDateRange).parse(input);
   const conditions = [];
   if (parsed.city) conditions.push(eq(restaurants.citySlug, parsed.city));
   if (parsed.search) {

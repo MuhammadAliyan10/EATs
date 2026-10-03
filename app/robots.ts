@@ -5,7 +5,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      disallow: ["/admin/", "/super-admin/", "/api/", "/kitchen", "/waiter", "/rider"],
+      disallow: ["/admin/", "/super-admin/", "/platform/", "/api/", "/kitchen", "/waiter", "/rider"],
     },
     sitemap: "https://eatspk.com/sitemap.xml",
   };

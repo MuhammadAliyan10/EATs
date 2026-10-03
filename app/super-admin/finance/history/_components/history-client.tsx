@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, CalendarDays, Search } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { ArrowDownLeft, ArrowLeft, ArrowRight, ArrowUpRight, Search } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,9 +12,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { formatCurrency } from "@/lib/utils";
 import { getPlatformFeeHistory, getTransactionHistory } from "@/server/actions/super-admin/history";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { DateRangePicker } from "@/components/shared/date-range-picker";
 
 const key = ["super-admin", "finance", "history"] as const;
 type EventRow = NonNullable<Awaited<ReturnType<typeof getTransactionHistory>>["rows"]>[number];
@@ -40,8 +38,7 @@ export function HistoryClient() {
         <Select value={city || "all"} onValueChange={(value) => { setCity(value === "all" ? "" : value); setPage(1); }}><SelectTrigger aria-label="City" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{data?.cities.map((item) => <SelectItem key={item.slug} value={item.slug}>{item.name}</SelectItem>)}</SelectContent></Select>
         {source === "events" && <><Select value={type} onValueChange={(value) => { setType(value); setPage(1); }}><SelectTrigger aria-label="Event type" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All event types</SelectItem><SelectItem value="payment">Payments</SelectItem><SelectItem value="refund">Refunds</SelectItem><SelectItem value="adjustment">Adjustments</SelectItem></SelectContent></Select>
         <Select value={method} onValueChange={(value) => { setMethod(value); setPage(1); }}><SelectTrigger aria-label="Payment method" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue placeholder="All methods" /></SelectTrigger><SelectContent><SelectItem value="all">All methods</SelectItem>{["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"].map((value) => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent></Select></>}
-        <DateFilter label="From date" value={from} onChange={(value) => { setFrom(value); setPage(1); }} />
-        <DateFilter label="To date" value={to} onChange={(value) => { setTo(value); setPage(1); }} />
+        <DateRangePicker from={from} to={to} label="Choose date range" className="h-9 w-full text-sm sm:w-[270px]" maxDays={400} onChange={(dateFrom, dateTo) => { setFrom(dateFrom); setTo(dateTo); setPage(1); }} />
       </div>
     </div>
     <Tabs value={source} onValueChange={(value) => { setSource(value as "events" | "tenant-ledger"); setPage(1); }}><TabsList><TabsTrigger value="events">Register events</TabsTrigger><TabsTrigger value="tenant-ledger">Platform fee / balance ledger</TabsTrigger></TabsList><p className="text-xs text-muted-foreground">Money in/out below describes the restaurant register direction. Fee ledger entries show tenant balance debit/credit instead of cash direction.</p>
@@ -66,10 +63,3 @@ export function HistoryClient() {
 }
 
 function HistorySkeleton() { return <div className="space-y-5"><Skeleton className="h-12 w-72" /><Skeleton className="h-10 w-full" /><Skeleton className="h-96 w-full" /></div>; }
-
-function DateFilter({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  const selected = value ? parseISO(value) : undefined;
-  return <Popover><PopoverTrigger asChild><Button type="button" variant="outline" aria-label={label} className="h-9 data-[size=default]:h-9 w-full sm:w-auto justify-between gap-2 px-3 text-sm font-normal">
-    <span className="truncate">{selected ? format(selected, "dd/MM/yyyy") : label}</span><CalendarDays className="size-4 shrink-0 text-muted-foreground" />
-  </Button></PopoverTrigger><PopoverContent align="start" className="w-auto p-0"><Calendar mode="single" selected={selected} onSelect={(date) => onChange(date ? format(date, "yyyy-MM-dd") : "")} /></PopoverContent></Popover>;
-}
