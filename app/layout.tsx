@@ -1,5 +1,6 @@
 // app/layout.tsx
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Inter, Figtree, Style_Script } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
@@ -149,16 +150,20 @@ export default function RootLayout({ children }: LayoutProps) {
           }}
         />
         {/* Register Service Worker for PWA installability */}
-        <script
+        <Script
+          id="register-service-worker"
+          strategy="afterInteractive"
           dangerouslySetInnerHTML={{
             __html: `
               if ('serviceWorker' in navigator) {
-                window.addEventListener('load', function() {
+                var registerServiceWorker = function() {
                   navigator.serviceWorker.register('/sw.js').then(
                     function(registration) { console.log('SW registered'); },
                     function(err) { console.log('SW registration failed: ', err); }
                   );
-                });
+                };
+                if (document.readyState === 'complete') registerServiceWorker();
+                else window.addEventListener('load', registerServiceWorker, { once: true });
               }
             `,
           }}

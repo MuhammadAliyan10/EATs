@@ -38,18 +38,20 @@ function formatStatValue(
 }
 
 function useNumberFlowElementReady(): boolean {
-  const [ready, setReady] = useState(
-    () =>
-      typeof customElements !== "undefined" &&
-      Boolean(customElements.get("number-flow-react"))
-  );
+  // Keep server render and initial client hydration identical. The custom
+  // element may be registered before hydration in the browser, so detect it
+  // after mount rather than branching during the first render.
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     if (ready) {
       return;
     }
     let cancelled = false;
-    customElements.whenDefined("number-flow-react").then(() => {
+    const readyPromise = customElements.get("number-flow-react")
+      ? Promise.resolve()
+      : customElements.whenDefined("number-flow-react");
+    readyPromise.then(() => {
       if (!cancelled) {
         setReady(true);
       }

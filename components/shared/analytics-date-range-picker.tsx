@@ -38,7 +38,17 @@ export function AnalyticsDateRangePicker({
     : "Choose date range";
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (nextOpen) {
+          // Start a fresh two-click range instead of letting the calendar
+          // complete the old range as soon as its first new date is clicked.
+          setPendingSelection({ base: valueKey, range: undefined });
+        }
+        setOpen(nextOpen);
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -54,9 +64,12 @@ export function AnalyticsDateRangePicker({
       <PopoverContent align="start" className="w-auto p-0">
         <Calendar
           mode="range"
+          min={1}
+          numberOfMonths={2}
+          defaultMonth={range?.from ?? toDate(from)}
           selected={range}
           onSelect={(nextRange) => {
-            if (nextRange?.from && nextRange.to) {
+            if (nextRange?.from && nextRange.to && nextRange.from.getTime() !== nextRange.to.getTime()) {
               onChange(format(nextRange.from, "yyyy-MM-dd"), format(nextRange.to, "yyyy-MM-dd"));
               setPendingSelection(null);
               setOpen(false);
