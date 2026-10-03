@@ -2,15 +2,15 @@
 "use server";
 
 import { db } from "@/database/db";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { users, staffPermissions, platformAdmins, tenantSettings } from "@/database/schema";
 import { verifyPassword } from "@/lib/auth/password";
-import { createSession, deleteSession, getSession, PORTAL_ROUTES, type UserRole, type TenantRole, type SessionPayload } from "@/lib/auth/session";
+import { createSession, deleteSession, getSession, PORTAL_ROUTES, type TenantRole, type SessionPayload } from "@/lib/auth/session";
 import { RBACMatrixSchema, DEFAULT_RBAC_MATRIX } from "@/lib/auth/rbac";
-import { loginSchema, type LoginInput } from "@/lib/validations/auth";
-import { clearLoginAttempts, consumeLoginAttempt } from "@/lib/auth/rate-limit";
+import { loginEmailSchema, loginSchema, type LoginInput } from "@/lib/validations/auth";
+import { clearLoginAttempts, consumeLoginAttempt, consumeLoginEmailLookup } from "@/lib/auth/rate-limit";
 
-const STAFF_ROLES: UserRole[] = ["admin", "manager", "kitchen", "waiter", "rider"];
+const STAFF_ROLES = ["admin", "manager", "kitchen", "waiter", "rider"] as const satisfies readonly TenantRole[];
 // Fixed bcrypt hash keeps unknown-email attempts on the same expensive path as real accounts.
 const DUMMY_PASSWORD_HASH = "$2b$12$GZdFyH700bnL5C60fQwNaOidrT.Qq2uXqSP1S3RE54aYl.CaVX20a";
 
@@ -25,6 +25,8 @@ export interface LoginResponseError {
 }
 
 export type LoginResponse = LoginResponseSuccess | LoginResponseError;
+
+export type LoginEmailCheckResponse = { exists: boolean } | LoginResponseError;
 
 function isMissingRateLimitTable(error: unknown): boolean {
   const visited = new Set<object>();
@@ -80,6 +82,46 @@ function loginFailureResponse(label: string, error: unknown): LoginResponseError
   return { error: "Unable to sign in right now. Please try again later." };
 }
 
+async function checkLoginEmail(scope: "staff" | "platform", rawEmail: string): Promise<LoginEmailCheckResponse> {
+  const parsed = loginEmailSchema.safeParse(rawEmail);
+  if (!parsed.success) return { error: "Enter a valid email address." };
+
+  try {
+    if (!(await consumeLoginEmailLookup(scope, parsed.data))) {
+      console.warn("[AUTH_EMAIL_LOOKUP_RATE_LIMIT]", { scope });
+      return { error: "Too many checks. Please wait a few minutes and try again." };
+    }
+
+    if (scope === "platform") {
+      const account = await db.query.platformAdmins.findFirst({
+        columns: { id: true },
+        where: sql`lower(${platformAdmins.email}) = ${parsed.data}`,
+      });
+      return { exists: Boolean(account) };
+    }
+
+    const [account] = await db.select({ id: users.id })
+      .from(users)
+      .where(and(
+        sql`lower(${users.email}) = ${parsed.data}`,
+        inArray(users.role, STAFF_ROLES),
+      ))
+      .limit(1);
+    return { exists: Boolean(account) };
+  } catch (error) {
+    console.error("[AUTH_EMAIL_LOOKUP_ERROR]", { scope, diagnostics: authFailureDiagnostics(error) });
+    return { error: "Unable to verify that email right now. Please try again." };
+  }
+}
+
+export async function checkStaffLoginEmail(email: string): Promise<LoginEmailCheckResponse> {
+  return checkLoginEmail("staff", email);
+}
+
+export async function checkPlatformLoginEmail(email: string): Promise<LoginEmailCheckResponse> {
+  return checkLoginEmail("platform", email);
+}
+
 export async function loginStaff(
   data: LoginInput
 ): Promise<LoginResponse> {
@@ -99,7 +141,7 @@ export async function loginStaff(
     });
 
     const isValid = await verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
-    if (!user || !user.passwordHash || !isValid || !STAFF_ROLES.includes(user.role as UserRole)) {
+    if (!user || !user.passwordHash || !isValid || !STAFF_ROLES.includes(user.role as typeof STAFF_ROLES[number])) {
       console.warn("[AUTH_FAILURE]", { scope: "staff", reason: "invalid_credentials" });
       return { error: "Invalid email or password." };
     }

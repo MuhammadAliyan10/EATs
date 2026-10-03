@@ -1,14 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 import { useForm } from "react-hook-form";
-import { loginSchema, type LoginInput } from "@/lib/validations/auth";
-import type { LoginResponse } from "@/server/actions/auth";
+import { loginEmailSchema, loginSchema, type LoginInput } from "@/lib/validations/auth";
+import type { LoginEmailCheckResponse, LoginResponse } from "@/server/actions/auth";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,25 +17,25 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 
 type PortalKind = "restaurant" | "platform";
 type LoginAction = (input: LoginInput) => Promise<LoginResponse>;
+type EmailCheckAction = (email: string) => Promise<LoginEmailCheckResponse>;
 
-const PORTAL_CONTENT: Record<PortalKind, { title: string; description: string; help: string }> = {
+const PORTAL_CONTENT: Record<PortalKind, { title: string; help: string }> = {
   restaurant: {
     title: "Welcome back",
-    description: "Sign in to manage your restaurant.",
     help: "Need help signing in? Contact your restaurant administrator.",
   },
   platform: {
     title: "Platform Access",
-    description: "Sign in to continue.",
     help: "Use the account issued to you.",
   },
 };
 
-export function PortalLogin({ kind, login }: { kind: PortalKind; login: LoginAction }) {
+export function PortalLogin({ kind, checkEmail, login }: { kind: PortalKind; checkEmail: EmailCheckAction; login: LoginAction }) {
   const content = PORTAL_CONTENT[kind];
   const router = useRouter();
   const queryClient = useQueryClient();
   const [showPassword, setShowPassword] = useState(false);
+  const [step, setStep] = useState<"email" | "password">("email");
 
   const form = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
@@ -60,10 +60,54 @@ export function PortalLogin({ kind, login }: { kind: PortalKind; login: LoginAct
     },
   });
 
+  const emailCheckMutation = useMutation<LoginEmailCheckResponse, Error, string>({
+    mutationFn: checkEmail,
+    onSuccess: (result) => {
+      if ("error" in result) {
+        form.setError("root", { type: "server", message: result.error });
+      } else if (!result.exists) {
+        form.setError("root", { type: "not-found", message: "No account found for this email. Check the address and try again." });
+      } else {
+        form.clearErrors("root");
+        setStep("password");
+      }
+    },
+    onError: () => {
+      form.setError("root", { type: "server", message: "Unable to verify that email right now. Please try again." });
+    },
+  });
+
   const submit = (values: LoginInput) => {
     if (loginMutation.isPending) return;
     form.clearErrors("root");
     loginMutation.mutate(values);
+  };
+
+  useEffect(() => {
+    if (step !== "password") return;
+    const frame = requestAnimationFrame(() => form.setFocus("password"));
+    return () => cancelAnimationFrame(frame);
+  }, [form, step]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    if (step === "password") {
+      void form.handleSubmit(submit)(event);
+      return;
+    }
+
+    event.preventDefault();
+    if (emailCheckMutation.isPending) return;
+    form.clearErrors();
+    const result = loginEmailSchema.safeParse(form.getValues("email"));
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      form.setError("email", { type: "validate", message: issue?.message ?? "Enter a valid email address." });
+      form.setFocus("email");
+      return;
+    }
+
+    form.setValue("email", result.data, { shouldDirty: true, shouldValidate: false });
+    emailCheckMutation.mutate(result.data);
   };
 
   return (
@@ -94,75 +138,104 @@ export function PortalLogin({ kind, login }: { kind: PortalKind; login: LoginAct
             </div>
             <div className="space-y-1.5">
               <CardTitle id="login-title" className="text-2xl font-semibold tracking-tight">{content.title}</CardTitle>
-              <CardDescription className="text-sm leading-6">{content.description}</CardDescription>
+              <CardDescription className="text-sm leading-6">
+                {step === "email" ? "Enter your email address to continue." : "Enter your password to sign in."}
+              </CardDescription>
             </div>
           </CardHeader>
 
           <CardContent className="px-6 pb-6 sm:px-8 sm:pb-8">
             <Form {...form}>
-              <form onSubmit={form.handleSubmit(submit)} className="space-y-5" noValidate>
-                <FormField
-                  control={form.control}
-                  name="email"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Email</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <Mail aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                          <Input
-                            {...field}
-                            type="email"
-                            autoComplete="username"
-                            inputMode="email"
-                            autoCapitalize="none"
-                            spellCheck={false}
-                            maxLength={254}
-                            placeholder="you@restaurant.com"
-                            disabled={loginMutation.isPending}
-                            className="h-11 border-white/90 bg-white/75 pl-10 shadow-sm focus-visible:bg-white"
-                          />
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+              <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+                {step === "email" ? (
+                  <FormField
+                    control={form.control}
+                    name="email"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Email</FormLabel>
+                        <FormControl>
+                          <div className="relative">
+                            <Mail aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                            <Input
+                              {...field}
+                              type="email"
+                              autoComplete="username"
+                              inputMode="email"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              maxLength={254}
+                              placeholder="you@restaurant.com"
+                              disabled={loginMutation.isPending || emailCheckMutation.isPending}
+                              className="h-11 border-white/90 bg-white/75 pl-10 shadow-sm focus-visible:bg-white"
+                            />
+                          </div>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                ) : (
+                  <div className="flex min-h-12 items-center justify-between gap-3 rounded-lg border border-white/80 bg-white/45 px-3.5 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Mail aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate text-sm font-medium">{form.getValues("email")}</span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={loginMutation.isPending || emailCheckMutation.isPending}
+                      onClick={() => {
+                        form.clearErrors();
+                        form.setValue("password", "");
+                        setShowPassword(false);
+                        setStep("email");
+                      }}
+                      className="h-9 shrink-0 px-2.5 text-primary"
+                    >
+                      <ArrowLeft aria-hidden="true" className="mr-1.5 size-4" />
+                      Change
+                    </Button>
+                  </div>
+                )}
 
-                <FormField
-                  control={form.control}
-                  name="password"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Password</FormLabel>
-                      <FormControl>
-                        <div className="relative">
-                          <LockKeyhole aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                          <Input
-                            {...field}
-                            type={showPassword ? "text" : "password"}
-                            autoComplete="current-password"
-                            maxLength={256}
-                            placeholder="Enter your password"
-                            disabled={loginMutation.isPending}
-                            className="h-11 border-white/90 bg-white/75 pl-10 pr-12 shadow-sm focus-visible:bg-white"
-                          />
-                          <button
-                            type="button"
-                            aria-label={showPassword ? "Hide password" : "Show password"}
-                            aria-pressed={showPassword}
-                            onClick={() => setShowPassword((visible) => !visible)}
-                            disabled={loginMutation.isPending}
-                            className="absolute right-1.5 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
-                          >
-                            {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                          </button>
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                {step === "password" && (
+                  <FormField
+                    control={form.control}
+                    name="password"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Password</FormLabel>
+                        <FormControl>
+                          <div className="relative">
+                            <LockKeyhole aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                            <Input
+                              {...field}
+                              type={showPassword ? "text" : "password"}
+                              autoComplete="current-password"
+                              maxLength={256}
+                              placeholder="Enter your password"
+                              disabled={loginMutation.isPending || emailCheckMutation.isPending}
+                              className="h-11 border-white/90 bg-white/75 pl-10 pr-12 shadow-sm focus-visible:bg-white"
+                            />
+                            <button
+                              type="button"
+                              aria-label={showPassword ? "Hide password" : "Show password"}
+                              aria-pressed={showPassword}
+                              onClick={() => setShowPassword((visible) => !visible)}
+                              disabled={loginMutation.isPending}
+                              className="absolute right-1.5 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50"
+                            >
+                              {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                            </button>
+                          </div>
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
 
                 {form.formState.errors.root?.message && (
                   <Alert variant="destructive" role="alert">
@@ -170,8 +243,8 @@ export function PortalLogin({ kind, login }: { kind: PortalKind; login: LoginAct
                   </Alert>
                 )}
 
-                <Button type="submit" disabled={loginMutation.isPending} className="h-11 w-full bg-primary font-semibold text-primary-foreground hover:bg-primary/90">
-                  {loginMutation.isPending ? "Signing in…" : "Sign In"}
+                <Button type="submit" disabled={loginMutation.isPending || emailCheckMutation.isPending} className="h-11 w-full bg-primary font-semibold text-primary-foreground hover:bg-primary/90">
+                  {loginMutation.isPending ? "Signing in…" : emailCheckMutation.isPending ? "Checking email…" : step === "email" ? "Continue" : "Sign In"}
                 </Button>
               </form>
             </Form>

@@ -9,6 +9,10 @@ const LOGIN_LIMITS = {
   staff: { account: 5, address: 30 },
   platform: { account: 3, address: 15 },
 } as const;
+const LOGIN_EMAIL_LOOKUP_LIMITS = {
+  staff: { account: 8, address: 60 },
+  platform: { account: 5, address: 30 },
+} as const;
 
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -52,6 +56,24 @@ export async function consumeLoginAttempt(scope: "staff" | "platform", email: st
 
   // Best-effort pruning keeps the persistent limiter table bounded without a
   // delete query on every authentication request.
+  if (Math.random() < 0.01) {
+    await db.delete(authRateLimits).where(lt(authRateLimits.windowStartedAt, new Date(Date.now() - 24 * 60 * 60 * 1000)));
+  }
+  return accountAllowed && addressAllowed;
+}
+
+/** Separate limits for the account-existence step in the progressive login flow. */
+export async function consumeLoginEmailLookup(scope: "staff" | "platform", email: string): Promise<boolean> {
+  const ip = await requestAddress();
+  const normalizedEmail = email.trim().toLowerCase();
+  const accountKey = digest(`${scope}:email-lookup:account:${normalizedEmail}`);
+  const addressKey = digest(`${scope}:email-lookup:address:${ip}`);
+  const limits = LOGIN_EMAIL_LOOKUP_LIMITS[scope];
+  const [accountAllowed, addressAllowed] = await Promise.all([
+    consume(accountKey, limits.account),
+    consume(addressKey, limits.address),
+  ]);
+
   if (Math.random() < 0.01) {
     await db.delete(authRateLimits).where(lt(authRateLimits.windowStartedAt, new Date(Date.now() - 24 * 60 * 60 * 1000)));
   }
