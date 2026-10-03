@@ -95,17 +95,6 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         res.cookies.delete("cc_admin_session");
         return res;
       }
-      
-      const session = await decodeSession(request);
-      if (session && session.role !== "customer") {
-        let dest = ROLE_HOME[session.role as UserRole];
-        if (session.role === "super-admin") {
-          dest = "/super-admin";
-        } else if (session.role === "admin" || session.role === "manager") {
-          dest = `/admin/dashboard`;
-        }
-        return redirectTo(request, dest);
-      }
     }
     return continueWithRequestPath(request);
   }
