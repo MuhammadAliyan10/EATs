@@ -15,6 +15,7 @@ import {
 import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { getLiveOrders, updateLiveOrderStatus, OrderStatus, LiveOrderProjection } from "@/server/actions/live-orders";
+import { boardStatus, canTransitionForFulfillment } from "@/lib/orders/fsm";
 import { KanbanColumn } from "./kanban-column";
 import { KanbanCard } from "./kanban-card";
 import { ManualOrderDialog } from "./manual-order-dialog";
@@ -74,14 +75,13 @@ interface LiveOrdersBoardProps {
 type LiveOrdersCache = { success: boolean; data?: LiveOrderProjection[]; truncated?: boolean };
 const EMPTY_ORDERS: LiveOrderProjection[] = [];
 
-const KITCHEN_COLUMNS: OrderStatus[] = ["approved", "preparing", "ready_for_pickup", "delayed"];
+const KITCHEN_COLUMNS: OrderStatus[] = ["approved", "preparing", "ready_for_pickup"];
 const ADMIN_COLUMNS: OrderStatus[] = [
   "pending",
   "approved",
   "preparing",
   "ready_for_pickup",
   "out_for_delivery",
-  "delayed",
   "delivered",
 ];
 
@@ -210,8 +210,8 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
 
   // Optimistic UI mutation
   const updateStatusMutation = useMutation({
-    mutationFn: async ({ id, currentVersion, status, etaMinutes }: { id: string; currentVersion: number; status: OrderStatus; etaMinutes?: number }) => {
-      const res = await updateLiveOrderStatus(id, currentVersion, status, etaMinutes);
+    mutationFn: async ({ id, currentVersion, status, etaMinutes, delayReason }: { id: string; currentVersion: number; status: OrderStatus; etaMinutes?: number; delayReason?: string }) => {
+      const res = await updateLiveOrderStatus(id, currentVersion, status, etaMinutes, delayReason);
       if (!res.success) throw new Error(res.message || "Failed to update status");
       return res;
     },
@@ -268,7 +268,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
   );
 
   const handleStatusChange = useCallback(
-    (orderId: string, newStatus: OrderStatus) => {
+    (orderId: string, newStatus: OrderStatus, delayReason?: string) => {
       if (pendingOrderIds.current.has(orderId)) return;
       // ── P2-3: Read orderVersion from the query cache, not from the `orders`
       // closure. During an in-flight optimistic update the closure holds a
@@ -279,6 +279,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
       );
       const order = cached?.data?.find((o) => o.id === orderId);
       if (!order) return;
+      if (!canTransitionForFulfillment(order.status, newStatus, order.orderType)) return;
 
       // Prompt for ETA when moving to preparing
       if (newStatus === "preparing") {
@@ -291,6 +292,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
         id: orderId,
         currentVersion: order.orderVersion,
         status: newStatus,
+        delayReason,
       });
     },
     // queryClient is stable; updateStatusMutation identity changes only when the
@@ -510,7 +512,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
                 <KanbanColumn
                   key={colStatus}
                   status={colStatus}
-                  orders={filteredOrders.filter((o) => o.status === colStatus)}
+                  orders={filteredOrders.filter((o) => boardStatus(o.status) === colStatus)}
                   restaurantId={restaurantId}
                   role={role}
                   onStatusChange={handleStatusChange}

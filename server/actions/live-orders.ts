@@ -2,34 +2,26 @@
 
 import crypto from "crypto";
 import { db } from "@/database/db";
-import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts, riderProfiles, customerPhoneBlocks, financialEvents } from "@/database/schema";
-import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, isNull, type SQL } from "drizzle-orm";
+import { orders, orderItems, users, menuItems, itemVariants, itemAddOns, restaurantTables, restaurantTableSessions, deals, dealSlots, orderStatusHistory, orderStatusEnum, orderItemStatusEnum, registerShifts, riderProfiles, customerPhoneBlocks, financialEvents } from "@/database/schema";
+import { inArray, notInArray, eq, asc, desc, and, sql, or, gt, isNull, isNotNull, count, type SQL } from "drizzle-orm";
 import { unstable_noStore as noStore } from "next/cache";
-import { requireAdmin, requireManagerPermission } from "@/lib/auth/session";
+import { requireAdmin, requireKitchen, requireManagerPermission } from "@/lib/auth/session";
 import { writeActivityLog } from "@/server/services/activity";
 import { z } from "zod";
-import { canTransition } from "@/lib/orders/fsm";
+import { canKitchenTransition, canTransitionForFulfillment, type OrderFulfillment, type OrderStatus } from "@/lib/orders/fsm";
 import { normalizePakistaniPhone } from "@/lib/phone";
 import { isValidPakistaniMobile } from "@/lib/phone-validation";
 import { hasPermission } from "@/lib/auth/rbac";
 
-export type OrderStatus =
-  | "pending"
-  | "approved"
-  | "preparing"
-  | "ready_for_pickup"
-  | "delayed"
-  | "out_for_delivery"
-  | "delivered"
-  | "rejected"
-  | "cancelled";
+export type { OrderStatus } from "@/lib/orders/fsm";
 
 export type OrderItemStatus = "pending" | "preparing" | "served";
 
 export type LiveOrderProjection = {
   id: string;
+  batchNumber: number;
   status: OrderStatus;
-  orderType: string;
+  orderType: OrderFulfillment;
   totalAmount: number;
   subtotal: number;
   deliveryFee: number;
@@ -49,11 +41,12 @@ export type LiveOrderProjection = {
   customerName: string;
   customerPhone: string;
   paymentStatus: string;
+  delayReason: string | null;
   estimatedReadyAt: Date | null;
   waiterName: string | null;
   tableCategoryId: string | null;
   tableCategoryName: string | null;
-  rider: { name: string; phone: string } | null;
+  rider: { id: string; name: string; phone: string } | null;
   items: {
     id: string;
     orderId: string;
@@ -167,6 +160,7 @@ export async function getLiveOrders() {
 
     const formattedOrders: LiveOrderProjection[] = liveOrdersData.map((row) => ({
       id: row.id,
+      batchNumber: row.batchNumber,
       status: row.status,
       orderType: row.orderType,
       totalAmount: row.totalAmount,
@@ -188,6 +182,7 @@ export async function getLiveOrders() {
       customerName: row.customerName || "Guest",
       customerPhone: row.customerPhone || "",
       paymentStatus: row.paymentStatus,
+      delayReason: row.delayReason,
       estimatedReadyAt: row.estimatedReadyAt,
       waiterName: row.waiterName || null,
       tableCategoryId: row.table?.categoryId ?? null,
@@ -202,7 +197,13 @@ export async function getLiveOrders() {
         variantName: item.variantName,
         unitPrice: item.unitPrice,
         subtotal: item.subtotal,
-        selectedAddOns: item.selectedAddOns,
+        selectedAddOns: Array.isArray(item.selectedAddOns)
+          ? item.selectedAddOns.flatMap((addOn) =>
+              typeof addOn === "object" && addOn !== null && "name" in addOn && typeof addOn.name === "string"
+                ? [{ name: addOn.name }]
+                : [],
+            )
+          : [],
         specialInstructions: item.specialInstructions,
         roundNumber: item.roundNumber ?? 1,
         dealSelections: item.dealSelections,
@@ -216,13 +217,95 @@ export async function getLiveOrders() {
   }
 }
 
-export async function updateLiveOrderStatus(orderId: string, currentVersion: number, newStatus: OrderStatus, etaMinutes?: number) {
-  const session = await requireManagerPermission("orders", "update");
+export type KitchenOrderProjection = {
+  id: string;
+  batchNumber: number;
+  status: OrderStatus;
+  orderType: OrderFulfillment;
+  orderVersion: number;
+  createdAt: Date | null;
+  tableNumber: string | null;
+  tableCategoryName: string | null;
+  delayReason: string | null;
+  items: {
+    id: string;
+    orderId: string;
+    itemName: string;
+    quantity: number;
+    status: OrderItemStatus;
+    variantName: string | null;
+    selectedAddOns: { name: string }[];
+    specialInstructions: string | null;
+    roundNumber: number;
+    dealSelections: typeof orderItems.$inferSelect.dealSelections;
+  }[];
+};
+
+/** Kitchen receives preparation data only: no customer contact, address, payment, or totals. */
+export async function getKitchenOrders(): Promise<{ success: true; data: KitchenOrderProjection[] } | { success: false; error: string }> {
+  const session = await requireKitchen();
   if (!session.restaurantId) throw new Error("No restaurant context");
-  if (!z.string().min(1).max(12).safeParse(orderId).success || !Number.isInteger(currentVersion) || currentVersion < 1 || !z.enum(orderStatusEnum.enumValues).safeParse(newStatus).success || (etaMinutes !== undefined && (!Number.isInteger(etaMinutes) || etaMinutes < 1 || etaMinutes > 720))) {
+  noStore();
+  try {
+    const rows = await db.query.orders.findMany({
+      columns: { id: true, batchNumber: true, status: true, orderType: true, orderVersion: true, createdAt: true, tableNumber: true, delayReason: true },
+      where: and(
+        eq(orders.restaurantId, session.restaurantId),
+        inArray(orders.status, ["approved", "preparing", "delayed"]),
+      ),
+      with: {
+        table: { columns: { id: true, categoryId: true }, with: { category: { columns: { name: true } } } },
+        items: { columns: {
+          id: true, orderId: true, itemName: true, quantity: true, status: true,
+          variantName: true, selectedAddOns: true, specialInstructions: true,
+          roundNumber: true, dealSelections: true,
+        } },
+      },
+      orderBy: [asc(orders.createdAt), asc(orders.id)],
+    });
+    return { success: true, data: rows.map((row) => ({
+      id: row.id,
+      batchNumber: row.batchNumber,
+      status: row.status,
+      orderType: row.orderType,
+      orderVersion: row.orderVersion,
+      createdAt: row.createdAt,
+      tableNumber: row.tableNumber,
+      tableCategoryName: row.table?.category.name ?? null,
+      delayReason: row.delayReason,
+      items: row.items.map((item) => ({
+        id: item.id, orderId: item.orderId, itemName: item.itemName,
+        quantity: item.quantity, status: item.status, variantName: item.variantName,
+        selectedAddOns: Array.isArray(item.selectedAddOns)
+          ? item.selectedAddOns.flatMap((addOn) =>
+              typeof addOn === "object" && addOn !== null && "name" in addOn && typeof addOn.name === "string"
+                ? [{ name: addOn.name }]
+                : [],
+            )
+          : [],
+        specialInstructions: item.specialInstructions, roundNumber: item.roundNumber ?? 1,
+        dealSelections: item.dealSelections,
+      })),
+    })) };
+  } catch (error) {
+    console.error("Error fetching kitchen orders:", error);
+    return { success: false, error: "Kitchen orders could not be loaded." };
+  }
+}
+
+export async function updateLiveOrderStatus(orderId: string, currentVersion: number, newStatus: OrderStatus, etaMinutes?: number, delayReason?: string) {
+  const session = await requireKitchen();
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  const isKitchen = session.role === "kitchen";
+  if (!isKitchen && !hasPermission(session, "orders", "update")) {
+    return { success: false, message: "You do not have permission to update orders." };
+  }
+  const parsedDelayReason = z.string().trim().min(1).max(255).safeParse(delayReason ?? "");
+  if (!z.string().min(1).max(12).safeParse(orderId).success || !Number.isInteger(currentVersion) || currentVersion < 1 || !z.enum(orderStatusEnum.enumValues).safeParse(newStatus).success || (etaMinutes !== undefined && (!Number.isInteger(etaMinutes) || etaMinutes < 1 || etaMinutes > 720)) || (newStatus === "delayed" && !parsedDelayReason.success)) {
     return { success: false, message: "Invalid order status update." };
   }
   try {
+    let changed = false;
     await db.transaction(async (tx) => {
       const [currentOrder] = await tx.select().from(orders)
         .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId)))
@@ -230,16 +313,25 @@ export async function updateLiveOrderStatus(orderId: string, currentVersion: num
       if (!currentOrder) throw new Error("Order not found");
       if (currentOrder.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
       if (currentOrder.status === newStatus) return;
-      if (!canTransition(currentOrder.status, newStatus)) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${currentOrder.status} to ${newStatus}`);
+      const allowed = isKitchen
+        ? canKitchenTransition(currentOrder.status, newStatus)
+        : canTransitionForFulfillment(currentOrder.status, newStatus, currentOrder.orderType);
+      if (!allowed) throw new Error(`INVALID_STATE_TRANSITION: This order cannot move from ${currentOrder.status} to ${newStatus}.`);
       if (newStatus === "out_for_delivery" && currentOrder.orderType === "delivery" && !currentOrder.riderId) throw new Error("RIDER_REQUIRED: Assign a rider before dispatching this delivery order.");
-      const updatePayload: Partial<typeof orders.$inferInsert> = { status: newStatus, updatedAt: new Date() };
+      if (newStatus === "approved" && currentOrder.status !== "pending") throw new Error("Only pending orders can be approved.");
+      const updatePayload: Partial<typeof orders.$inferInsert> = {
+        status: newStatus,
+        updatedAt: new Date(),
+        ...(newStatus === "delayed" ? { delayReason: parsedDelayReason.data } : {}),
+      };
       if (etaMinutes !== undefined) updatePayload.estimatedReadyAt = new Date(Date.now() + etaMinutes * 60_000);
       const updated = await tx.update(orders).set({ ...updatePayload, orderVersion: sql<number>`${orders.orderVersion} + 1` })
         .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
       if (!updated.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
       await tx.insert(orderStatusHistory).values({ orderId, fromStatus: currentOrder.status, toStatus: newStatus, source: "admin", changedBy: session.id });
+      changed = true;
     });
-    await writeActivityLog("Order Status Updated", "order", orderId, { newStatus, etaMinutes });
+    if (changed) await writeActivityLog(newStatus === "delayed" ? "Order Marked Delayed" : "Order Status Updated", "order", orderId, { newStatus, etaMinutes, ...(newStatus === "delayed" ? { delayReason: parsedDelayReason.data } : {}) });
     return { success: true };
   } catch (error: unknown) {
     return { success: false, message: error instanceof Error ? error.message : "Failed to update order status" };
@@ -273,6 +365,12 @@ export async function updateOrderItemStatus(itemId: string, newStatus: OrderItem
         .from(orderItems).innerJoin(orders, eq(orderItems.orderId, orders.id))
         .where(and(eq(orderItems.id, itemId), eq(orders.restaurantId, session.restaurantId))).for("update");
       if (!item) throw new Error("Order item not found.");
+      const [parentOrder] = await tx.select({ status: orders.status }).from(orders).where(and(
+        eq(orders.id, item.orderId), eq(orders.restaurantId, session.restaurantId),
+      )).limit(1);
+      if (!parentOrder || ["delivered", "cancelled", "rejected"].includes(parentOrder.status)) {
+        throw new Error("Items on completed or cancelled orders are locked.");
+      }
       const allowed: Record<OrderItemStatus, readonly OrderItemStatus[]> = { pending: ["preparing", "served"], preparing: ["served"], served: [] };
       if (item.status !== newStatus && !allowed[item.status].includes(newStatus)) throw new Error(`Invalid item status change from ${item.status} to ${newStatus}.`);
       if (item.status === newStatus) return;
@@ -441,29 +539,28 @@ export async function markOrderPaid(orderId: string, currentVersion: number) {
 }
 
 export async function getAvailableRiders() {
-  const session = await requireAdmin();
+  const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   try {
-    const riders = await db
-      .select({
+    const activeAssignments = db.select({
+      riderId: orders.riderId,
+      activeDeliveryCount: count().as("active_delivery_count"),
+    }).from(orders).where(and(
+      eq(orders.restaurantId, session.restaurantId),
+      eq(orders.orderType, "delivery"),
+      notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
+      isNotNull(orders.riderId),
+    )).groupBy(orders.riderId).as("active_assignments");
+    const riders = await db.select({
         id: users.id,
         name: users.name,
         phone: users.phone,
-      })
-      .from(users)
+        activeDeliveryCount: sql<number>`coalesce(${activeAssignments.activeDeliveryCount}, 0)::int`,
+      }).from(users)
       .innerJoin(riderProfiles, eq(riderProfiles.userId, users.id))
-      .where(and(
-        eq(users.role, "rider"), eq(users.isActive, true), eq(users.restaurantId, session.restaurantId),
-        eq(riderProfiles.status, "available"),
-        sql`NOT EXISTS (
-          SELECT 1 FROM orders active_order
-          WHERE active_order.restaurant_id = ${session.restaurantId}
-            AND active_order.rider_id = ${users.id}
-            AND active_order.order_type = 'delivery'
-            AND active_order.status NOT IN ('delivered', 'cancelled', 'rejected')
-        )`,
-      ))
-      .orderBy(asc(users.name));
+      .leftJoin(activeAssignments, eq(activeAssignments.riderId, users.id))
+      .where(and(eq(users.role, "rider"), eq(users.isActive, true), eq(users.restaurantId, session.restaurantId), eq(riderProfiles.status, "available")))
+      .orderBy(sql`coalesce(${activeAssignments.activeDeliveryCount}, 0) asc`, asc(users.name), asc(users.id));
     return { success: true, data: riders };
   } catch (error) {
     console.error("Error fetching available riders:", error);
@@ -481,27 +578,62 @@ export async function assignRiderToOrder(orderId: string, currentVersion: number
         .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).for("update");
       if (!order) throw new Error("Order not found");
       if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-      if (order.orderType !== "delivery" || ["delivered", "cancelled", "rejected"].includes(order.status)) throw new Error("A rider can only be assigned to an active delivery order.");
+      if (order.orderType !== "delivery" || !["approved", "preparing", "ready_for_pickup", "delayed"].includes(order.status)) throw new Error("Assign a rider after the order is approved and before dispatch.");
+      if (order.riderId === riderId) return { id: riderId, name: "", phone: "", previousRiderName: null, unchanged: true };
       const [rider] = await tx.select({ id: users.id, name: users.name, phone: users.phone }).from(users)
         .where(and(eq(users.id, riderId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider"), eq(users.isActive, true))).for("update");
       if (!rider) throw new Error("Rider not found or inactive.");
       const [profile] = await tx.select({ status: riderProfiles.status }).from(riderProfiles).where(eq(riderProfiles.userId, rider.id)).limit(1);
       if (profile?.status !== "available") throw new Error("Rider is offline or unavailable.");
-      const [existingAssignment] = await tx.select({ id: orders.id }).from(orders).where(and(
-        eq(orders.restaurantId, session.restaurantId), eq(orders.riderId, rider.id), eq(orders.orderType, "delivery"),
-        notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
-      )).limit(1);
-      if (existingAssignment && existingAssignment.id !== order.id) throw new Error("Rider already has an active delivery.");
+      const [previousRider] = order.riderId ? await tx.select({ name: users.name }).from(users).where(and(
+        eq(users.id, order.riderId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider"),
+      )).limit(1) : [];
       const changed = await tx.update(orders).set({ riderId, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
         .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
       if (!changed.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
-      return rider;
+      return { ...rider, previousRiderName: previousRider?.name ?? null, unchanged: false };
     });
-    await writeActivityLog("Delivery Rider Assigned", "order", orderId, { riderId: assignedRider.id, riderName: assignedRider.name });
+    if (!assignedRider.unchanged) await writeActivityLog("Delivery Rider Assigned", "order", orderId, {
+      previousRiderName: assignedRider.previousRiderName,
+      riderId: assignedRider.id,
+      riderName: assignedRider.name,
+    });
     return { success: true, riderPhone: assignedRider.phone, riderName: assignedRider.name };
   } catch (error: unknown) {
     console.error("Error assigning rider to order:", error);
     return { success: false, error: error instanceof Error ? error.message : "Failed to assign rider" };
+  }
+}
+
+export async function unassignRiderFromOrder(orderId: string, currentVersion: number) {
+  const session = await requireManagerPermission("orders", "update");
+  if (!session.restaurantId) throw new Error("No restaurant context");
+  if (!z.string().min(1).max(12).safeParse(orderId).success || !Number.isInteger(currentVersion) || currentVersion < 1) {
+    return { success: false, error: "Invalid rider assignment request." };
+  }
+  try {
+    const changed = await db.transaction(async (tx) => {
+      const [order] = await tx.select({ riderId: orders.riderId, status: orders.status, orderType: orders.orderType, orderVersion: orders.orderVersion })
+        .from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId))).for("update");
+      if (!order) throw new Error("Order not found.");
+      if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order's rider assignment changed. Refresh to load the latest assignment.");
+      if (order.orderType !== "delivery" || !["approved", "preparing", "ready_for_pickup", "delayed"].includes(order.status)) {
+        throw new Error("Riders can only be unassigned before the delivery is dispatched.");
+      }
+      if (!order.riderId) return null;
+      const [previousRider] = await tx.select({ name: users.name }).from(users).where(and(
+        eq(users.id, order.riderId), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider"),
+      )).limit(1);
+      const [updated] = await tx.update(orders).set({ riderId: null, updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1` })
+        .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId), eq(orders.orderVersion, currentVersion))).returning({ id: orders.id });
+      if (!updated) throw new Error("CONCURRENCY_CONFLICT: This order's rider assignment changed. Refresh to load the latest assignment.");
+      return previousRider?.name ?? null;
+    });
+    if (changed !== null) await writeActivityLog("Delivery Rider Unassigned", "order", orderId, { previousRiderName: changed });
+    return { success: true };
+  } catch (error) {
+    console.error("Error unassigning rider:", error);
+    return { success: false, error: error instanceof Error ? error.message : "Failed to unassign rider." };
   }
 }
 
@@ -558,6 +690,7 @@ const manualOrderSchema = z.object({
   deliveryNotes: z.string().trim().max(1000).optional(),
   tableNumber: z.string().trim().max(20).optional(),
   tableId: z.string().uuid().optional(),
+  tableSessionId: z.string().uuid().optional(),
   waiterId: z.string().uuid().optional().nullable(),
   deliveryFee: z.number().int().min(0).max(10_000_000).default(0),
   discountAmount: z.number().int().min(0).max(10_000_000).default(0),
@@ -586,9 +719,6 @@ const manualOrderSchema = z.object({
     }
     if (!data.tableId || data.tableId.trim() === "") {
       ctx.addIssue({ path: ["tableId"], message: "Table is required for Dine-In orders", code: z.ZodIssueCode.custom });
-    }
-    if (!data.customerName || data.customerName.trim() === "") {
-      ctx.addIssue({ path: ["customerName"], message: "Customer Name is required for Dine-In orders", code: z.ZodIssueCode.custom });
     }
   }
   if (data.orderType === "delivery") {
@@ -774,19 +904,33 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
         .limit(1);
       if (!activeShift) throw new Error("UNAUTHORIZED: Open this restaurant's cash register before creating an order.");
 
-      if (validated.tableId) {
+    if (validated.tableId) {
         if (validated.orderType !== "dine_in") throw new Error("Only dine-in orders can be assigned to a table.");
         const [table] = await tx.select().from(restaurantTables)
           .where(and(eq(restaurantTables.id, validated.tableId), eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)))
           .for("update");
         if (!table) throw new Error("Selected table is unavailable.");
-        const [occupied] = await tx.select({ id: orders.id }).from(orders)
-          .where(and(eq(orders.restaurantId, session.restaurantId), or(
-            eq(orders.tableId, table.id),
-            and(isNull(orders.tableId), eq(orders.tableNumber, table.name)),
-          ), notInArray(orders.status, ["delivered", "cancelled", "rejected"])))
-          .limit(1);
-        if (occupied) throw new Error("Selected table is already occupied.");
+        if (validated.tableSessionId) {
+          const [activeSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
+            eq(restaurantTableSessions.id, validated.tableSessionId),
+            eq(restaurantTableSessions.restaurantId, session.restaurantId),
+            eq(restaurantTableSessions.tableId, table.id),
+            eq(restaurantTableSessions.isOpen, true),
+          )).for("update");
+          if (!activeSession) throw new Error("That dine-in session is no longer open. Refresh the table list.");
+        } else {
+          const [activeSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
+            eq(restaurantTableSessions.restaurantId, session.restaurantId),
+            eq(restaurantTableSessions.tableId, table.id),
+            eq(restaurantTableSessions.isOpen, true),
+          )).limit(1);
+          const [legacyActiveOrder] = await tx.select({ id: orders.id }).from(orders).where(and(
+            eq(orders.restaurantId, session.restaurantId), eq(orders.orderType, "dine_in"),
+            or(eq(orders.tableId, table.id), and(isNull(orders.tableId), eq(orders.tableNumber, table.name))),
+            isNull(orders.tableSessionId), notInArray(orders.status, ["delivered", "cancelled", "rejected"]),
+          )).limit(1);
+          if (activeSession || legacyActiveOrder) throw new Error("This table already has an open dine-in session. Choose its ‘Add another order’ option to create a separate kitchen batch.");
+        }
       }
 
       const finalWaiterId = validated.waiterId || (session.role === "waiter" ? session.id : null);
@@ -809,6 +953,27 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
         }
       }
 
+      let tableSessionId: string | null = null;
+      let batchNumber = 1;
+      if (validated.orderType === "dine_in" && validated.tableId) {
+        if (validated.tableSessionId) {
+          tableSessionId = validated.tableSessionId;
+          const [previousBatch] = await tx.select({ maxBatch: sql<number>`coalesce(max(${orders.batchNumber}), 0)::int` }).from(orders)
+            .where(and(eq(orders.restaurantId, session.restaurantId), eq(orders.tableSessionId, tableSessionId)));
+          batchNumber = previousBatch.maxBatch + 1;
+        } else {
+          const [sessionRow] = await tx.insert(restaurantTableSessions).values({
+            restaurantId: session.restaurantId,
+            tableId: validated.tableId,
+            openedBy: session.id,
+          }).returning({ id: restaurantTableSessions.id });
+          if (!sessionRow) throw new Error("Could not open the dine-in table session.");
+          tableSessionId = sessionRow.id;
+        }
+      } else if (validated.tableSessionId) {
+        throw new Error("Only dine-in orders can join a table session.");
+      }
+
       await tx.insert(orders).values({
         id: orderId,
         restaurantId: session.restaurantId!,
@@ -819,6 +984,8 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
         customerPhone: finalCustomerPhone,
         orderType: validated.orderType,
         tableId: (validated.tableId && validated.tableId.trim() !== "") ? validated.tableId : null,
+        tableSessionId,
+        batchNumber,
         tableNumber: (validated.tableNumber && validated.tableNumber.trim() !== "") ? validated.tableNumber : null,
         waiterId: (finalWaiterId && finalWaiterId.trim() !== "") ? finalWaiterId : null,
         waiterName: null, // Legacy field kept for backward compat
@@ -850,7 +1017,16 @@ export async function createManualOrder(payload: z.infer<typeof manualOrderSchem
       await tx.insert(orderStatusHistory).values({ orderId, fromStatus: null, toStatus: "approved", source: "admin", changedBy: session.id });
     });
 
-    await writeActivityLog("Manual Order Created", "order", orderId, { source: "admin", itemCount: orderItemsToInsert.length, totalAmount });
+    await writeActivityLog("Manual Order Created", "order", orderId, {
+      source: "admin",
+      itemCount: orderItemsToInsert.length,
+      subtotal,
+      discountAmount: validated.discountAmount,
+      previousDiscountAmount: 0,
+      resultingDiscountAmount: validated.discountAmount,
+      deliveryFee: validated.deliveryFee,
+      totalAmount,
+    });
 
     return { success: true, orderId };
     
@@ -928,9 +1104,13 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
     const itemsToRemove: string[] = validated.removeItemIds ?? [];
     if (itemsToRemove.length > 0) {
       const rows = await db
-        .select({ id: orderItems.id, subtotal: orderItems.subtotal })
+        .select({ id: orderItems.id, subtotal: orderItems.subtotal, status: orderItems.status })
         .from(orderItems)
         .where(and(eq(orderItems.orderId, validated.orderId), inArray(orderItems.id, itemsToRemove)));
+      if (rows.length !== new Set(itemsToRemove).size) throw new Error("One or more selected items do not belong to this order.");
+      if (rows.some((row) => row.status !== "pending")) {
+        throw new Error("Items already being prepared cannot be removed. Record a void/correction so the kitchen is notified.");
+      }
       removedSubtotal = rows.reduce((s, r) => s + r.subtotal, 0);
     }
 
@@ -977,6 +1157,9 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       ? Math.max(...existingItems.map(i => i.roundNumber ?? 1))
       : 0;
     const newRoundNumber = maxRound + 1;
+
+    const auditResultingSubtotal = existingOrder.subtotal + newSubtotal - removedSubtotal;
+    const auditResultingDiscount = validated.discountAmount ?? existingOrder.discountAmount;
     
     // Pre-fetch all deal records up-front to avoid N+1 queries inside the loop
     const dealIdsInOrder = validated.items
@@ -1061,7 +1244,7 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
     await db.transaction(async (tx) => {
       // ── OCC check FIRST — verify version before writing anything ──────────
       const lockedRows = await tx
-        .select({ id: orders.id })
+        .select({ id: orders.id, status: orders.status, paymentStatus: orders.paymentStatus })
         .from(orders)
         .where(and(eq(orders.id, validated.orderId), eq(orders.orderVersion, validated.currentVersion), eq(orders.restaurantId, session.restaurantId!)))
         .for("update");
@@ -1069,9 +1252,17 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       if (lockedRows.length === 0) {
         throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
       }
+      if (["delivered", "cancelled", "rejected"].includes(lockedRows[0].status)) throw new Error("Completed or cancelled orders cannot be edited.");
+      if (["paid", "collected_by_rider", "refunded"].includes(lockedRows[0].paymentStatus)) throw new Error("Settled orders are financially locked. Record a separate adjustment before changing their value.");
 
       // ── Delete removed items ─────────────────────────────────────────────
       if (itemsToRemove.length > 0) {
+        const lockedItems = await tx.select({ id: orderItems.id, status: orderItems.status }).from(orderItems)
+          .where(and(eq(orderItems.orderId, validated.orderId), inArray(orderItems.id, itemsToRemove))).for("update");
+        if (lockedItems.length !== new Set(itemsToRemove).size) throw new Error("One or more selected items do not belong to this order.");
+        if (lockedItems.some((item) => item.status !== "pending")) {
+          throw new Error("Items already being prepared cannot be removed. Record a void/correction so the kitchen is notified.");
+        }
         await tx.delete(orderItems)
           .where(and(
             eq(orderItems.orderId, validated.orderId),
@@ -1128,7 +1319,15 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
 
     });
 
-    await writeActivityLog("Order Items Updated", "order", validated.orderId, { addedCount: orderItemsToInsert.length, removedCount: itemsToRemove.length });
+    await writeActivityLog("Order Items Updated", "order", validated.orderId, {
+      addedCount: orderItemsToInsert.length,
+      removedCount: itemsToRemove.length,
+      previousDiscountAmount: existingOrder.discountAmount,
+      resultingDiscountAmount: auditResultingDiscount,
+      discountAmountChanged: auditResultingDiscount !== existingOrder.discountAmount,
+      previousSubtotal: existingOrder.subtotal,
+      resultingSubtotal: auditResultingSubtotal,
+    });
 
     return { success: true, orderId: validated.orderId };
     
@@ -1149,7 +1348,7 @@ export async function cancelLiveOrder(orderId: string, currentVersion: number, v
       if (!order) throw new Error("Order not found");
       if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
       if (order.paymentStatus === "paid") throw new Error("Record a refund before cancelling a paid order.");
-      if (!canTransition(order.status, "cancelled")) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${order.status} to cancelled`);
+      if (!canTransitionForFulfillment(order.status, "cancelled", order.orderType)) throw new Error(`This order cannot be cancelled from its current state.`);
       const result = await tx.update(orders).set({ status: "cancelled", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`, voidReason: reason.data, isWaste: isWaste ?? false })
         .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
       if (!result.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
@@ -1253,7 +1452,7 @@ export async function rejectLiveOrder(orderId: string, currentVersion: number, r
       if (!order) throw new Error("Order not found");
       if (order.orderVersion !== currentVersion) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
       if (order.paymentStatus === "paid") throw new Error("Record a refund before rejecting a paid order.");
-      if (!canTransition(order.status, "rejected")) throw new Error(`INVALID_STATE_TRANSITION: Cannot transition from ${order.status} to rejected`);
+      if (order.status !== "pending") throw new Error("Only pending orders can be rejected.");
       const changed = await tx.update(orders).set({ status: "rejected", updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`, rejectionReason: parsedReason.data })
         .where(and(eq(orders.id, orderId), eq(orders.orderVersion, currentVersion), eq(orders.restaurantId, session.restaurantId))).returning({ id: orders.id });
       if (!changed.length) throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");

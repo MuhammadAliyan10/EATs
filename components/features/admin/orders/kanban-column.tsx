@@ -11,7 +11,7 @@ interface KanbanColumnProps {
   orders: LiveOrder[];
   restaurantId: string;
   role: "admin" | "manager" | "kitchen" | "cashier";
-  onStatusChange: (id: string, status: OrderStatus) => void;
+  onStatusChange: (id: string, status: OrderStatus, delayReason?: string) => void;
   pendingOrderIds?: ReadonlySet<string>;
 }
 

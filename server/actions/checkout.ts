@@ -18,6 +18,8 @@ import {
   orderStatusHistory,
   orders,
   restaurants,
+  restaurantTables,
+  restaurantTableSessions,
 } from "@/database/schema";
 import { calculateDistanceKm } from "@/lib/utils/delivery-math";
 import { normalizePakistaniPhone } from "@/lib/phone";
@@ -537,6 +539,35 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     const source = customer.orderType === "dine_in" ? "qr" as const : "website" as const;
 
     await db.transaction(async (tx) => {
+      let tableSessionId: string | null = null;
+      let batchNumber = 1;
+      if (tableContext) {
+        const [table] = await tx.select({ id: restaurantTables.id, name: restaurantTables.name }).from(restaurantTables).where(and(
+          eq(restaurantTables.id, tableContext.tableId),
+          eq(restaurantTables.restaurantId, verifiedRestaurantId),
+          eq(restaurantTables.isActive, true),
+          eq(restaurantTables.qrToken, request.qrToken!),
+        )).for("update");
+        if (!table) throw new Error("INVALID_TABLE_CONTEXT");
+        const [activeSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
+          eq(restaurantTableSessions.restaurantId, verifiedRestaurantId),
+          eq(restaurantTableSessions.tableId, table.id),
+          eq(restaurantTableSessions.isOpen, true),
+        )).limit(1).for("update");
+        if (activeSession) {
+          tableSessionId = activeSession.id;
+          const [previousBatch] = await tx.select({ maxBatch: sql<number>`coalesce(max(${orders.batchNumber}), 0)::int` }).from(orders)
+            .where(and(eq(orders.restaurantId, verifiedRestaurantId), eq(orders.tableSessionId, tableSessionId)));
+          batchNumber = previousBatch.maxBatch + 1;
+        } else {
+          const [createdSession] = await tx.insert(restaurantTableSessions).values({
+            restaurantId: verifiedRestaurantId,
+            tableId: table.id,
+          }).returning({ id: restaurantTableSessions.id });
+          if (!createdSession) throw new Error("TABLE_SESSION_CREATE_FAILED");
+          tableSessionId = createdSession.id;
+        }
+      }
       if (couponId) {
         const couponUseTime = new Date();
         const updated = await tx.update(coupons)
@@ -562,6 +593,8 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         customerAccountId,
         orderType: customer.orderType,
         tableId: tableContext?.tableId ?? null,
+        tableSessionId,
+        batchNumber,
         tableNumber: tableContext?.tableName ?? null,
         deliveryAddress,
         deliveryNotes: customer.deliveryNotes ?? null,
@@ -609,6 +642,9 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
   } catch (error: unknown) {
     if (error instanceof Error && error.message === "CHECKOUT_COUPON_UNAVAILABLE") {
       return fail("INVALID_COUPON", "This coupon is no longer available for this order.");
+    }
+    if (error instanceof Error && error.message === "INVALID_TABLE_CONTEXT") {
+      return fail("INVALID_TABLE_CONTEXT", "This table QR code is invalid or no longer active.");
     }
     if (isUniqueViolation(error) && restaurantId && scopedIdempotencyKey) {
       try {

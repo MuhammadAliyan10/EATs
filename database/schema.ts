@@ -752,6 +752,22 @@ export const restaurantTables = pgTable("restaurant_tables", {
   qrTokenUnique: uniqueIndex("restaurant_tables_qr_token_unique").on(table.qrToken),
 }));
 
+/** A dine-in service stays open independently of any one kitchen/order batch. */
+export const restaurantTableSessions = pgTable("restaurant_table_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }).notNull(),
+  tableId: uuid("table_id").references(() => restaurantTables.id, { onDelete: "restrict" }).notNull(),
+  openedBy: uuid("opened_by").references(() => users.id, { onDelete: "set null" }),
+  closedBy: uuid("closed_by").references(() => users.id, { onDelete: "set null" }),
+  isOpen: boolean("is_open").default(true).notNull(),
+  openedAt: timestamp("opened_at").defaultNow().notNull(),
+  closedAt: timestamp("closed_at"),
+}, (table) => ({
+  tenantTableIdx: index("restaurant_table_sessions_tenant_table_idx").on(table.restaurantId, table.tableId),
+  oneOpenSessionPerTable: uniqueIndex("restaurant_table_sessions_one_open_per_table_uq")
+    .on(table.tableId).where(sql`${table.isOpen} = true`),
+}));
+
 // -----------------------------------------------------------------------------
 // Orders
 // -----------------------------------------------------------------------------
@@ -772,6 +788,8 @@ export const orders = pgTable(
     customerPhone:       varchar("customer_phone", { length: 20 }),
     orderType:           orderTypeEnum("order_type").default("delivery").notNull(),
     tableId:             uuid("table_id").references(() => restaurantTables.id, { onDelete: "set null" }),
+    tableSessionId:      uuid("table_session_id").references(() => restaurantTableSessions.id, { onDelete: "set null" }),
+    batchNumber:         integer("batch_number").default(1).notNull(),
     tableNumber:         varchar("table_number", { length: 20 }),
     // Legacy plain string kept for backward compat / display when waiterId is null
     waiterName:          varchar("waiter_name", { length: 120 }),
@@ -818,6 +836,9 @@ export const orders = pgTable(
     riderIdIdx:       index("orders_rider_id_idx").on(table.riderId),
     waiterIdIdx:      index("orders_waiter_id_idx").on(table.waiterId),
     tableIdIdx:       index("orders_table_id_idx").on(table.tableId),
+    tableSessionIdx:  index("orders_table_session_idx").on(table.restaurantId, table.tableSessionId, table.createdAt),
+    sessionBatchUnique: uniqueIndex("orders_table_session_batch_uq").on(table.tableSessionId, table.batchNumber),
+    batchNumberCheck: check("orders_batch_number_positive", sql`"batch_number" >= 1`),
     subtotalCheck:    check("orders_subtotal_nonneg", sql`"subtotal" >= 0`),
     deliveryFeeCheck: check("orders_delivery_fee_nonneg", sql`"delivery_fee" >= 0`),
     discountCheck:    check("orders_discount_amount_nonneg", sql`"discount_amount" >= 0`),
@@ -1246,6 +1267,7 @@ export const ordersRelations = relations(orders, ({ one, many }) => ({
   rider:      one(users, { fields: [orders.riderId],    references: [users.id], relationName: "riderDeliveries" }),
   waiter:     one(users, { fields: [orders.waiterId],   references: [users.id], relationName: "waiterOrders" }),
   table:      one(restaurantTables, { fields: [orders.tableId], references: [restaurantTables.id] }),
+  tableSession: one(restaurantTableSessions, { fields: [orders.tableSessionId], references: [restaurantTableSessions.id] }),
   items:      many(orderItems),
 }));
 
@@ -1256,6 +1278,15 @@ export const restaurantTableCategoriesRelations = relations(restaurantTableCateg
 
 export const restaurantTablesRelations = relations(restaurantTables, ({ one, many }) => ({
   category: one(restaurantTableCategories, { fields: [restaurantTables.categoryId], references: [restaurantTableCategories.id] }),
+  orders: many(orders),
+  sessions: many(restaurantTableSessions),
+}));
+
+export const restaurantTableSessionsRelations = relations(restaurantTableSessions, ({ one, many }) => ({
+  restaurant: one(restaurants, { fields: [restaurantTableSessions.restaurantId], references: [restaurants.id] }),
+  table: one(restaurantTables, { fields: [restaurantTableSessions.tableId], references: [restaurantTables.id] }),
+  openedByUser: one(users, { fields: [restaurantTableSessions.openedBy], references: [users.id], relationName: "tableSessionOpeners" }),
+  closedByUser: one(users, { fields: [restaurantTableSessions.closedBy], references: [users.id], relationName: "tableSessionClosers" }),
   orders: many(orders),
 }));
 

@@ -151,12 +151,11 @@ interface KitchenPrintItem {
 
 interface KitchenPrintOrder {
   id: string;
+  batchNumber?: number;
   orderType: string;
   createdAt: Date | null;
-  customerName?: string | null;
   tableNumber?: string | null;
   tableCategoryName?: string | null;
-  deliveryNotes?: string | null;
   items: KitchenPrintItem[];
 }
 
@@ -172,10 +171,13 @@ function selectedAddOnNames(value: unknown): string[] {
 }
 
 export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
-  const isUpdated = order.items.some((item) => (item.roundNumber ?? 1) > 1);
+  const latestRound = Math.max(1, ...order.items.map((item) => item.roundNumber ?? 1));
+  const tokenSequence = Math.max(order.batchNumber ?? 1, latestRound);
+  const tokenItems = order.items.filter((item) => (item.roundNumber ?? 1) === latestRound);
+  const isUpdated = tokenSequence > 1;
   const isDineIn = order.orderType === "dine_in" || order.orderType === "dine-in";
 
-  const itemsHtml = order.items.map((item) => {
+  const itemsHtml = tokenItems.map((item) => {
     const addOns = selectedAddOnNames(item.selectedAddOns);
     const isDeal = item.itemName.includes("[DEAL]");
     const dealName = isDeal ? item.itemName.replace(/^\[DEAL\]\s*/, "") : null;
@@ -211,21 +213,19 @@ export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
 
   const orderTypeTitle = escapeHtml(order.orderType.replace(/_/g, " ").toUpperCase());
   const dateStr = order.createdAt ? format(new Date(order.createdAt), "MM/dd/yyyy hh:mm a") : "N/A";
-  const customerLine = `<div style="display:flex;"><span style="width:85px;">Customer</span><span style="text-transform:capitalize;font-weight:bold;">: ${escapeHtml(order.customerName || "Walk-in")}</span></div>`;
   const tableLine = isDineIn ? `<div style="display:flex;"><span style="width:85px;">Table No.</span><span style="font-weight:bold;">: ${escapeHtml(order.tableNumber || "N/A")} ${order.tableCategoryName ? `(${escapeHtml(order.tableCategoryName.toUpperCase())})` : ""}</span></div>` : "";
-  const totalQty = order.items.reduce((sum, item) => sum + (item.quantity || 1), 0);
+  const totalQty = tokenItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
 
   const html = `<!DOCTYPE html><html><head><title>KOT ${order.id}</title><style>@page{margin:0;size:80mm 297mm} *{box-sizing:border-box;margin:0;padding:0}</style></head><body style="margin:0;padding:0;">
     <div style="width:80mm;margin:0;padding:8px;color:#000;background-color:#fff;font-family:'Courier New',Courier,monospace;font-size:14px;line-height:1.2;">
-      <div style="text-align:center;font-weight:900;font-size:24px;text-transform:uppercase;letter-spacing:2px;margin-bottom:8px;">KOT</div>
+      <div style="text-align:center;font-weight:900;font-size:24px;text-transform:uppercase;letter-spacing:2px;margin-bottom:8px;">${isUpdated ? `ADD-ON #${tokenSequence}` : "KITCHEN TOKEN"}</div>
       <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:4px;font-size:13px;">
         <div style="display:flex;flex-direction:column;"><span style="font-weight:bold;font-size:16px;">#${escapeHtml(order.id.toUpperCase())}</span></div>
         <span>${dateStr}</span>
       </div>
       <div style="border-bottom:1px solid #000;margin-bottom:6px;"></div>
-      <div style="text-align:center;font-size:20px;font-weight:900;margin-bottom:8px;text-transform:uppercase;">${orderTypeTitle} ${isUpdated ? "(Recall)" : ""}</div>
-      <div style="font-size:13px;margin-bottom:8px;line-height:1.5;">${customerLine}${tableLine}</div>
-      ${order.deliveryNotes ? `<div style="font-size:18px;font-weight:900;margin-bottom:8px;text-transform:uppercase;">${escapeHtml(order.deliveryNotes)}</div>` : ""}
+      <div style="text-align:center;font-size:20px;font-weight:900;margin-bottom:8px;text-transform:uppercase;">${orderTypeTitle}</div>
+      <div style="font-size:13px;margin-bottom:8px;line-height:1.5;">${tableLine}</div>
       <div style="display:flex;justify-content:space-between;background-color:#ddd;color:#000;padding:6px 4px;font-size:14px;font-weight:bold;margin-bottom:6px;-webkit-print-color-adjust:exact;border-top:1px solid #000;border-bottom:1px solid #000;">
         <div style="width:40px;text-align:left;">Qty</div>
         <div style="flex:1;padding-left:8px;">Product</div>

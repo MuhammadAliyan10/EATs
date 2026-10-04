@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders } from "@/database/schema";
+import { orderStatusHistory, orders } from "@/database/schema";
 import { requireRider } from "@/lib/auth/session";
 import { eq, and, desc, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -42,14 +42,20 @@ export async function markOrderDelivered(orderId: string, paymentMethod: string)
       const [order] = await tx.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1).for("update");
       if (!order) throw new Error("Order not found");
       if (session.role === "rider" && order.riderId !== session.id) throw new Error("UNAUTHORIZED: You are not assigned to this order.");
-      if (!["ready_for_pickup", "out_for_delivery"].includes(order.status)) throw new Error("This order is not ready to be marked delivered.");
+      // A delivery is not complete until staff has dispatched it. Never let
+      // the rider app skip READY → OUT_FOR_DELIVERY in one mutation.
+      if (order.orderType !== "delivery" || order.status !== "out_for_delivery") {
+        throw new Error("Dispatch this delivery from the order board before marking it delivered.");
+      }
       const isCash = selectedMethod === "COD" || selectedMethod === "Cash";
       const alreadySettled = order.paymentStatus === "paid" || order.paymentStatus === "refunded";
-      await tx.update(orders).set({
+      const [updated] = await tx.update(orders).set({
         status: "delivered", paymentMethod: alreadySettled ? order.paymentMethod : selectedMethod,
         paymentStatus: alreadySettled ? order.paymentStatus : isCash ? "collected_by_rider" : order.paymentStatus,
         updatedAt: new Date(), orderVersion: sql<number>`${orders.orderVersion} + 1`,
-      }).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!), eq(orders.orderVersion, order.orderVersion)));
+      }).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!), eq(orders.orderVersion, order.orderVersion))).returning({ id: orders.id });
+      if (!updated) throw new Error("This delivery was updated on another device. Refresh and try again.");
+      await tx.insert(orderStatusHistory).values({ orderId, fromStatus: order.status, toStatus: "delivered", source: "system", changedBy: session.id });
     });
 
     revalidatePath("/rider");

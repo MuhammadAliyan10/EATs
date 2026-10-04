@@ -58,6 +58,7 @@ const manualOrderSchema = z.object({
   deliveryNotes: z.string().trim().max(1000).optional(),
   tableNumber: z.string().trim().max(20).optional(),
   tableId: z.string().uuid().optional(),
+  tableSessionId: z.string().uuid().optional(),
   waiterId: z.string().uuid().optional().nullable(),
   deliveryFee: z.number().int().min(0).max(10_000_000).default(0),
   discountAmount: z.number().int().min(0).max(10_000_000).default(0),
@@ -93,9 +94,6 @@ const manualOrderSchema = z.object({
     }
     if (!data.tableId || data.tableId.trim() === "") {
       ctx.addIssue({ path: ["tableId"], message: "Table is required for Dine-In orders", code: z.ZodIssueCode.custom });
-    }
-    if (!data.customerName || data.customerName.trim() === "") {
-      ctx.addIssue({ path: ["customerName"], message: "Customer Name is required for Dine-In orders", code: z.ZodIssueCode.custom });
     }
   }
   if (data.orderType === "delivery") {
@@ -149,6 +147,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       deliveryAddress: "",
       tableNumber: "",
       tableId: "",
+      tableSessionId: "",
       waiterId: "",
       deliveryFee: 50,
       discountAmount: 0,
@@ -165,6 +164,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
 
   const orderType = useWatch({ control: form.control, name: "orderType" });
   const tableId = useWatch({ control: form.control, name: "tableId" });
+  const tableSessionId = useWatch({ control: form.control, name: "tableSessionId" });
   const waiterId = useWatch({ control: form.control, name: "waiterId" });
   const customerName = useWatch({ control: form.control, name: "customerName" });
   const customerPhone = useWatch({ control: form.control, name: "customerPhone" });
@@ -288,6 +288,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         customerPhone: formattedPhone,
         deliveryAddress: existingOrder.deliveryAddress || "",
         tableId: existingOrder.tableId || "",
+        tableSessionId: "",
         tableNumber: existingOrder.tableNumber || "",
         waiterId: existingOrder.waiterId || "",
         deliveryFee: existingOrder.deliveryFee ?? 50,
@@ -302,6 +303,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         customerName: "",
         customerPhone: "",
         tableId: defaultTableId || "",
+        tableSessionId: "",
         tableNumber: defaultTableNumber || "",
         waiterId: "",
         deliveryAddress: "",
@@ -400,7 +402,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
     if (orderType === "dine_in") {
       const table = tablesData?.find(candidate => candidate.id === tableId);
       const waiter = staffWaiters?.find(candidate => candidate.id === waiterId);
-      return !isTablesLoading && !isTablesError && !!table && !table.isOccupied && !isWaitersLoading && !isWaitersError && !!waiter && (customerName?.trim() || "") !== "";
+      return !isTablesLoading && !isTablesError && !!table && (!table.isOccupied || tableSessionId === table.activeSessionId) && !isWaitersLoading && !isWaitersError && !!waiter;
     }
     const isValidPhone = !!customerPhone && isValidPakistaniMobile(customerPhone);
     if (orderType === "delivery") {
@@ -410,7 +412,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       return (customerName?.trim() || "") !== "" && isValidPhone;
     }
     return false;
-  }, [existingOrder, orderType, tableId, waiterId, customerName, customerPhone, deliveryAddress, tablesData, staffWaiters, isTablesLoading, isTablesError, isWaitersLoading, isWaitersError]);
+  }, [existingOrder, orderType, tableId, tableSessionId, waiterId, customerName, customerPhone, deliveryAddress, tablesData, staffWaiters, isTablesLoading, isTablesError, isWaitersLoading, isWaitersError]);
 
   const handleTableChange = (selectedId: string) => {
     if (!selectedId) {
@@ -419,14 +421,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
       return;
     }
     const table = tablesData?.find(t => t.id === selectedId);
-    if (table?.isOccupied && !existingOrder) {
-      toast.error("That table already has an active order. Choose a free table.");
-      form.setValue("tableId", "");
-      form.setValue("tableNumber", "");
-    } else {
-      form.setValue("tableId", selectedId);
-      form.setValue("tableNumber", table?.name || "");
-    }
+    form.setValue("tableId", selectedId);
+    form.setValue("tableNumber", table?.name || "");
+    form.setValue("tableSessionId", table?.activeSessionId || "");
   };
 
   // Handlers
@@ -897,8 +894,8 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                           onValueChange={handleTableChange} 
                           disabled={!!existingOrder}
                         >
-                          <SelectTrigger className="h-10 w-full bg-background shadow-none" disabled={!!existingOrder || isTablesLoading || isTablesError || !tablesData?.some(table => !table.isOccupied)}>
-                            <SelectValue placeholder={isTablesLoading ? "Loading tables…" : isTablesError ? "Tables unavailable" : "Select a free table"} />
+                          <SelectTrigger className="h-10 w-full bg-background shadow-none" disabled={!!existingOrder || isTablesLoading || isTablesError || !tablesData?.length}>
+                            <SelectValue placeholder={isTablesLoading ? "Loading tables…" : isTablesError ? "Tables unavailable" : "Select a table"} />
                           </SelectTrigger>
                           <SelectContent>
                             {tablesData?.length ? (() => {
@@ -913,9 +910,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                                 .map(([categoryId, group]) => (
                                   <SelectGroup key={categoryId}>
                                     <SelectLabel className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">{group.name}</SelectLabel>
-                                    {group.tables.filter(table => !table.isOccupied).map((table) => (
+                                    {group.tables.map((table) => (
                                       <SelectItem key={table.id} value={table.id}>
-                                        {table.name}
+                                        {table.isOccupied ? `${table.name} · Add another order to open session` : table.name}
                                       </SelectItem>
                                     ))}
                                   </SelectGroup>
@@ -926,7 +923,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                         {isTablesLoading && <Skeleton className="h-4 w-32" />}
                         {isTablesError && <div className="flex items-center justify-between text-xs text-destructive"><span>Couldn’t load tables.</span><Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => void retryTables()}>Retry</Button></div>}
                         {!isTablesLoading && !isTablesError && tablesData?.length === 0 && <p className="text-xs text-muted-foreground">No active tables. Add a table in Table Management.</p>}
-                        {!isTablesLoading && !isTablesError && tablesData?.length && !tablesData.some(table => !table.isOccupied) ? <p className="text-xs text-muted-foreground">All tables are occupied. Choose another order type or free a table.</p> : null}
+                        {tableSessionId && <p className="text-xs text-muted-foreground">This creates a separate order batch for the open table session. Existing kitchen items stay unchanged.</p>}
                       </div>
                       <div className="space-y-1.5">
                         <Label>Waiter <span className="text-destructive">*</span></Label>

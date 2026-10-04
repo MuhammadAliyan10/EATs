@@ -575,6 +575,20 @@
       "when": 1791116150373,
       "tag": "0081_lively_mandrill",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1791130139474,
+      "tag": "0082_unique_leper_queen",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1791130334861,
+      "tag": "0083_marvelous_bishop",
+      "breakpoints": true
     }
   ]
 }

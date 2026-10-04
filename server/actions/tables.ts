@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { restaurantTables, restaurantTableCategories, orders, restaurants } from "@/database/schema";
+import { restaurantTables, restaurantTableCategories, restaurantTableSessions, orders, restaurants } from "@/database/schema";
 import { eq, inArray, and, sql, notInArray, or, isNull } from "drizzle-orm";
 import { requireAdmin, requireManagerPermission, getSession } from "@/lib/auth/session";
 import { writeActivityLog } from "@/server/services/activity";
@@ -19,6 +19,7 @@ export type TableStatus = {
   categoryName: string;
   isOccupied: boolean;
   activeOrderCount: number;
+  activeSessionId: string | null;
 };
 
 export type RestaurantTableCategory = { id: string; name: string; tableCount: number };
@@ -32,7 +33,7 @@ const tableInputSchema = z.object({
 
 const tableCategorySchema = z.string().trim().min(1).max(40);
 
-const activeDineInStatuses = ["pending", "approved", "preparing", "ready_for_pickup", "delayed", "out_for_delivery"] as const;
+const activeDineInStatuses = ["pending", "approved", "preparing", "ready_for_pickup", "delayed"] as const;
 
 async function requireRestaurantAdmin() {
   const session = await requireAdmin();
@@ -131,6 +132,10 @@ export async function deleteRestaurantTableCategory(categoryId: string) {
         eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.categoryId, categoryId),
       )).for("update");
       for (const table of categoryTables) {
+        const [openSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
+          eq(restaurantTableSessions.restaurantId, session.restaurantId), eq(restaurantTableSessions.tableId, table.id), eq(restaurantTableSessions.isOpen, true),
+        )).limit(1);
+        if (openSession) throw new Error(`Close the open dine-in session at ${table.name} before deleting this place.`);
         const active = await tx.select({ id: orders.id }).from(orders).where(and(
           eq(orders.restaurantId, session.restaurantId), eq(orders.orderType, "dine_in"),
           inArray(orders.status, [...activeDineInStatuses]),
@@ -164,6 +169,10 @@ export async function deleteRestaurantTable(tableId: string) {
         eq(restaurantTables.id, tableId), eq(restaurantTables.restaurantId, session.restaurantId),
       )).for("update");
       if (!table) throw new Error("Table not found.");
+      const [openSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
+        eq(restaurantTableSessions.restaurantId, session.restaurantId), eq(restaurantTableSessions.tableId, tableId), eq(restaurantTableSessions.isOpen, true),
+      )).limit(1);
+      if (openSession) throw new Error("Close the open dine-in session before deleting this table.");
       const [active] = await tx.select({ id: orders.id }).from(orders).where(and(
         eq(orders.restaurantId, session.restaurantId), eq(orders.orderType, "dine_in"),
         inArray(orders.status, [...activeDineInStatuses]),
@@ -187,7 +196,7 @@ export async function getRestaurantTables() {
   try {
     const session = await requireRestaurantAdmin();
     await ensureGeneralCategory(session.restaurantId);
-    const [tables, activeOrders] = await Promise.all([
+    const [tables, activeOrders, openSessions] = await Promise.all([
       db.select({
         id: restaurantTables.id,
         name: restaurantTables.name,
@@ -203,6 +212,11 @@ export async function getRestaurantTables() {
         eq(orders.orderType, "dine_in"),
         inArray(orders.status, [...activeDineInStatuses]),
       )),
+      db.select({ id: restaurantTableSessions.id, tableId: restaurantTableSessions.tableId })
+        .from(restaurantTableSessions).where(and(
+          eq(restaurantTableSessions.restaurantId, session.restaurantId),
+          eq(restaurantTableSessions.isOpen, true),
+        )),
     ]);
     const activeOrderCountByTable = new Map<string, number>();
     const tableNameToId = new Map(tables.map((table) => [table.name, table.id]));
@@ -215,6 +229,8 @@ export async function getRestaurantTables() {
       success: true as const,
       data: tables.map((table) => ({
         ...table,
+        activeSessionId: openSessions.find((openSession) => openSession.tableId === table.id)?.id ?? null,
+        isOccupied: openSessions.some((openSession) => openSession.tableId === table.id),
         activeOrderCount: activeOrderCountByTable.get(table.id) ?? 0,
       })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })),
       categories: (await db.select({ id: restaurantTableCategories.id, name: restaurantTableCategories.name })
@@ -265,6 +281,12 @@ export async function saveRestaurantTable(input: unknown, tableId?: string) {
           eq(restaurantTables.id, tableId), eq(restaurantTables.restaurantId, session.restaurantId),
         )).for("update");
         if (!existing) throw new Error("Table not found.");
+        const [openSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
+          eq(restaurantTableSessions.restaurantId, session.restaurantId), eq(restaurantTableSessions.tableId, tableId), eq(restaurantTableSessions.isOpen, true),
+        )).limit(1);
+        if (openSession && (existing.name !== values.name || existing.capacity !== values.capacity || existing.categoryId !== values.categoryId || !values.isActive)) {
+          throw new Error("Close the open dine-in session before changing or disabling this table.");
+        }
         const activeOrders = await tx.select({ id: orders.id }).from(orders).where(and(
           eq(orders.restaurantId, session.restaurantId),
           eq(orders.orderType, "dine_in"),
@@ -361,25 +383,27 @@ export async function getTablesWithStatus(): Promise<{ success: boolean; data?: 
       isActive: restaurantTables.isActive,
       categoryId: restaurantTables.categoryId,
       categoryName: restaurantTableCategories.name,
-      activeOrderCount: sql<number>`count(distinct ${orders.id})::int`,
+      activeSessionId: restaurantTableSessions.id,
+      activeOrderCount: sql<number>`count(distinct ${orders.id}) filter (where ${orders.status} in ('pending','approved','preparing','ready_for_pickup','delayed'))::int`,
     }).from(restaurantTables)
       .innerJoin(restaurantTableCategories, eq(restaurantTables.categoryId, restaurantTableCategories.id))
+      .leftJoin(restaurantTableSessions, and(
+        eq(restaurantTableSessions.tableId, restaurantTables.id),
+        eq(restaurantTableSessions.restaurantId, session.restaurantId),
+        eq(restaurantTableSessions.isOpen, true),
+      ))
       .leftJoin(orders, and(
         eq(orders.restaurantId, session.restaurantId),
-        eq(orders.orderType, "dine_in"),
-        inArray(orders.status, [...activeDineInStatuses]),
-        or(
-          eq(orders.tableId, restaurantTables.id),
-          and(isNull(orders.tableId), eq(orders.tableNumber, restaurantTables.name)),
-        ),
+        eq(orders.tableSessionId, restaurantTableSessions.id),
       ))
       .where(and(eq(restaurantTables.restaurantId, session.restaurantId), eq(restaurantTables.isActive, true)))
-      .groupBy(restaurantTables.id, restaurantTables.name, restaurantTables.capacity, restaurantTables.isActive, restaurantTables.categoryId, restaurantTableCategories.name);
+      .groupBy(restaurantTables.id, restaurantTables.name, restaurantTables.capacity, restaurantTables.isActive, restaurantTables.categoryId, restaurantTableCategories.name, restaurantTableSessions.id);
 
-    const normalizedTableStatuses: TableStatus[] = tableStatuses.map(({ activeOrderCount, ...table }) => ({
+    const normalizedTableStatuses: TableStatus[] = tableStatuses.map(({ activeOrderCount, activeSessionId, ...table }) => ({
       ...table,
+      activeSessionId,
       activeOrderCount: Number(activeOrderCount),
-      isOccupied: Number(activeOrderCount) > 0,
+      isOccupied: activeSessionId !== null,
     }));
 
     // Sort by name
@@ -399,12 +423,44 @@ export async function getTablesWithStatus(): Promise<{ success: boolean; data?: 
   }
 }
 
+export async function closeDineInTableSession(sessionId: string) {
+  const actor = await requireManagerPermission("orders", "update");
+  if (!actor.restaurantId || !z.string().uuid().safeParse(sessionId).success) return { success: false as const, error: "Invalid table session." };
+  try {
+    const closed = await db.transaction(async (tx) => {
+      const [tableSession] = await tx.select().from(restaurantTableSessions).where(and(
+        eq(restaurantTableSessions.id, sessionId),
+        eq(restaurantTableSessions.restaurantId, actor.restaurantId!),
+        eq(restaurantTableSessions.isOpen, true),
+      )).for("update");
+      if (!tableSession) throw new Error("This table session is already closed or no longer exists.");
+      const [unfinished] = await tx.select({ id: orders.id }).from(orders).where(and(
+        eq(orders.restaurantId, actor.restaurantId!),
+        eq(orders.tableSessionId, tableSession.id),
+        inArray(orders.status, [...activeDineInStatuses]),
+      )).limit(1);
+      if (unfinished) throw new Error("Complete or cancel every order in this session before closing the table.");
+      const [row] = await tx.update(restaurantTableSessions).set({ isOpen: false, closedAt: new Date(), closedBy: actor.id })
+        .where(and(eq(restaurantTableSessions.id, tableSession.id), eq(restaurantTableSessions.isOpen, true)))
+        .returning({ id: restaurantTableSessions.id, tableId: restaurantTableSessions.tableId });
+      if (!row) throw new Error("The table session changed. Refresh and try again.");
+      return row;
+    });
+    await writeActivityLog("Dine-in Table Session Closed", "restaurant_table_session", closed.id, { tableId: closed.tableId });
+    revalidatePath("/admin/tables"); revalidatePath("/admin/orders");
+    return { success: true as const };
+  } catch (error) {
+    return { success: false as const, error: error instanceof Error ? error.message : "Could not close this table session." };
+  }
+}
+
 export async function transferTable(orderId: string, currentVersion: number, newTableId: string): Promise<{ success: boolean; error?: string }> {
   try {
     const session = await requireManagerPermission("orders", "update");
     if (!session.restaurantId) throw new Error("No restaurant context");
     if (!Number.isInteger(currentVersion) || currentVersion < 1) throw new Error("Invalid order version");
     let destinationTableName = "";
+    let transferredSessionId: string | null = null;
 
     await db.transaction(async (tx) => {
       const [table] = await tx.select().from(restaurantTables)
@@ -435,22 +491,53 @@ export async function transferTable(orderId: string, currentVersion: number, new
       }
 
       const occupied = await tx.select({ id: orders.id }).from(orders)
-        .where(and(eq(orders.restaurantId, session.restaurantId), or(
+        .where(and(eq(orders.restaurantId, session.restaurantId), eq(orders.orderType, "dine_in"), or(
           eq(orders.tableId, newTableId),
           and(isNull(orders.tableId), eq(orders.tableNumber, table.name)),
         ), notInArray(orders.status, ["delivered", "cancelled", "rejected"])))
         .limit(1);
       if (occupied.length && order.tableId !== newTableId) throw new Error("That table is already occupied.");
 
-      const updated = await tx.update(orders).set({
-        tableId: newTableId,
-        tableNumber: table.name,
-        updatedAt: new Date(),
-        orderVersion: sql<number>`${orders.orderVersion} + 1`,
-      }).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId), eq(orders.orderVersion, currentVersion))).returning({ id: orders.id });
-      if (!updated.length) throw new Error("CONCURRENCY_CONFLICT: This order changed. Refresh and try again.");
+      const [occupiedSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
+        eq(restaurantTableSessions.restaurantId, session.restaurantId),
+        eq(restaurantTableSessions.tableId, newTableId),
+        eq(restaurantTableSessions.isOpen, true),
+      )).limit(1);
+      if (occupiedSession && occupiedSession.id !== order.tableSessionId) throw new Error("That table already has an open dine-in session.");
+
+      if (order.tableSessionId) {
+        const [tableSession] = await tx.select({ id: restaurantTableSessions.id, tableId: restaurantTableSessions.tableId })
+          .from(restaurantTableSessions).where(and(
+            eq(restaurantTableSessions.id, order.tableSessionId),
+            eq(restaurantTableSessions.restaurantId, session.restaurantId),
+            eq(restaurantTableSessions.isOpen, true),
+          )).for("update");
+        if (!tableSession) throw new Error("This order's dine-in session is closed. Refresh and try again.");
+        if (tableSession.tableId !== newTableId) {
+          await tx.update(restaurantTableSessions).set({ tableId: newTableId }).where(and(
+            eq(restaurantTableSessions.id, tableSession.id), eq(restaurantTableSessions.isOpen, true),
+          ));
+          await tx.update(orders).set({
+            tableId: newTableId,
+            tableNumber: table.name,
+            updatedAt: new Date(),
+            orderVersion: sql<number>`${orders.orderVersion} + 1`,
+          }).where(and(eq(orders.restaurantId, session.restaurantId), eq(orders.tableSessionId, tableSession.id)));
+        }
+        transferredSessionId = tableSession.id;
+      } else {
+        const updated = await tx.update(orders).set({
+          tableId: newTableId,
+          tableNumber: table.name,
+          updatedAt: new Date(),
+          orderVersion: sql<number>`${orders.orderVersion} + 1`,
+        }).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId), eq(orders.orderVersion, currentVersion))).returning({ id: orders.id });
+        if (!updated.length) throw new Error("CONCURRENCY_CONFLICT: This order changed. Refresh and try again.");
+      }
     });
-    await writeActivityLog("Dine-in Table Transferred", "order", orderId, { newTableId, newTableName: destinationTableName });
+    await writeActivityLog(transferredSessionId ? "Dine-in Table Session Transferred" : "Dine-in Table Transferred", transferredSessionId ? "restaurant_table_session" : "order", transferredSessionId ?? orderId, { newTableId, newTableName: destinationTableName });
+    revalidatePath("/admin/tables");
+    revalidatePath("/admin/orders");
     return { success: true };
   } catch (error: unknown) {
     console.error("Failed to transfer table:", error);

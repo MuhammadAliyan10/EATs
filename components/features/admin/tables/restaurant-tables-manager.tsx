@@ -2,9 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, MapPin, Pencil, Plus, QrCode, RotateCcw, Search, Trash2 } from "lucide-react";
+import { DoorOpen, Loader2, MapPin, Pencil, Plus, QrCode, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { createRestaurantTableCategory, deleteRestaurantTable, deleteRestaurantTableCategory, getOrCreateTableQrLink, regenerateTableQrLink, saveRestaurantTable, updateRestaurantTableCategory } from "@/server/actions/tables";
+import { closeDineInTableSession, createRestaurantTableCategory, deleteRestaurantTable, deleteRestaurantTableCategory, getOrCreateTableQrLink, regenerateTableQrLink, saveRestaurantTable, updateRestaurantTableCategory } from "@/server/actions/tables";
 import type { RestaurantTableCategory, getRestaurantTables } from "@/server/actions/tables";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-type RestaurantTable = Pick<Extract<Awaited<ReturnType<typeof getRestaurantTables>>, { success: true }>['data'][number], "id" | "name" | "capacity" | "isActive" | "categoryId" | "categoryName" | "activeOrderCount">;
+type RestaurantTable = Pick<Extract<Awaited<ReturnType<typeof getRestaurantTables>>, { success: true }>['data'][number], "id" | "name" | "capacity" | "isActive" | "categoryId" | "categoryName" | "activeOrderCount" | "activeSessionId" | "isOccupied">;
 type TableForm = { name: string; capacity: string; categoryId: string; isActive: boolean };
 const emptyForm: TableForm = { name: "", capacity: "4", categoryId: "", isActive: true };
 
@@ -44,6 +44,7 @@ export function RestaurantTablesManager({
   const [tablePageSize, setTablePageSize] = useState(10);
   const [deleteTarget, setDeleteTarget] = useState<{ type: "table"; table: RestaurantTable } | { type: "place"; category: RestaurantTableCategory } | null>(null);
   const [qrRegenerationTarget, setQrRegenerationTarget] = useState<RestaurantTable | null>(null);
+  const [sessionCloseTarget, setSessionCloseTarget] = useState<RestaurantTable | null>(null);
   const [pending, startTransition] = useTransition();
   const defaultCategory = categories.find((category) => category.name.toLowerCase() === "general");
   const filteredTables = tables.filter((table) => `${table.name} ${table.categoryName} ${table.isActive ? "active" : "inactive"}`.toLowerCase().includes(tableSearch.trim().toLowerCase()));
@@ -112,7 +113,12 @@ export function RestaurantTablesManager({
     toast.success(editing ? "Table updated." : "Table added.");
     const categoryName = categories.find((category) => category.id === form.categoryId)?.name ?? "General";
     setTables((current) => {
-      const next: RestaurantTable = { id: result.tableId, ...form, capacity, categoryName, activeOrderCount: editing?.activeOrderCount ?? 0 };
+      const next: RestaurantTable = {
+        id: result.tableId, ...form, capacity, categoryName,
+        activeOrderCount: editing?.activeOrderCount ?? 0,
+        activeSessionId: editing?.activeSessionId ?? null,
+        isOccupied: editing?.isOccupied ?? false,
+      };
       return editing ? current.map((table) => table.id === editing.id ? next : table).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })) : [...current, next].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
     });
     setCategories((current) => current.map((category) => ({
@@ -137,6 +143,18 @@ export function RestaurantTablesManager({
     }
   });
 
+  const closeSession = () => startTransition(async () => {
+    if (!sessionCloseTarget?.activeSessionId) return;
+    const result = await closeDineInTableSession(sessionCloseTarget.activeSessionId);
+    if (!result.success) { toast.error(result.error); return; }
+    setTables((current) => current.map((table) => table.id === sessionCloseTarget.id
+      ? { ...table, activeSessionId: null, isOccupied: false, activeOrderCount: 0 }
+      : table));
+    toast.success(`${sessionCloseTarget.name} is available for a new dine-in session.`);
+    setSessionCloseTarget(null);
+    router.refresh();
+  });
+
   return (
     <div className="space-y-4">
       {initialError && <div role="alert" className="border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">{initialError}</div>}
@@ -157,11 +175,11 @@ export function RestaurantTablesManager({
                   <TableHeader><TableRow><TableHead className="w-[38%] min-w-[200px]">Table name</TableHead><TableHead className="w-[22%]">Place</TableHead><TableHead className="w-[12%]">Seats</TableHead><TableHead className="w-[14%]">Status</TableHead><TableHead className="w-[14%] text-right">Actions</TableHead></TableRow></TableHeader>
                   <TableBody>
                     {visibleTables.map((table) => <TableRow key={table.id}>
-                      <TableCell className="font-medium">{table.name}{table.activeOrderCount > 0 && <span className="ml-2 text-xs text-amber-700 dark:text-amber-400">{table.activeOrderCount} active</span>}</TableCell>
+                      <TableCell className="font-medium">{table.name}{table.isOccupied && <span className="ml-2 text-xs text-amber-700 dark:text-amber-400">Open session{table.activeOrderCount > 0 ? ` · ${table.activeOrderCount} active orders` : ""}</span>}</TableCell>
                       <TableCell><Badge variant="outline" className={placeBadgeColors[categories.findIndex((category) => category.id === table.categoryId) % placeBadgeColors.length]}>{table.categoryName}</Badge></TableCell>
                       <TableCell>{table.capacity}</TableCell>
                       <TableCell><Badge variant={table.isActive ? "default" : "secondary"}>{table.isActive ? "Active" : "Inactive"}</Badge></TableCell>
-                      <TableCell className="text-right"><div className="flex justify-end gap-2"><Button type="button" variant="outline" size="icon" aria-label={`Copy ${table.name} QR link`} title="Copy QR link" disabled={!table.isActive || pending} onClick={() => copyQrLink(table)}><QrCode className="h-4 w-4" /></Button><Button variant="outline" size="sm" onClick={() => openEdit(table)}>Manage</Button></div></TableCell>
+                      <TableCell className="text-right"><div className="flex justify-end gap-2">{table.activeSessionId && <Button type="button" variant="outline" size="sm" disabled={pending || table.activeOrderCount > 0} onClick={() => setSessionCloseTarget(table)} title={table.activeOrderCount ? "Complete or cancel session orders first" : "Close table session"}><DoorOpen className="mr-1.5 h-4 w-4" />Close session</Button>}<Button type="button" variant="outline" size="icon" aria-label={`Copy ${table.name} QR link`} title="Copy QR link" disabled={!table.isActive || pending} onClick={() => copyQrLink(table)}><QrCode className="h-4 w-4" /></Button><Button variant="outline" size="sm" onClick={() => openEdit(table)}>Manage</Button></div></TableCell>
                     </TableRow>)}
                     {filteredTables.length === 0 && <TableRow><TableCell colSpan={5} className="h-28 text-center text-sm text-muted-foreground">{tables.length === 0 ? "No tables yet. Add your first table to get started." : "No tables match your search."}</TableCell></TableRow>}
                   </TableBody>
@@ -243,6 +261,20 @@ export function RestaurantTablesManager({
             <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
             <AlertDialogAction disabled={pending || !qrRegenerationTarget} onClick={(event) => { event.preventDefault(); if (qrRegenerationTarget) copyQrLink(qrRegenerationTarget, true); }}>
               {pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Regenerate link
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={sessionCloseTarget !== null} onOpenChange={(value) => { if (!value && !pending) setSessionCloseTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close the session at {sessionCloseTarget?.name}?</AlertDialogTitle>
+            <AlertDialogDescription>Closing releases this table for new guests. All orders in this dine-in session must be completed or cancelled first. Order history remains linked to this session.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>Keep session open</AlertDialogCancel>
+            <AlertDialogAction disabled={pending || !sessionCloseTarget?.activeSessionId} onClick={(event) => { event.preventDefault(); closeSession(); }}>
+              {pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Close session
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
