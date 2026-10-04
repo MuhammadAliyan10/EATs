@@ -7,6 +7,8 @@ const base = z.object({
   eventId: z.string().uuid(),
   visitorId: z.string().uuid(),
   sessionId: z.string().uuid(),
+  /** Random customer-session namespace; server associates only after verifying the HttpOnly session. */
+  customerCacheId: z.string().uuid().optional(),
   citySlug: z.string().trim().min(1).max(120).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   source: analyticsSourceSchema.default("unknown"),
   campaignId: z.string().uuid().optional(),

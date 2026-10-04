@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { Bike, Clock3, CreditCard, MapPin, Phone, Store, Utensils, Star } from "lucide-react";
+import { Bike, Clock3, CreditCard, MapPin, Phone, Store, Utensils, Star, Check } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -48,20 +49,41 @@ function ServiceModes({ restaurant, compact = false }: { restaurant: PublicResta
 
 function HoursSection({ hours }: { hours: PublicRestaurant["businessHours"] }) {
   if (!hours?.enabled) return null;
-  return <details className="group rounded-lg border bg-card px-4 py-3">
-    <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-      <span className="flex items-center gap-2"><Clock3 className="size-4 text-muted-foreground" aria-hidden="true" />Business hours</span>
-      <span className="text-sm text-muted-foreground group-open:hidden">View week</span>
-      <span className="hidden text-sm text-muted-foreground group-open:inline">Hide</span>
+  return <div className="py-4 first:pt-0"><details className="group w-full">
+    <summary className="flex cursor-pointer list-none items-center justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+      <div className="flex items-center gap-3">
+        <Clock3 className="size-5 text-muted-foreground shrink-0" aria-hidden="true" />
+        <span className="font-medium text-foreground text-sm">Business hours</span>
+      </div>
+      <span className="text-xs font-semibold text-primary group-open:hidden">View week</span>
+      <span className="hidden text-xs font-semibold text-primary group-open:inline">Hide week</span>
     </summary>
-    <div className="mt-3 space-y-2 border-t pt-3 text-sm">
+    <div className="mt-4 ml-8 space-y-2.5 text-sm text-muted-foreground">
       {dayKeys.map((key, index) => {
         const day = hours.days[key];
-        return <div key={key} className="flex items-center justify-between gap-4"><span className="text-muted-foreground">{dayNames[index]}</span><span className="font-medium">{day.enabled ? `${day.opensAt} – ${day.closesAt}` : "Closed"}</span></div>;
+        return <div key={key} className="flex items-center justify-between gap-4"><span>{dayNames[index]}</span><span className="text-foreground">{day.enabled ? `${day.opensAt} – ${day.closesAt}` : "Closed"}</span></div>;
       })}
-      {hours.closedDates.length > 0 ? <p className="pt-1 text-xs text-muted-foreground">Holiday hours may vary.</p> : null}
+      {hours.closedDates.length > 0 ? <p className="pt-1 text-xs">Holiday hours may vary.</p> : null}
     </div>
-  </details>;
+  </details></div>;
+}
+
+function CopyPhoneButton({ phoneNumber, className }: { phoneNumber: string, className?: string }) {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = () => {
+    if (copied) return;
+    navigator.clipboard.writeText(phoneNumber).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+  return (
+    <button type="button" onClick={handleCopy} className={className || "flex w-full items-center gap-3 text-sm outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-ring group"}>
+      <Phone className="size-5 shrink-0 text-muted-foreground group-hover:text-primary transition-colors" aria-hidden="true" />
+      <span className="font-medium text-foreground">{phoneNumber}</span>
+      {copied ? <span className="ml-2 flex items-center text-xs font-semibold text-emerald-600"><Check className="size-3 mr-1" /> Copied!</span> : null}
+    </button>
+  );
 }
 
 export function RestaurantPresenceSections({ restaurant, data, canOrder }: { restaurant: PublicRestaurant; data: RestaurantPresenceData; canOrder: boolean }) {
@@ -97,41 +119,45 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
       {reviews.length > 0 ? <div className="space-y-2">{reviews.slice(0, 3).map((review, index) => <article key={`${review.createdAt}-${index}`} className="rounded-lg border bg-card px-4 py-3"><div className="flex items-center gap-1.5 text-sm font-semibold"><Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{review.rating}.0<span className="font-normal text-muted-foreground">· Verified diner</span></div><p className="mt-1 line-clamp-3 whitespace-pre-line text-sm leading-5 text-muted-foreground">{review.comment}</p></article>)}</div> : null}
     </section>
 
-    {description ? <section aria-labelledby="restaurant-about-heading" className="space-y-3">
+    {description ? <section aria-labelledby="restaurant-about-heading" className="space-y-1.5 pt-2">
       <div><h2 id="restaurant-about-heading" className="text-lg font-semibold tracking-tight">About {restaurant.restaurantName}</h2></div>
-      <p className="line-clamp-3 whitespace-pre-line break-words text-sm leading-6 text-muted-foreground">{description}</p>
-      {description.length > 220 ? <Drawer><DrawerTrigger asChild><Button variant="link" className="h-8 px-0 text-sm font-medium">Read more</Button></DrawerTrigger><DrawerContent className="max-h-[80svh] rounded-t-2xl px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]"><DrawerHeader className="px-0 text-left"><DrawerTitle>About {restaurant.restaurantName}</DrawerTitle><DrawerDescription>More about the restaurant</DrawerDescription></DrawerHeader><p className="overflow-y-auto whitespace-pre-line break-words pb-4 text-sm leading-6 text-muted-foreground">{description}</p></DrawerContent></Drawer> : null}
+      <p className="line-clamp-3 whitespace-pre-line break-words text-sm leading-snug text-muted-foreground">{description}</p>
+      {description.length > 220 ? <Drawer><DrawerTrigger asChild><Button variant="link" className="h-8 px-0 text-sm font-medium">Read more</Button></DrawerTrigger><DrawerContent className="max-h-[80svh] rounded-t-2xl px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]"><DrawerHeader className="px-0 text-left"><DrawerTitle>About {restaurant.restaurantName}</DrawerTitle><DrawerDescription>More about the restaurant</DrawerDescription></DrawerHeader><p className="overflow-y-auto whitespace-pre-line break-words pb-4 text-sm leading-snug text-muted-foreground">{description}</p></DrawerContent></Drawer> : null}
     </section> : null}
 
-    <section aria-labelledby="restaurant-information-heading" className="space-y-3">
+    <section aria-labelledby="restaurant-information-heading" className="space-y-4 pt-2">
       <div><h2 id="restaurant-information-heading" className="text-lg font-semibold tracking-tight">Restaurant information</h2></div>
-      <div className="space-y-3">
+      <div className="divide-y divide-border/60">
         <HoursSection hours={restaurant.businessHours} />
-        <div className="space-y-2 rounded-lg border bg-card px-4 py-3"><h3 className="text-sm font-medium">Service modes</h3><ServiceModes restaurant={restaurant} compact /></div>
-        {restaurant.acceptedPayments.length > 0 ? <div className="space-y-2 rounded-lg border bg-card px-4 py-3"><h3 className="flex items-center gap-2 text-sm font-medium"><CreditCard className="size-4 text-muted-foreground" aria-hidden="true" />Accepted payments</h3><div className="flex flex-wrap gap-2">{restaurant.acceptedPayments.map((method) => <Badge key={method} variant="outline" className="rounded-md">{method}</Badge>)}</div></div> : null}
-        {location ? <a href={mapsUrl(restaurant)} target="_blank" rel="noopener noreferrer" className="flex min-h-12 items-center gap-2 rounded-lg border bg-card px-4 py-3 text-sm outline-none hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring"><MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 break-words">{location}</span></a> : null}
-        {phone ? <a href={phone} className="flex min-h-12 items-center gap-2 rounded-lg border bg-card px-4 py-3 text-sm outline-none hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring"><Phone className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />{restaurant.phoneNumber}</a> : null}
+        
+        {restaurant.acceptedPayments.length > 0 ? (
+          <div className="flex items-start gap-3 py-4 text-sm">
+            <CreditCard className="size-5 mt-0.5 text-muted-foreground shrink-0" aria-hidden="true" />
+            <div className="flex flex-col gap-2 min-w-0">
+              <span className="font-medium text-foreground">Accepted payments</span>
+              <div className="flex flex-wrap gap-2">
+                {restaurant.acceptedPayments.map((method) => <Badge key={method} variant="secondary" className="rounded-md bg-muted/60 text-muted-foreground font-normal border-border/50">{method}</Badge>)}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {phone ? (
+          <div className="py-4">
+            <CopyPhoneButton phoneNumber={restaurant.phoneNumber!} />
+          </div>
+        ) : null}
       </div>
     </section>
 
-    {restaurant.ownerAdminName?.trim() || ownerPhone ? <section aria-labelledby="restaurant-owner-heading" className="space-y-3">
+    {restaurant.ownerAdminName?.trim() || ownerPhone ? <section aria-labelledby="restaurant-owner-heading" className="space-y-4 pt-2">
       <Separator />
       <div><h2 id="restaurant-owner-heading" className="text-lg font-semibold tracking-tight">Meet the owner</h2><p className="mt-0.5 text-sm text-muted-foreground">The people behind the restaurant</p></div>
-      <div className="rounded-lg border bg-card px-4 py-3">{restaurant.ownerAdminName?.trim() ? <p className="font-medium">{restaurant.ownerAdminName}</p> : null}{ownerPhone ? <a className="mt-1 inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline" href={ownerPhone}><Phone className="size-4" aria-hidden="true" />{restaurant.ownerAdminPhone}</a> : null}</div>
+      <div className="flex flex-col gap-1 text-sm">
+        {restaurant.ownerAdminName?.trim() ? <p className="font-medium text-foreground">{restaurant.ownerAdminName}</p> : null}
+        {ownerPhone ? <CopyPhoneButton phoneNumber={restaurant.ownerAdminPhone!} className="inline-flex w-fit items-center gap-2 text-muted-foreground hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /> : null}
+      </div>
     </section> : null}
   </>;
 }
 
-export function RestaurantStickyAction({ restaurant, canOrder }: { restaurant: PublicRestaurant; canOrder: boolean }) {
-  const directionsHref = mapsUrl(restaurant);
-  const phone = telHref(restaurant.phoneNumber);
-  const href = canOrder ? "#restaurant-menu-heading" : restaurant.location ? directionsHref : phone ?? "#restaurant-menu-heading";
-  const label = canOrder ? "Start order" : restaurant.location ? "Get directions" : phone ? "Call restaurant" : "Browse menu";
-  const brandColor = /^#[\da-f]{6}$/i.test(restaurant.themeColor) ? restaurant.themeColor : "#FF5733";
-  const isExternal = !canOrder && Boolean(restaurant.location);
-  return <div className="fixed inset-x-0 bottom-0 z-50 border-t bg-background/95 px-4 pt-2.5 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-[0_-8px_24px_-18px_rgba(15,23,42,0.35)] backdrop-blur supports-[backdrop-filter]:bg-background/90">
-    <Button asChild className="mx-auto h-12 w-full max-w-6xl font-semibold text-white hover:brightness-95" style={{ backgroundColor: brandColor }}>
-      <a href={href} {...(isExternal ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{isExternal ? <MapPin className="mr-2 size-4" aria-hidden="true" /> : phone && !canOrder && !restaurant.location ? <Phone className="mr-2 size-4" aria-hidden="true" /> : null}{label}</a>
-    </Button>
-  </div>;
-}

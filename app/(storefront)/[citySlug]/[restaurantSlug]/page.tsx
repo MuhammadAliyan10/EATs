@@ -9,7 +9,7 @@ import { RestaurantIdentity } from "@/components/storefront/restaurant/Restauran
 import { MenuNavigation } from "@/components/storefront/restaurant/MenuNavigation";
 import { getPublicMenuNavigation } from "@/lib/storefront/public-menu-navigation";
 import { FloatingBucket } from "@/components/storefront/bucket/FloatingBucket";
-import { RestaurantPresenceSections, RestaurantStickyAction } from "@/components/storefront/restaurant/RestaurantPresenceSections";
+import { RestaurantPresenceSections } from "@/components/storefront/restaurant/RestaurantPresenceSections";
 import { getPublicRestaurantPresence } from "@/lib/storefront/restaurant-presence";
 
 type RestaurantRouteProps = {
@@ -139,7 +139,7 @@ export default async function RestaurantMenuPage({
           }}
         />
       </div>
-      <RestaurantStickyAction restaurant={restaurantDetails} canOrder={canOrder} />
+
       {capabilities.storefrontMode === "commerce" ? <FloatingBucket liftOnRestaurantRoute /> : null}
     </div>
   );

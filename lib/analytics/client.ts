@@ -1,6 +1,6 @@
 import { normalizeSearchQuery, type AnalyticsClientEvent } from "@/lib/analytics/events";
 
-type SharedIdentity = Pick<AnalyticsClientEvent, "eventId" | "visitorId" | "sessionId" | "source" | "utmSource" | "utmMedium" | "utmCampaign">;
+type SharedIdentity = Pick<AnalyticsClientEvent, "eventId" | "visitorId" | "sessionId" | "customerCacheId" | "source" | "utmSource" | "utmMedium" | "utmCampaign">;
 type TrackInput = AnalyticsClientEvent extends infer Event
   ? Event extends AnalyticsClientEvent
     ? Omit<Event, keyof SharedIdentity>
@@ -33,6 +33,12 @@ let engagementTimer: ReturnType<typeof setInterval> | null = null;
 let fallbackIdentity: { visitorId: string; sessionId: string; lastActivity: number; source: AnalyticsClientEvent["source"] } | null = null;
 let consentOverride: boolean | null = null;
 const seenImpressions = new Set<string>();
+
+function customerCacheId(): string | undefined {
+  const value = document.cookie.split(";").map((cookie) => cookie.trim())
+    .find((cookie) => cookie.startsWith("eats_customer_cache="))?.slice("eats_customer_cache=".length);
+  return value && /^[\da-f-]{36}$/i.test(value) ? value : undefined;
+}
 
 export const requiresAnalyticsConsent = consentRequired;
 
@@ -134,13 +140,15 @@ function getIdentity() {
     else if (touch) sessionStorage.removeItem(CAMPAIGN_KEY);
   } catch { /* Ignore malformed campaign attribution. */ }
   fallbackIdentity = null;
-  return { visitorId, sessionId: sessionState.id, source: sessionState.source, ...(sessionState.utmSource ? { utmSource: sessionState.utmSource } : {}), ...(sessionState.utmMedium ? { utmMedium: sessionState.utmMedium } : {}), ...(sessionState.utmCampaign ? { utmCampaign: sessionState.utmCampaign } : {}), ...(campaignId ? { campaignId } : {}) };
+  const cacheId = customerCacheId();
+  return { visitorId, sessionId: sessionState.id, source: sessionState.source, ...(cacheId ? { customerCacheId: cacheId } : {}), ...(sessionState.utmSource ? { utmSource: sessionState.utmSource } : {}), ...(sessionState.utmMedium ? { utmMedium: sessionState.utmMedium } : {}), ...(sessionState.utmCampaign ? { utmCampaign: sessionState.utmCampaign } : {}), ...(campaignId ? { campaignId } : {}) };
   } catch {
     // Analytics must never break storefront use when browser storage is unavailable.
     const now = Date.now();
     if (!fallbackIdentity || now - fallbackIdentity.lastActivity >= SESSION_TIMEOUT_MS) fallbackIdentity = { visitorId: fallbackIdentity?.visitorId ?? uuid(), sessionId: uuid(), lastActivity: now, source: inferSource() };
     fallbackIdentity.lastActivity = now;
-    return { visitorId: fallbackIdentity.visitorId, sessionId: fallbackIdentity.sessionId, source: fallbackIdentity.source };
+    const cacheId = customerCacheId();
+    return { visitorId: fallbackIdentity.visitorId, sessionId: fallbackIdentity.sessionId, source: fallbackIdentity.source, ...(cacheId ? { customerCacheId: cacheId } : {}) };
   }
 }
 
