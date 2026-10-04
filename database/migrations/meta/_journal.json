@@ -540,6 +540,20 @@
       "when": 1791061141924,
       "tag": "0076_city_map_region",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1791092575471,
+      "tag": "0077_super_admin_subscription_billing",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1791095386266,
+      "tag": "0078_billing_setup_fee_once",
+      "breakpoints": true
     }
   ]
 }

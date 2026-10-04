@@ -1,0 +1,1 @@
+ALTER TABLE "restaurant_subscriptions" ADD COLUMN "setup_fee_applied" boolean DEFAULT false NOT NULL;

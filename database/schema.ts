@@ -7,6 +7,7 @@ import {
   text,
   boolean,
   timestamp,
+  date,
   pgEnum,
   jsonb,
   index,
@@ -1157,6 +1158,112 @@ export const financialEvents = pgTable("financial_events", {
   orderIdx: index("financial_events_tenant_order_idx").on(table.restaurantId, table.orderId),
   recordedIdx: index("financial_events_tenant_recorded_idx").on(table.restaurantId, table.recordedAt),
   amountCheck: check("financial_events_amount_positive", sql`amount > 0`),
+}));
+
+// -----------------------------------------------------------------------------
+// Super Admin subscription billing. This ledger is intentionally separate from
+// restaurant order financial events and tenant settlement balances.
+// -----------------------------------------------------------------------------
+export const billingSubscriptionStatusEnum = pgEnum("billing_subscription_status", ["trial", "active", "past_due", "cancelled"]);
+export const billingInvoiceStatusEnum = pgEnum("billing_invoice_status", ["draft", "pending", "partially_paid", "paid", "waived", "cancelled"]);
+export const billingPaymentMethodEnum = pgEnum("billing_payment_method", ["cash", "bank_transfer", "jazzcash", "easypaisa", "other"]);
+export const billingPaymentKindEnum = pgEnum("billing_payment_kind", ["payment", "reversal"]);
+
+export const billingPlans = pgTable("billing_plans", {
+  slug: varchar("slug", { length: 32 }).primaryKey(),
+  name: varchar("name", { length: 80 }).notNull(),
+  monthlyPrice: integer("monthly_price").default(0).notNull(),
+  setupFee: integer("setup_fee").default(0).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  priceCheck: check("billing_plans_prices_nonnegative", sql`${table.monthlyPrice} >= 0 AND ${table.setupFee} >= 0`),
+}));
+
+export const restaurantSubscriptions = pgTable("restaurant_subscriptions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "restrict" }).notNull().unique(),
+  planSlug: varchar("plan_slug", { length: 32 }).references(() => billingPlans.slug, { onUpdate: "cascade", onDelete: "restrict" }).notNull(),
+  status: billingSubscriptionStatusEnum("status").notNull(),
+  monthlyPriceOverride: integer("monthly_price_override"),
+  setupFeeOverride: integer("setup_fee_override"),
+  trialStartsAt: timestamp("trial_starts_at", { withTimezone: true }),
+  trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  nextBillingAt: timestamp("next_billing_at", { withTimezone: true }),
+  firstMonthFree: boolean("first_month_free").default(false).notNull(),
+  firstMonthFreeApplied: boolean("first_month_free_applied").default(false).notNull(),
+  setupFeeApplied: boolean("setup_fee_applied").default(false).notNull(),
+  foundingPrice: boolean("founding_price").default(false).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  statusNextBillingIdx: index("restaurant_subscriptions_status_next_billing_idx").on(table.status, table.nextBillingAt),
+  trialEndsIdx: index("restaurant_subscriptions_trial_ends_idx").on(table.trialEndsAt),
+  priceCheck: check("restaurant_subscriptions_prices_nonnegative", sql`(${table.monthlyPriceOverride} IS NULL OR ${table.monthlyPriceOverride} >= 0) AND (${table.setupFeeOverride} IS NULL OR ${table.setupFeeOverride} >= 0)`),
+  trialDatesCheck: check("restaurant_subscriptions_trial_dates_ordered", sql`${table.trialEndsAt} IS NULL OR ${table.trialStartsAt} IS NOT NULL AND ${table.trialEndsAt} > ${table.trialStartsAt}`),
+}));
+
+export const billingInvoices = pgTable("billing_invoices", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  invoiceNumber: varchar("invoice_number", { length: 40 }).notNull().unique(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "restrict" }).notNull(),
+  planSlug: varchar("plan_slug", { length: 32 }).notNull(),
+  planNameSnapshot: varchar("plan_name_snapshot", { length: 80 }).notNull(),
+  billingPeriodStart: date("billing_period_start").notNull(),
+  billingPeriodEnd: date("billing_period_end").notNull(),
+  issuedAt: timestamp("issued_at", { withTimezone: true }).defaultNow().notNull(),
+  dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+  subscriptionAmount: integer("subscription_amount").notNull(),
+  setupFeeAmount: integer("setup_fee_amount").default(0).notNull(),
+  discountAmount: integer("discount_amount").default(0).notNull(),
+  totalAmount: integer("total_amount").notNull(),
+  status: billingInvoiceStatusEnum("status").default("pending").notNull(),
+  internalNote: varchar("internal_note", { length: 1000 }),
+  createdBy: uuid("created_by").references(() => platformAdmins.id, { onDelete: "set null" }),
+  closedBy: uuid("closed_by").references(() => platformAdmins.id, { onDelete: "set null" }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closeReason: varchar("close_reason", { length: 500 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  periodUnique: uniqueIndex("billing_invoices_restaurant_period_unique").on(table.restaurantId, table.billingPeriodStart, table.billingPeriodEnd),
+  statusDueIdx: index("billing_invoices_status_due_idx").on(table.status, table.dueAt),
+  restaurantCreatedIdx: index("billing_invoices_restaurant_created_idx").on(table.restaurantId, table.createdAt),
+  periodCheck: check("billing_invoices_period_valid", sql`${table.billingPeriodEnd} > ${table.billingPeriodStart}`),
+  amountsCheck: check("billing_invoices_amounts_nonnegative", sql`${table.subscriptionAmount} >= 0 AND ${table.setupFeeAmount} >= 0 AND ${table.discountAmount} >= 0 AND ${table.totalAmount} >= 0 AND ${table.discountAmount} <= ${table.subscriptionAmount} + ${table.setupFeeAmount} AND ${table.totalAmount} = ${table.subscriptionAmount} + ${table.setupFeeAmount} - ${table.discountAmount}`),
+}));
+
+export const billingPayments = pgTable("billing_payments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  invoiceId: uuid("invoice_id").references(() => billingInvoices.id, { onDelete: "restrict" }).notNull(),
+  kind: billingPaymentKindEnum("kind").default("payment").notNull(),
+  reversalOfId: uuid("reversal_of_id"),
+  amount: integer("amount").notNull(),
+  method: billingPaymentMethodEnum("method").notNull(),
+  paidAt: timestamp("paid_at", { withTimezone: true }).notNull(),
+  reference: varchar("reference", { length: 100 }),
+  note: varchar("note", { length: 500 }),
+  idempotencyKey: varchar("idempotency_key", { length: 150 }).notNull().unique(),
+  recordedBy: uuid("recorded_by").references(() => platformAdmins.id, { onDelete: "set null" }),
+  recordedAt: timestamp("recorded_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  invoicePaidIdx: index("billing_payments_invoice_paid_idx").on(table.invoiceId, table.paidAt),
+  paidAtIdx: index("billing_payments_paid_at_idx").on(table.paidAt),
+  referenceIdx: index("billing_payments_reference_idx").on(table.reference),
+  amountCheck: check("billing_payments_amount_positive", sql`${table.amount} > 0`),
+}));
+
+export const billingAuditLog = pgTable("billing_audit_log", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "restrict" }).notNull(),
+  invoiceId: uuid("invoice_id").references(() => billingInvoices.id, { onDelete: "restrict" }),
+  actorId: uuid("actor_id").references(() => platformAdmins.id, { onDelete: "set null" }),
+  action: varchar("action", { length: 80 }).notNull(),
+  reason: varchar("reason", { length: 500 }),
+  details: jsonb("details"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  restaurantCreatedIdx: index("billing_audit_restaurant_created_idx").on(table.restaurantId, table.createdAt),
+  invoiceCreatedIdx: index("billing_audit_invoice_created_idx").on(table.invoiceId, table.createdAt),
 }));
 
 export const registerShiftsRelations = relations(registerShifts, ({ one }) => ({
