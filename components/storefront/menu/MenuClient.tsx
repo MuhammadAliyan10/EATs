@@ -14,6 +14,7 @@ import { getCityMenuPage } from "@/server/actions/city-menu";
 import type { CityMenuFilters, CityMenuPageResult, CityMenuSmartFilters, CityMenuSmartOptions, CityMenuTag } from "@/lib/storefront/city-menu-types";
 import { CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
 import { trackSearchPerformed } from "@/lib/analytics/client";
+import { recordAnonymousSearchQuery } from "@/lib/customer/anonymous-profile";
 
 type FilterState = Omit<CityMenuFilters, "cursor" | "limit">;
 
@@ -203,6 +204,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
     if (normalized.length < 2 || query.isFetching || lastSearchTracked.current === normalized) return;
     lastSearchTracked.current = normalized;
     trackSearchPerformed(citySlug, normalized, items.length);
+    recordAnonymousSearchQuery(normalized, citySlug);
   }, [citySlug, debouncedSearch, items.length, query.isFetching]);
 
   const patchFilters = useCallback((patch: Partial<FilterState>, historyMode: "push" | "replace" = "push") => {

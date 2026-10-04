@@ -8,6 +8,7 @@ import {
   Building2,
   ChevronRight,
   CircleDollarSign,
+  CreditCard,
   ClipboardList,
   FileClock,
   LayoutDashboard,
@@ -28,6 +29,7 @@ import {
 import { useTheme } from "next-themes";
 import { useQueryClient } from "@tanstack/react-query";
 import { logoutAdmin } from "@/server/actions/auth";
+import { announceSessionLogout } from "@/lib/auth/cross-tab-session";
 import { EatsBrand } from "@/components/branding/EatsBrand";
 import type { SessionPayload } from "@/lib/auth/session";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -88,6 +90,7 @@ const superAdminNav: NavGroup[] = [
     icon: Wallet,
     items: [
       { title: "Revenue", url: "/super-admin/finance", icon: CircleDollarSign },
+      { title: "Billing", url: "/super-admin/finance/billing", icon: CreditCard },
       { title: "Settlements", url: "/super-admin/finance/settlements", icon: Wallet },
       // The current history route is a full transaction ledger, not payout-only history.
       { title: "History", url: "/super-admin/finance/history", icon: FileClock },
@@ -263,6 +266,7 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
                   className="text-destructive focus:text-destructive cursor-pointer"
                   onClick={async () => {
                     await logoutAdmin();
+                    announceSessionLogout("staff");
                     queryClient.clear();
                     router.replace("/platform/login");
                   }}

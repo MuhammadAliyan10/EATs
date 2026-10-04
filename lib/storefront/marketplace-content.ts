@@ -154,7 +154,7 @@ async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePay
     itemRows.length ? db.select({ id: itemAddOns.id, menuItemId: itemAddOns.menuItemId, name: itemAddOns.name, price: itemAddOns.price })
       .from(itemAddOns).where(and(inArray(itemAddOns.menuItemId, itemRows.map(({ id }) => id)), eq(itemAddOns.isAvailable, true), eq(itemAddOns.isArchived, false))).orderBy(asc(itemAddOns.name), asc(itemAddOns.id)) : Promise.resolve([]),
     itemRows.length ? db.select({ menuItemId: reviews.menuItemId, rating: sql<number>`round(avg(${reviews.rating})::numeric, 1)::real`, reviewCount: sql<number>`count(*)::int` })
-      .from(reviews).where(and(inArray(reviews.menuItemId, itemRows.map(({ id }) => id)), sql`${reviews.rating} between 1 and 5`)).groupBy(reviews.menuItemId) : Promise.resolve([]),
+      .from(reviews).where(and(inArray(reviews.menuItemId, itemRows.map(({ id }) => id)), eq(reviews.verifiedPurchase, true), sql`${reviews.rating} between 1 and 5`)).groupBy(reviews.menuItemId) : Promise.resolve([]),
   ]);
   const availability = await getBatchStoreAvailability([...new Map([
     ...restaurantRows.map((row) => [row.id, { id: row.id, isActive: true }] as const),

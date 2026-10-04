@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowUpRight, Home, MapPinned, Utensils, ClipboardList, Tags } from "lucide-react";
+import { ArrowUpRight, Home, MapPinned, Utensils, ClipboardList, Tags, UserRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SheetClose, SheetTitle } from "@/components/ui/sheet";
 import { EatsBrand } from "@/components/branding/EatsBrand";
@@ -20,6 +20,7 @@ export function StorefrontSidebarContent({ citySlug, cityName }: StorefrontSideb
     { label: "Deals", href: `/${citySlug}/deals`, icon: Tags },
     { label: "Track an order", href: `/${citySlug}/track`, icon: ClipboardList },
     { label: "Restaurants nearby", href: `/${citySlug}/restaurants`, icon: MapPinned },
+    { label: "Your account", href: "/account", icon: UserRound },
   ];
 
   return (

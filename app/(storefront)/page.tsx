@@ -41,11 +41,8 @@ export default async function GlobalLandingPage() {
   return (
     <div className="min-h-screen bg-background font-sans text-foreground selection:bg-primary/20">
       <main>
-        <section aria-labelledby="landing-hero-title" className="relative overflow-hidden bg-background">
-          {/* Background Glow Effects */}
-          <div className="absolute left-1/2 top-0 -z-10 h-[40rem] w-[80rem] -translate-x-1/2 opacity-20 dark:opacity-30">
-            <div className="absolute inset-0 bg-gradient-to-b from-primary/30 via-primary/5 to-transparent blur-3xl"></div>
-          </div>
+        <section aria-labelledby="landing-hero-title" className="relative overflow-hidden bg-primary">
+          {/* Subtle overlay if needed can go here, but solid primary is requested */}
           
           <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-10 px-4 pb-12 pt-32 sm:px-6 sm:pb-16 sm:pt-36 md:min-h-[calc(100svh-4.5rem)] md:grid-cols-2 md:gap-12 md:px-8 md:pb-16 md:pt-40 lg:gap-20">
             <div className="min-w-0 flex flex-col items-center md:items-start text-center md:text-left relative z-10">
@@ -54,31 +51,30 @@ export default async function GlobalLandingPage() {
               <HoverBorderGradient
                 containerClassName="rounded-full mb-6 sm:mb-8"
                 as="div"
-                className="flex items-center space-x-2 bg-primary/10 border-primary/20 text-primary"
+                className="flex items-center space-x-2 bg-white/10 border-white/20 text-white"
               >
-                <span className="flex size-2 rounded-full bg-primary animate-pulse"></span>
-                <p className="text-[10px] sm:text-xs font-bold uppercase tracking-[0.2em] text-primary">Your city. Your cravings. One place.</p>
+                <span className="flex size-2 rounded-full bg-white animate-pulse"></span>
+                <p className="text-[10px] sm:text-xs font-bold uppercase tracking-[0.25em] text-white">Your city. Your cravings. One place.</p>
               </HoverBorderGradient>
               
               {/* Hero Title */}
-              <h1 id="landing-hero-title" className="max-w-[15ch] text-[3.25rem] font-extrabold leading-[0.95] tracking-tight text-foreground sm:max-w-[12ch] sm:text-7xl lg:text-[5rem]">
+              <h1 id="landing-hero-title" className="font-heading max-w-[15ch] text-[3.5rem] font-bold leading-[0.9] tracking-tighter text-white sm:max-w-[12ch] sm:text-7xl lg:text-[5.5rem] drop-shadow-sm">
                 Good food, <br className="hidden sm:block" />
-                <span className="bg-gradient-to-r from-primary to-orange-400 bg-clip-text text-transparent">closer</span> to you.
+                <span className="font-signature font-normal tracking-normal text-yellow-300 drop-shadow-md -ml-2 mr-1">closer</span> to you.
               </h1>
               
-              {/* Description */}
-              <p className="mt-5 max-w-[20rem] sm:max-w-lg text-[15px] leading-relaxed text-muted-foreground sm:mt-6 sm:text-lg sm:leading-8">
+              <p className="mt-5 max-w-[20rem] sm:max-w-lg text-[16px] font-medium leading-relaxed tracking-wide text-white/90 sm:mt-6 sm:text-xl sm:leading-8">
                 Find the places and dishes your city loves. Browse menus, discover deals, and order with ease.
               </p>
 
               {/* City Selector */}
-              <div className="mt-8 w-full max-w-[22rem] sm:max-w-xl sm:mt-10 shadow-lg shadow-primary/5 rounded-lg border border-border/50 bg-background/50 backdrop-blur-sm p-1">
+              <div className="mt-8 w-full max-w-[22rem] sm:max-w-xl sm:mt-10 shadow-lg shadow-black/10 rounded-lg border border-white/20 bg-white/10 backdrop-blur-md p-1">
                 <LandingCitySelector cities={cities} />
               </div>
 
               {/* Secondary CTA */}
-              <Link href="/partner" className="mt-6 group inline-flex min-h-11 items-center gap-2 rounded-sm text-sm font-semibold text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                Own a restaurant? <span className="text-primary underline decoration-primary/30 underline-offset-4 group-hover:decoration-primary transition-all">Join Eats</span> 
+              <Link href="/partner" className="mt-6 group inline-flex min-h-11 items-center gap-2 rounded-sm text-sm font-semibold text-white/80 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Own a restaurant? <span className="text-white font-bold underline decoration-white/40 underline-offset-4 group-hover:decoration-white transition-all">Join Eats</span>
                 <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" aria-hidden="true" />
               </Link>
             </div>
@@ -87,10 +83,10 @@ export default async function GlobalLandingPage() {
               <LandingAppPreview />
             </div>
 
-            <ul aria-label="What you can do with Eats" className="hidden md:grid grid-cols-1 gap-3 border-t border-border/70 pt-5 sm:grid-cols-3 sm:gap-4 md:col-span-2 md:pt-6">
+            <ul aria-label="What you can do with Eats" className="hidden md:grid grid-cols-1 gap-3 border-t border-white/20 pt-5 sm:grid-cols-3 sm:gap-4 md:col-span-2 md:pt-6">
               {valuePoints.map(({ label, Icon }) => (
-                <li key={label} className="flex min-h-10 items-center gap-2.5 text-sm font-medium text-muted-foreground">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <li key={label} className="flex min-h-10 items-center gap-2.5 text-sm font-medium text-white/90">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-white/20 text-white">
                     <Icon className="size-4" aria-hidden="true" />
                   </span>
                   {label}

@@ -9,7 +9,10 @@ import { StorefrontProductCard } from "@/components/storefront/StorefrontProduct
 import { Badge } from "@/components/ui/badge";
 import { getSessionMenuCoordinates } from "@/components/storefront/menu/SmartSearchPanel";
 import { getCityHomeLocationOrder } from "@/server/actions/city-home-location";
+import { readCustomerDiscoveryCacheKey } from "@/lib/customer/anonymous-profile";
 import { useAnalyticsImpression } from "@/components/storefront/analytics/useAnalyticsImpression";
+import { recordAnonymousEntityView } from "@/lib/customer/anonymous-profile";
+import { CustomerFavoriteButton } from "@/components/features/customer-auth/customer-favorite-button";
 import type { CityHomeProduct, CityHomeRestaurant } from "@/lib/storefront/city-home-data";
 
 const subscribeToNothing = () => () => {};
@@ -50,8 +53,9 @@ export function HomeRestaurantCard({ restaurant }: { restaurant: CityHomeRestaur
     : [restaurant.name, restaurant.location].filter(Boolean).join(", ");
   const mapHref = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery)}`;
   const restaurantHref = `/${restaurant.citySlug}/${restaurant.slug}`;
-  return <article ref={impressionRef} className="group w-[64%] shrink-0 snap-start overflow-hidden rounded-xl border border-border/70 bg-card transition-colors hover:border-primary/40 sm:w-[40%] md:w-[30%] lg:w-[23%] motion-reduce:transition-none">
-    <Link href={restaurantHref} aria-label={`View ${restaurant.name}`} className="relative block aspect-[16/9] overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+  return <article ref={impressionRef} className="group relative w-[64%] shrink-0 snap-start overflow-hidden rounded-xl border border-border/70 bg-card transition-colors hover:border-primary/40 sm:w-[40%] md:w-[30%] lg:w-[23%] motion-reduce:transition-none">
+    <CustomerFavoriteButton kind="restaurant" id={restaurant.id} label={restaurant.name} />
+    <Link href={restaurantHref} onClick={() => recordAnonymousEntityView("restaurant", restaurant.id)} aria-label={`View ${restaurant.name}`} className="relative block aspect-[16/9] overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {restaurant.imageUrl ? <Image src={restaurant.imageUrl} alt={`${restaurant.name} restaurant`} fill sizes="(max-width: 639px) 64vw, (max-width: 1023px) 40vw, 280px" loading="lazy" className="object-cover transition-transform duration-200 group-hover:scale-[1.02] motion-reduce:transition-none" /> : <span className="flex size-full items-center justify-center text-muted-foreground"><Utensils className="size-8" aria-hidden="true" /></span>}
     </Link>
     <div className="space-y-2.5 p-3">
@@ -90,9 +94,11 @@ export function HomeDiscoveryRails({ citySlug, products, restaurants, productTit
   const coordinates = coordinateSnapshot.split(",").map(Number);
   const hasCoordinates = coordinateSnapshot.length > 0 && coordinates.length === 2 && coordinates.every(Number.isFinite);
   const locationOrder = useQuery({
-    queryKey: ["city-home-location-order-v1", citySlug, coordinateSnapshot],
-    queryFn: () => getCityHomeLocationOrder({ citySlug, latitude: coordinates[0], longitude: coordinates[1] }),
-    enabled: hasCoordinates,
+    queryKey: ["city-home-location-order-v1", citySlug, coordinateSnapshot, readCustomerDiscoveryCacheKey()],
+    queryFn: () => getCityHomeLocationOrder(hasCoordinates
+      ? { citySlug, latitude: coordinates[0], longitude: coordinates[1] }
+      : { citySlug }),
+    enabled: true,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
     retry: false,

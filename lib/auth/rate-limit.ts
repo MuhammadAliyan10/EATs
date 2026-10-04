@@ -80,6 +80,28 @@ export async function consumeLoginEmailLookup(scope: "staff" | "platform", email
   return accountAllowed && addressAllowed;
 }
 
+export type CustomerAuthScope = "signup" | "login" | "otp" | "recovery";
+
+/** Rate limit both the phone identity and request address without storing either value in cleartext. */
+export async function consumeCustomerAuthAttempt(
+  scope: CustomerAuthScope,
+  canonicalPhone: string,
+  limits: { account: number; address: number },
+  windowMs = WINDOW_MS,
+): Promise<boolean> {
+  const ip = await requestAddress();
+  const accountKey = digest(`customer:${scope}:account:${canonicalPhone}`);
+  const addressKey = digest(`customer:${scope}:address:${ip}`);
+  const [accountAllowed, addressAllowed] = await Promise.all([
+    consume(accountKey, limits.account, windowMs),
+    consume(addressKey, limits.address, windowMs),
+  ]);
+  if (Math.random() < 0.01) {
+    await db.delete(authRateLimits).where(lt(authRateLimits.windowStartedAt, new Date(Date.now() - 24 * 60 * 60 * 1000)));
+  }
+  return accountAllowed && addressAllowed;
+}
+
 export async function clearLoginAttempts(scope: "staff" | "platform", email: string): Promise<void> {
   const ip = await requestAddress();
   const keys = [
@@ -101,7 +123,7 @@ export async function consumePublicAttempt(scope: PublicRateLimitScope, limit: n
 }
 
 export async function consumeAdminAttempt(
-  scope: "ocr" | "broadcast" | "upload",
+  scope: "ocr" | "broadcast" | "upload" | "billing",
   restaurantId: string,
   userId: string,
   limit: number,

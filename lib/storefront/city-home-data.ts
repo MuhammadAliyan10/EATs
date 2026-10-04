@@ -225,7 +225,7 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
     itemIds.length ? db.select({ menuItemId: menuItems.id, rating: sql<number>`avg(${reviews.rating})::real`, reviewCount: sql<number>`count(*)::int` })
       .from(menuItems)
       .innerJoin(reviews, eq(reviews.menuItemId, menuItems.id))
-      .where(inArray(menuItems.id, itemIds))
+      .where(and(inArray(menuItems.id, itemIds), eq(reviews.verifiedPurchase, true)))
       .groupBy(menuItems.id) : Promise.resolve([]),
   ]);
 

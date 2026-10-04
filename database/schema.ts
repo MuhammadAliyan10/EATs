@@ -164,6 +164,9 @@ export const analyticsEventTypeEnum = pgEnum("analytics_event_type", [
 ]);
 export const analyticsSourceEnum = pgEnum("analytics_source", ["marketplace", "search", "direct", "qr", "social", "campaign", "external", "unknown"]);
 export const analyticsDeviceEnum = pgEnum("analytics_device", ["mobile", "desktop", "tablet", "other"]);
+export const customerAccountStatusEnum = pgEnum("customer_account_status", ["active", "suspended"]);
+export const customerOtpPurposeEnum = pgEnum("customer_otp_purpose", ["signup", "password_reset"]);
+export const customerPreferenceHorizonEnum = pgEnum("customer_preference_horizon", ["recent", "long_term"]);
 
 export const outboundMessageStatusEnum = pgEnum("outbound_message_status", [
   "pending",
@@ -266,6 +269,115 @@ export const users = pgTable(
     tenantIdx:  index("users_tenant_idx").on(table.restaurantId),
   })
 );
+
+// Customer identity is kept separate from tenant staff accounts. Customer
+// phone values use the canonical local Pakistani mobile form (03xxxxxxxxx).
+export const customerAccounts = pgTable("customer_accounts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  fullName: varchar("full_name", { length: 120 }).notNull(),
+  phone: varchar("phone", { length: 11 }).notNull(),
+  passwordHash: text("password_hash").notNull(),
+  phoneVerifiedAt: timestamp("phone_verified_at", { withTimezone: true }),
+  status: customerAccountStatusEnum("status").default("active").notNull(),
+  sessionVersion: integer("session_version").default(1).notNull(),
+  homeCityId: uuid("home_city_id").references(() => cities.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  phoneUnique: uniqueIndex("customer_accounts_phone_unq").on(table.phone),
+  homeCityIdx: index("customer_accounts_home_city_idx").on(table.homeCityId),
+}));
+
+export const customerOtpChallenges = pgTable("customer_otp_challenges", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  phone: varchar("phone", { length: 11 }).notNull(),
+  purpose: customerOtpPurposeEnum("purpose").notNull(),
+  codeHash: varchar("code_hash", { length: 64 }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  resendAvailableAt: timestamp("resend_available_at", { withTimezone: true }).notNull(),
+  attempts: integer("attempts").default(0).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  phonePurposeIdx: index("customer_otp_phone_purpose_idx").on(table.phone, table.purpose, table.createdAt),
+  createdAtIdx: index("customer_otp_created_at_idx").on(table.createdAt),
+  expiryIdx: index("customer_otp_expiry_idx").on(table.expiresAt),
+  attemptsCheck: check("customer_otp_attempts_nonnegative", sql`${table.attempts} >= 0 AND ${table.attempts} <= 5`),
+}));
+
+export const customerAddresses = pgTable("customer_addresses", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "cascade" }).notNull(),
+  label: varchar("label", { length: 40 }).notNull(),
+  address: varchar("address", { length: 500 }).notNull(),
+  citySlug: text("city_slug").references(() => cities.slug, { onUpdate: "cascade", onDelete: "restrict" }),
+  latitude: numeric("latitude", { precision: 10, scale: 7 }),
+  longitude: numeric("longitude", { precision: 10, scale: 7 }),
+  instructions: varchar("instructions", { length: 300 }),
+  isDefault: boolean("is_default").default(false).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  ownerIdx: index("customer_addresses_owner_idx").on(table.customerAccountId, table.createdAt),
+  oneDefaultPerOwner: uniqueIndex("customer_addresses_one_default_unq").on(table.customerAccountId).where(sql`${table.isDefault}`),
+  coordinatesCheck: check("customer_addresses_coordinates_pair", sql`(${table.latitude} IS NULL) = (${table.longitude} IS NULL)`),
+}));
+
+export const discoveryTags = pgTable("discovery_tags", {
+  slug: varchar("slug", { length: 40 }).primaryKey(),
+  label: varchar("label", { length: 60 }).notNull().unique(),
+  group: varchar("group", { length: 30 }).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  sortOrder: integer("sort_order").default(0).notNull(),
+}, (table) => ({ activeOrderIdx: index("discovery_tags_active_order_idx").on(table.isActive, table.sortOrder) }));
+
+export const restaurantDiscoveryTags = pgTable("restaurant_discovery_tags", {
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }).notNull(),
+  tagSlug: varchar("tag_slug", { length: 40 }).references(() => discoveryTags.slug, { onDelete: "restrict" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.restaurantId, table.tagSlug] }),
+  tagRestaurantIdx: index("restaurant_discovery_tags_tag_restaurant_idx").on(table.tagSlug, table.restaurantId),
+}));
+
+export const customerExplicitInterests = pgTable("customer_explicit_interests", {
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "cascade" }).notNull(),
+  tagSlug: varchar("tag_slug", { length: 40 }).references(() => discoveryTags.slug, { onDelete: "restrict" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.customerAccountId, table.tagSlug] }),
+  tagOwnerIdx: index("customer_explicit_interests_tag_owner_idx").on(table.tagSlug, table.customerAccountId),
+}));
+
+// These are compact decayed counters, not click/event rows. Application code
+// caps each account to the current taxonomy and updates only meaningful signals.
+export const customerPreferenceSignals = pgTable("customer_preference_signals", {
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "cascade" }).notNull(),
+  tagSlug: varchar("tag_slug", { length: 40 }).references(() => discoveryTags.slug, { onDelete: "cascade" }).notNull(),
+  horizon: customerPreferenceHorizonEnum("horizon").notNull(),
+  weight: real("weight").default(0).notNull(),
+  lastSignalAt: timestamp("last_signal_at", { withTimezone: true }).notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.customerAccountId, table.tagSlug, table.horizon] }),
+  tagHorizonIdx: index("customer_preference_signals_tag_horizon_idx").on(table.tagSlug, table.horizon, table.weight),
+  signalAgeIdx: index("customer_preference_signals_last_signal_idx").on(table.lastSignalAt),
+  weightCheck: check("customer_preference_signals_weight_bounded", sql`${table.weight} >= 0 AND ${table.weight} <= 100`),
+}));
+
+export const customerFavoriteRestaurants = pgTable("customer_favorite_restaurants", {
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "cascade" }).notNull(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.customerAccountId, table.restaurantId] }),
+  restaurantOwnerIdx: index("customer_favorite_restaurants_restaurant_idx").on(table.restaurantId, table.customerAccountId),
+}));
+
+export const customerAccountMerges = pgTable("customer_account_merges", {
+  anonymousVisitorHash: varchar("anonymous_visitor_hash", { length: 64 }).primaryKey(),
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "cascade" }).notNull(),
+  mergedAt: timestamp("merged_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ customerIdx: index("customer_account_merges_customer_idx").on(table.customerAccountId, table.mergedAt), mergedAtIdx: index("customer_account_merges_merged_at_idx").on(table.mergedAt) }));
 
 // -----------------------------------------------------------------------------
 // Platform Admins (Decoupled Super-Admin)
@@ -405,6 +517,24 @@ export const menuItems = pgTable(
   })
 );
 
+export const menuItemDiscoveryTags = pgTable("menu_item_discovery_tags", {
+  menuItemId: uuid("menu_item_id").references(() => menuItems.id, { onDelete: "cascade" }).notNull(),
+  tagSlug: varchar("tag_slug", { length: 40 }).references(() => discoveryTags.slug, { onDelete: "restrict" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.menuItemId, table.tagSlug] }),
+  tagItemIdx: index("menu_item_discovery_tags_tag_item_idx").on(table.tagSlug, table.menuItemId),
+}));
+
+export const customerFavoriteItems = pgTable("customer_favorite_items", {
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "cascade" }).notNull(),
+  menuItemId: uuid("menu_item_id").references(() => menuItems.id, { onDelete: "cascade" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.customerAccountId, table.menuItemId] }),
+  itemOwnerIdx: index("customer_favorite_items_item_idx").on(table.menuItemId, table.customerAccountId),
+}));
+
 export const itemVariants = pgTable("item_variants", {
   id:          uuid("id").defaultRandom().primaryKey(),
   menuItemId:  uuid("menu_item_id")
@@ -522,6 +652,15 @@ export const deals = pgTable(
   })
 );
 
+export const dealDiscoveryTags = pgTable("deal_discovery_tags", {
+  dealId: uuid("deal_id").references(() => deals.id, { onDelete: "cascade" }).notNull(),
+  tagSlug: varchar("tag_slug", { length: 40 }).references(() => discoveryTags.slug, { onDelete: "restrict" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  pk: primaryKey({ columns: [table.dealId, table.tagSlug] }),
+  tagDealIdx: index("deal_discovery_tags_tag_deal_idx").on(table.tagSlug, table.dealId),
+}));
+
 export const dealSlots = pgTable(
   "deal_slots",
   {
@@ -624,6 +763,7 @@ export const orders = pgTable(
     restaurantId:        uuid("restaurant_id").references(() => restaurants.id).notNull(),
     trackingToken:       varchar("tracking_token", { length: 50 }).notNull().unique(),
     customerId:          uuid("customer_id").references(() => users.id, { onDelete: "set null" }),
+    customerAccountId:   uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "set null" }),
     riderId:             uuid("rider_id").references(() => users.id, { onDelete: "set null" }),
     // FK to the waiter/staff user who took the order (replaces plain waiterName string)
     waiterId:            uuid("waiter_id").references(() => users.id, { onDelete: "set null" }),
@@ -671,6 +811,7 @@ export const orders = pgTable(
     statusIdx:        index("orders_status_idx").on(table.status),
     orderTypeIdx:     index("orders_order_type_idx").on(table.orderType),
     customerPhoneIdx: index("orders_customer_phone_idx").on(table.customerPhone),
+    customerAccountCreatedIdx: index("orders_customer_account_created_idx").on(table.customerAccountId, table.createdAt),
     createdAtIdx:     index("orders_created_at_idx").on(table.createdAt),
     updatedAtIdx:     index("orders_updated_at_idx").on(table.updatedAt),
     statusCreatedIdx: index("orders_status_created_idx").on(table.status, table.createdAt),
@@ -814,12 +955,41 @@ export const reviews = pgTable("reviews", {
     .references(() => menuItems.id, { onDelete: "cascade" })
     .notNull(),
   customerName: varchar("customer_name", { length: 120 }).notNull(),
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "set null" }),
+  orderItemId: uuid("order_item_id").references(() => orderItems.id, { onDelete: "set null" }),
+  verifiedPurchase: boolean("verified_purchase").default(false).notNull(),
   rating:       integer("rating").notNull(),
   comment:      text("comment"),
   adminResponse: text("admin_response"),
   respondedAt:   timestamp("responded_at"),
   createdAt:    timestamp("created_at").defaultNow(),
-}, (table) => ({ menuItemIdx: index("reviews_menu_item_idx").on(table.menuItemId) }));
+}, (table) => ({
+  menuItemIdx: index("reviews_menu_item_idx").on(table.menuItemId),
+  itemVerifiedCreatedIdx: index("reviews_item_verified_created_idx").on(table.menuItemId, table.verifiedPurchase, table.createdAt),
+  oneVerifiedReviewPerCustomerItem: uniqueIndex("reviews_customer_item_verified_unq").on(table.customerAccountId, table.menuItemId).where(sql`${table.verifiedPurchase} AND ${table.customerAccountId} IS NOT NULL`),
+  oneReviewPerOrderItem: uniqueIndex("reviews_order_item_unq").on(table.orderItemId).where(sql`${table.orderItemId} IS NOT NULL`),
+  ratingRange: check("reviews_rating_range", sql`${table.rating} BETWEEN 1 AND 5`),
+  verifiedIdentityRequired: check("reviews_verified_identity_required", sql`NOT ${table.verifiedPurchase} OR (${table.customerAccountId} IS NOT NULL AND ${table.orderItemId} IS NOT NULL)`),
+}));
+
+export const restaurantReviews = pgTable("restaurant_reviews", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "restrict" }).notNull(),
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "restrict" }).notNull(),
+  orderId: varchar("order_id", { length: 12 }).references(() => orders.id, { onDelete: "restrict" }).notNull(),
+  rating: integer("rating").notNull(),
+  comment: varchar("comment", { length: 2000 }),
+  adminResponse: varchar("admin_response", { length: 2000 }),
+  respondedAt: timestamp("responded_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  customerRestaurantUnq: uniqueIndex("restaurant_reviews_customer_restaurant_unq").on(table.customerAccountId, table.restaurantId),
+  orderReviewUnq: uniqueIndex("restaurant_reviews_order_unq").on(table.orderId),
+  restaurantCreatedIdx: index("restaurant_reviews_restaurant_created_idx").on(table.restaurantId, table.createdAt),
+  restaurantVerifiedRatingIdx: index("restaurant_reviews_verified_rating_idx").on(table.restaurantId, table.rating, table.createdAt),
+  ratingRange: check("restaurant_reviews_rating_range", sql`${table.rating} BETWEEN 1 AND 5`),
+}));
 
 // -----------------------------------------------------------------------------
 // WhatsApp & State Tracking

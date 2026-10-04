@@ -8,6 +8,8 @@ import type { StorefrontMenuNavigationItem } from "@/lib/storefront/menu-navigat
 import { formatCurrency } from "@/lib/utils";
 import { useAnalyticsImpression } from "@/components/storefront/analytics/useAnalyticsImpression";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
+import { recordAnonymousEntityView } from "@/lib/customer/anonymous-profile";
+import { CustomerFavoriteButton } from "@/components/features/customer-auth/customer-favorite-button";
 
 export type StorefrontProductCardProps = {
   item: StorefrontMenuNavigationItem;
@@ -50,10 +52,12 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
   const ratingText = rating > 0 ? rating.toFixed(1) : "0";
   const impressionRef = useAnalyticsImpression<HTMLButtonElement>({ type: "item_impression", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, itemId: item.id });
   return (
+    <div className="relative min-w-0">
+      <CustomerFavoriteButton kind="item" id={item.id} label={item.name} />
     <ItemCustomizationDrawer
       product={product}
       allowOrdering={canOrder && item.isAvailable}
-      onOpenChange={(open) => { if (open) trackAnalyticsEvent({ type: "item_view", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, itemId: item.id }); }}
+      onOpenChange={(open) => { if (open) { trackAnalyticsEvent({ type: "item_view", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, itemId: item.id }); recordAnonymousEntityView("item", item.id); recordAnonymousEntityView("restaurant", restaurant.restaurantId); } }}
       trigger={(
         <button ref={impressionRef} type="button" aria-label={`View ${item.name} from ${restaurant.restaurantName}`} className="group block min-w-0 w-full self-start overflow-hidden rounded-xs border border-border/70 bg-card text-left outline-none transition-colors hover:border-border focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
           <span className="relative block aspect-[16/10] w-full overflow-hidden bg-muted">
@@ -74,5 +78,6 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
         </button>
       )}
     />
+    </div>
   );
 }

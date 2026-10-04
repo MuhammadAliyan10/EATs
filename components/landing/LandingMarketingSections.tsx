@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, BadgePercent, Bike, Check, MapPin, Search, ShoppingBag, Store, Utensils } from "lucide-react";
+import { ArrowRight, BadgePercent, Search, Store, Utensils } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EatsBrand } from "@/components/branding/EatsBrand";
@@ -11,25 +11,7 @@ interface SupportedCity {
   mapRegionCode: string | null;
 }
 
-const steps = [
-  { title: "Choose your city", description: "Find supported restaurants near you.", Icon: MapPin },
-  { title: "Discover food", description: "Browse restaurants, menus, deals, and recommendations.", Icon: Search },
-  { title: "Order easily", description: "Customize your food, checkout, and track your order.", Icon: ShoppingBag },
-];
 
-const benefits = [
-  { title: "Everything in one place", description: "Restaurants, food, deals, and ordering together.", Icon: Store },
-  { title: "Find what you want", description: "Search, browse categories, or use Smart Search.", Icon: Search },
-  { title: "Order from local restaurants", description: "Choose nearby businesses for your next meal.", Icon: Utensils },
-  { title: "Track your order", description: "Follow an order without creating an account.", Icon: MapPin },
-];
-
-const restaurantTools = [
-  "A digital storefront and online menu",
-  "Manage orders and customer discovery",
-  "Create deals for your menu",
-  "Offer delivery, pickup, or dine-in",
-];
 
 function SectionHeading({ eyebrow, title, description }: { eyebrow?: string; title: string; description?: string }) {
   return (
@@ -50,37 +32,9 @@ export function LandingMarketingSections({ cities }: { cities: SupportedCity[] }
 
   return (
     <>
-      <section aria-labelledby="how-eats-works" className="border-y border-border/60 bg-muted/30 py-12 sm:py-16 md:py-20">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <SectionHeading eyebrow="Simple from the start" title="How Eats works" description="From choosing a city to following your order, it’s all straightforward." />
-          <ol className="grid gap-4 md:grid-cols-3 md:gap-6">
-            {steps.map(({ title, description, Icon }, index) => (
-              <li key={title} className="flex gap-4 rounded-xl border border-border/70 bg-background p-5 sm:p-6">
-                <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><Icon className="size-5" aria-hidden="true" /></span>
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-primary">Step 0{index + 1}</p>
-                  <h3 className="mt-2 text-lg font-bold leading-tight tracking-tight text-foreground">{title}</h3>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">{description}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </div>
-      </section>
 
-      <section aria-labelledby="why-use-eats" className="py-12 sm:py-16 md:py-20">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <SectionHeading eyebrow="Made for everyday meals" title="Why use Eats" description="The useful parts of local food discovery, together in one place." />
-          <ul className="grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-4">
-            {benefits.map(({ title, description, Icon }) => (
-              <li key={title} className="flex gap-4 border-l-2 border-primary/25 pl-4">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"><Icon className="size-[18px]" aria-hidden="true" /></span>
-                <div><h3 className="text-base font-bold tracking-tight text-foreground">{title}</h3><p className="mt-1 text-sm leading-6 text-muted-foreground">{description}</p></div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
+
+
 
       <section aria-labelledby="discover-local-food" className="border-y border-border/60 bg-muted/30 py-12 sm:py-16 md:py-20">
         <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 sm:px-6 md:grid-cols-2 md:gap-12 lg:px-8">
@@ -117,33 +71,7 @@ export function LandingMarketingSections({ cities }: { cities: SupportedCity[] }
         </div>
       </section>
 
-      <section id="for-restaurants" aria-labelledby="for-restaurants-title" className="py-12 sm:py-16 md:py-20">
-        <div className="mx-auto grid max-w-7xl items-center gap-8 px-4 sm:px-6 md:grid-cols-2 md:gap-12 lg:px-8">
-          <div className="order-2 rounded-2xl border border-border/70 bg-muted/30 p-4 sm:p-6 md:order-1" aria-label="Restaurant tools preview">
-            <div className="rounded-xl border border-border/70 bg-background p-4 sm:p-5">
-              <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-4">
-                <div className="flex min-w-0 items-center gap-3"><span className="flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary"><Store className="size-5" aria-hidden="true" /></span><div className="min-w-0"><p className="truncate text-sm font-semibold">Restaurant workspace</p><p className="text-xs text-muted-foreground">Your menu and orders</p></div></div>
-                <Badge variant="outline">Eats</Badge>
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-2">
-                {[{ label: "Online menu", Icon: Utensils }, { label: "Orders", Icon: ShoppingBag }, { label: "Offers", Icon: BadgePercent }, { label: "Fulfilment", Icon: Bike }].map(({ label, Icon }) => (
-                  <div key={label} className="flex min-h-11 items-center gap-2 rounded-lg border border-border/60 px-3 text-xs font-medium text-foreground"><Icon className="size-4 text-primary" aria-hidden="true" />{label}</div>
-                ))}
-              </div>
-            </div>
-          </div>
 
-          <div className="order-1 md:order-2">
-            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-primary">For restaurants</p>
-            <h2 id="for-restaurants-title" className="text-3xl font-extrabold leading-[1.05] tracking-[-0.04em] text-foreground sm:text-4xl">Your restaurant, online and ready to grow.</h2>
-            <p className="mt-4 text-base leading-7 text-muted-foreground">Bring your menu online and manage orders from one clear workspace.</p>
-            <ul className="mt-5 grid gap-3 sm:grid-cols-2">
-              {restaurantTools.map((tool) => <li key={tool} className="flex items-start gap-2 text-sm text-foreground"><Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />{tool}</li>)}
-            </ul>
-            <Button asChild className="mt-6 h-11 px-5 !text-white"><Link href="/partner">Join Eats <ArrowRight className="ml-2 size-4 text-white" aria-hidden="true" /></Link></Button>
-          </div>
-        </div>
-      </section>
 
       <LandingCoverageSection cities={cities} />
 

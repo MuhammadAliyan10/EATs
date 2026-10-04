@@ -16,6 +16,8 @@ export function DatePicker({
   disabled = false,
   className,
   displayFormat = "MMM d, yyyy",
+  minDate,
+  maxDate,
 }: {
   value?: string;
   onChange: (value: string) => void;
@@ -23,6 +25,8 @@ export function DatePicker({
   disabled?: boolean;
   className?: string;
   displayFormat?: string;
+  minDate?: string;
+  maxDate?: string;
 }) {
   const [open, setOpen] = useState(false);
   const parsed = value ? parseISO(value) : undefined;
@@ -47,6 +51,10 @@ export function DatePicker({
           mode="single"
           selected={selected}
           defaultMonth={selected}
+          disabled={(date) => Boolean(
+            (minDate && date < parseISO(minDate)) ||
+            (maxDate && date > parseISO(maxDate))
+          )}
           onSelect={(date) => {
             onChange(date ? format(date, "yyyy-MM-dd") : "");
             if (date) setOpen(false);

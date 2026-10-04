@@ -8,6 +8,7 @@ import { useTheme } from "next-themes";
 import { adminNavConfig } from "@/config/admin-nav";
 import { useTenant } from "@/components/providers/tenant-provider";
 import { logoutAdmin } from "@/server/actions/auth";
+import { announceSessionLogout } from "@/lib/auth/cross-tab-session";
 import { EatsBrand } from "@/components/branding/EatsBrand";
 import { getLiveOrders } from "@/server/actions/live-orders";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -269,6 +270,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                   className="text-destructive focus:text-destructive cursor-pointer"
                   onClick={async () => {
                     await logoutAdmin();
+                    announceSessionLogout("staff");
                     queryClient.clear();
                     router.replace("/admin/login");
                   }}

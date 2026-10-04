@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { tenantSettings, restaurants, users, activityLog } from "@/database/schema";
+import { tenantSettings, restaurants, users, activityLog, restaurantDiscoveryTags } from "@/database/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
@@ -13,6 +13,7 @@ import { deleteSession } from "@/lib/auth/session";
 import { z } from "zod";
 import { deleteTenantAsset } from "@/lib/s3";
 import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
+import { isDiscoveryTag } from "@/lib/discovery/taxonomy";
 
 export async function getStoreStatus() {
   const session = await requireRole(["admin", "manager"]);
@@ -248,7 +249,8 @@ export async function updateRestaurantProfile(input: unknown) {
     }).from(restaurants).where(eq(restaurants.id, session.restaurantId)).limit(1);
     if (!existing) return { success: false, error: "Restaurant profile not found." };
 
-    const [updated] = await db.update(restaurants)
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx.update(restaurants)
       .set({
         logoUrl: data.logoUrl,
         bannerUrl: data.bannerUrl,
@@ -272,6 +274,13 @@ export async function updateRestaurantProfile(input: unknown) {
       })
       .where(eq(restaurants.id, session.restaurantId))
       .returning({ slug: restaurants.slug });
+
+      if (!row) return null;
+      await tx.delete(restaurantDiscoveryTags).where(eq(restaurantDiscoveryTags.restaurantId, session.restaurantId));
+      const tagSlugs = [...new Set(data.discoveryKeywords.map((keyword) => keyword.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")).filter(isDiscoveryTag))];
+      if (tagSlugs.length) await tx.insert(restaurantDiscoveryTags).values(tagSlugs.map((tagSlug) => ({ restaurantId: session.restaurantId!, tagSlug })));
+      return row;
+    });
 
     if (!updated) return { success: false, error: "Restaurant profile not found." };
 

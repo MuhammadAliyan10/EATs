@@ -1,14 +1,15 @@
 "use server";
 
 import { unstable_cache } from "next/cache";
-import { and, asc, desc, eq, gt, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/database/db";
-import { categories, itemAddOns, itemVariants, menuItems, restaurants, reviews } from "@/database/schema";
+import { categories, itemAddOns, itemVariants, menuItemDiscoveryTags, menuItems, restaurantDiscoveryTags, restaurants, reviews } from "@/database/schema";
 import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import type { CityMenuCustomization, CityMenuFilters, CityMenuPageResult, CityMenuSmartOptions, CityMenuTag } from "@/lib/storefront/city-menu-types";
 import { CITY_MENU_MAX_PAGE_SIZE, CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
+import { discoveryTagsFromSearch, type DiscoveryTag } from "@/lib/discovery/taxonomy";
 
 const smartFiltersSchema = z.object({
   product: z.object({
@@ -86,6 +87,20 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, "\\$&");
 }
 
+function itemHasDiscoveryTag(tag: DiscoveryTag): SQL {
+  return exists(db.select({ value: sql`1` }).from(menuItemDiscoveryTags).where(and(
+    eq(menuItemDiscoveryTags.menuItemId, menuItems.id),
+    eq(menuItemDiscoveryTags.tagSlug, tag),
+  )));
+}
+
+function restaurantHasDiscoveryTag(tag: DiscoveryTag): SQL {
+  return exists(db.select({ value: sql`1` }).from(restaurantDiscoveryTags).where(and(
+    eq(restaurantDiscoveryTags.restaurantId, restaurants.id),
+    eq(restaurantDiscoveryTags.tagSlug, tag),
+  )));
+}
+
 function cursorCondition(sort: CityMenuFilters["sort"], cursor: MenuCursor, nearMe: boolean, distanceExpression?: SQL<number>) {
   const rating = sql<number>`coalesce("city_menu_item_ratings"."rating", 0)`;
   const reviewCount = sql<number>`coalesce("city_menu_item_ratings"."review_count", 0)`;
@@ -135,6 +150,7 @@ async function queryCityCatalog(filters: CityMenuFilters): Promise<CityMenuPageR
     .where(and(
       eq(restaurants.citySlug, filters.citySlug), eq(restaurants.isActive, true),
       eq(menuItems.isArchived, false), eq(categories.isActive, true), eq(categories.isArchived, false),
+      eq(reviews.verifiedPurchase, true),
       sql`${reviews.rating} between 1 and 5`,
     ))
     .groupBy(reviews.menuItemId)
@@ -172,16 +188,17 @@ async function queryCityCatalog(filters: CityMenuFilters): Promise<CityMenuPageR
     eq(categories.restaurantId, menuItems.restaurantId),
   ];
   const productFilters = filters.smartFilters.product;
-  if (productFilters.spicy) conditions.push(sql`${menuItems.tags} @> '{"isSpicy":true}'::jsonb`);
-  if (productFilters.sweet) conditions.push(sql`${menuItems.tags} @> '{"isSweet":true}'::jsonb`);
-  if (productFilters.vegetarian) conditions.push(sql`${menuItems.tags} @> '{"isVeg":true}'::jsonb`);
-  if (productFilters.drinks) conditions.push(sql`${menuItems.tags} @> '{"isDrink":true}'::jsonb`);
+  if (productFilters.spicy) conditions.push(or(sql`${menuItems.tags} @> '{"isSpicy":true}'::jsonb`, itemHasDiscoveryTag("spicy"))!);
+  if (productFilters.sweet) conditions.push(or(sql`${menuItems.tags} @> '{"isSweet":true}'::jsonb`, itemHasDiscoveryTag("sweet"))!);
+  if (productFilters.vegetarian) conditions.push(or(sql`${menuItems.tags} @> '{"isVeg":true}'::jsonb`, itemHasDiscoveryTag("vegetarian"))!);
+  if (productFilters.drinks) conditions.push(or(sql`${menuItems.tags} @> '{"isDrink":true}'::jsonb`, itemHasDiscoveryTag("drinks"))!);
   if (productFilters.popular) conditions.push(sql`${menuItems.tags} @> '{"isPopular":true}'::jsonb`);
   if (productFilters.isNew) conditions.push(sql`${menuItems.tags} @> '{"isNew":true}'::jsonb`);
   if (productFilters.featured) conditions.push(eq(menuItems.isFeatured, true));
 
   if (filters.search.length >= 2) {
     const pattern = `%${escapeLike(filters.search)}%`;
+    const discoveredTags = discoveryTagsFromSearch(filters.search);
     const keywordMatches = filters.search.toLowerCase().includes("spic") ? sql`${menuItems.tags} @> '{"isSpicy":true}'::jsonb`
       : /\b(veg|vegetarian)\b/i.test(filters.search) ? sql`${menuItems.tags} @> '{"isVeg":true}'::jsonb`
       : filters.search.toLowerCase().includes("sweet") ? sql`${menuItems.tags} @> '{"isSweet":true}'::jsonb`
@@ -189,12 +206,16 @@ async function queryCityCatalog(filters: CityMenuFilters): Promise<CityMenuPageR
       : filters.search.toLowerCase().includes("popular") ? sql`${menuItems.tags} @> '{"isPopular":true}'::jsonb`
       : filters.search.toLowerCase().includes("new") ? sql`${menuItems.tags} @> '{"isNew":true}'::jsonb`
       : sql`false`;
+    const taxonomyMatches = discoveredTags.length > 0
+      ? or(...discoveredTags.flatMap((tag) => [itemHasDiscoveryTag(tag), restaurantHasDiscoveryTag(tag)]))
+      : undefined;
     conditions.push(or(
       ilike(menuItems.name, pattern),
       ilike(menuItems.description, pattern),
       ilike(restaurants.name, pattern),
       ilike(categories.name, pattern),
       keywordMatches,
+      taxonomyMatches,
     )!);
   }
 
@@ -463,6 +484,7 @@ async function queryProductReviews(restaurantId: string, itemId: string, page: n
       eq(menuItems.restaurantId, restaurantId),
       eq(menuItems.isAvailable, true),
       eq(menuItems.isArchived, false),
+      eq(reviews.verifiedPurchase, true),
       sql`${reviews.rating} between 1 and 5`,
     ))
     .orderBy(desc(reviews.createdAt), desc(reviews.id))
@@ -553,7 +575,7 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
     db.select({
       rating: sql<number | null>`round(avg(${reviews.rating})::numeric, 1)::real`,
       reviewCount: sql<number>`count(*)::int`,
-    }).from(reviews).where(and(eq(reviews.menuItemId, item.id), sql`${reviews.rating} between 1 and 5`)),
+    }).from(reviews).where(and(eq(reviews.menuItemId, item.id), eq(reviews.verifiedPurchase, true), sql`${reviews.rating} between 1 and 5`)),
     queryProductReviews(tenant.restaurantId, item.id, 0),
     (async () => {
       const stats = db.select({
@@ -562,7 +584,7 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
         reviewCount: sql<number>`count(*)::int`.as("review_count"),
       }).from(reviews)
         .innerJoin(menuItems, eq(menuItems.id, reviews.menuItemId))
-        .where(and(eq(menuItems.restaurantId, tenant.restaurantId), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), sql`${reviews.rating} between 1 and 5`))
+        .where(and(eq(menuItems.restaurantId, tenant.restaurantId), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(reviews.verifiedPurchase, true), sql`${reviews.rating} between 1 and 5`))
         .groupBy(reviews.menuItemId)
         .as("product_recommendation_stats");
       const rows = await db.select({

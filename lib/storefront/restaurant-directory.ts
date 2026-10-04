@@ -2,9 +2,10 @@ import "server-only";
 
 import { unstable_cache } from "next/cache";
 import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { unionAll } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "@/database/db";
-import { menuItems, restaurants, reviews } from "@/database/schema";
+import { menuItems, restaurantReviews, restaurants, reviews } from "@/database/schema";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
 
@@ -97,15 +98,28 @@ function buildConditions(input: RestaurantDiscoveryInput) {
 }
 
 function buildRestaurantRatings(citySlug: string) {
-  return db.select({
+  const cityRestaurantIds = sql`select ${restaurants.id} from ${restaurants} where ${restaurants.citySlug} = ${citySlug} and ${restaurants.isActive} = true`;
+  const verifiedItemReviews = db.select({
     restaurantId: menuItems.restaurantId,
-    rating: sql<number>`avg(${reviews.rating})::real`.as("rating"),
+    ratingTotal: sql<number>`sum(${reviews.rating})::real`.as("rating_total"),
     reviewCount: sql<number>`count(*)::int`.as("review_count"),
   }).from(menuItems)
     .innerJoin(reviews, eq(reviews.menuItemId, menuItems.id))
-    .where(sql`${menuItems.restaurantId} in (select ${restaurants.id} from ${restaurants} where ${restaurants.citySlug} = ${citySlug} and ${restaurants.isActive} = true)`)
+    .where(and(eq(reviews.verifiedPurchase, true), sql`${menuItems.restaurantId} in (${cityRestaurantIds})`))
     .groupBy(menuItems.restaurantId)
-    .as("restaurant_review_ratings");
+  const verifiedRestaurantReviews = db.select({
+    restaurantId: restaurantReviews.restaurantId,
+    ratingTotal: sql<number>`sum(${restaurantReviews.rating})::real`.as("rating_total"),
+    reviewCount: sql<number>`count(*)::int`.as("review_count"),
+  }).from(restaurantReviews)
+    .where(sql`${restaurantReviews.restaurantId} in (${cityRestaurantIds})`)
+    .groupBy(restaurantReviews.restaurantId);
+  const allVerifiedReviews = unionAll(verifiedItemReviews, verifiedRestaurantReviews).as("all_verified_restaurant_reviews");
+  return db.select({
+    restaurantId: allVerifiedReviews.restaurantId,
+    rating: sql<number>`sum(${allVerifiedReviews.ratingTotal}) / nullif(sum(${allVerifiedReviews.reviewCount}), 0)`.as("rating"),
+    reviewCount: sql<number>`sum(${allVerifiedReviews.reviewCount})::int`.as("review_count"),
+  }).from(allVerifiedReviews).groupBy(allVerifiedReviews.restaurantId).as("restaurant_review_ratings");
 }
 
 async function getCandidateBatch(input: RestaurantDiscoveryInput, cursor: number, limit: number) {

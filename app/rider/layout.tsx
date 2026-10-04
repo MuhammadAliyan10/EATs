@@ -1,26 +1,7 @@
 // app/rider/layout.tsx
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
-import { Bike, LogOut } from "lucide-react";
-import { logoutStaff } from "@/server/actions/auth";
-
-async function LogoutButton() {
-  return (
-    <form
-      action={async () => {
-        "use server";
-        await logoutStaff();
-      }}
-    >
-      <button
-        type="submit"
-        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
-      >
-        <LogOut className="w-3.5 h-3.5" />
-        Sign out
-      </button>
-    </form>
-  );
-}
+import { Bike } from "lucide-react";
+import { StaffSignOutButton } from "@/components/auth/staff-signout-button";
 
 export default async function RiderLayout({ children }: { children: React.ReactNode }) {
   const session = await verifySessionOrRedirect(["rider", "admin"]);
@@ -37,7 +18,7 @@ export default async function RiderLayout({ children }: { children: React.ReactN
             <p className="text-[10px] text-muted-foreground">Rider · {session.name}</p>
           </div>
         </div>
-        <LogoutButton />
+        <StaffSignOutButton />
       </header>
       <main className="p-4 max-w-md mx-auto">{children}</main>
     </div>

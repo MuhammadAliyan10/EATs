@@ -58,6 +58,7 @@ function getCachedPublicMenuNavigation(restaurantId: string) {
             }).from(reviews)
               .where(and(
                 inArray(reviews.menuItemId, itemIds),
+                eq(reviews.verifiedPurchase, true),
                 gte(reviews.rating, 1),
                 lte(reviews.rating, 5),
               ))

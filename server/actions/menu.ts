@@ -2,7 +2,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { menuItems, itemVariants, itemAddOns, categories, restaurants } from "@/database/schema";
+import { menuItems, itemVariants, itemAddOns, categories, restaurants, menuItemDiscoveryTags } from "@/database/schema";
 import { eq, ilike, and, desc, sql, inArray } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
@@ -10,6 +10,7 @@ import { requireManagerPermission } from "@/lib/auth/session";
 import { deleteTenantAsset } from "@/lib/s3";
 import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
 import { z } from "zod";
+import { isDiscoveryTag, legacyItemTagsToDiscoveryTags } from "@/lib/discovery/taxonomy";
 
 const slugify = (text: string) =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)+/g, "");
@@ -154,7 +155,7 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
     }
     if (itemId && !z.string().uuid().safeParse(itemId).success) return { success: false, error: "Invalid menu item." };
     const category = await db.query.categories.findFirst({
-      columns: { id: true },
+      columns: { id: true, name: true },
       where: and(eq(categories.id, data.categoryId), eq(categories.restaurantId, session.restaurantId)),
     });
     if (!category) return { success: false, error: "Category not found in this restaurant." };
@@ -198,6 +199,11 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
 
       const savedItemId = targetItemId;
       if (!savedItemId) throw new Error("Menu item could not be saved.");
+      await tx.delete(menuItemDiscoveryTags).where(eq(menuItemDiscoveryTags.menuItemId, savedItemId));
+      const categoryTag = slugify(category.name);
+      const discoveryTagSlugs = new Set(legacyItemTagsToDiscoveryTags(itemPayload.tags));
+      if (isDiscoveryTag(categoryTag)) discoveryTagSlugs.add(categoryTag);
+      if (discoveryTagSlugs.size) await tx.insert(menuItemDiscoveryTags).values([...discoveryTagSlugs].map((tagSlug) => ({ menuItemId: savedItemId, tagSlug })));
       if (data.variants?.length) await tx.insert(itemVariants).values(data.variants.map((variant) => ({
         menuItemId: savedItemId, name: variant.name, price: variant.price, isAvailable: variant.isAvailable,
       })));

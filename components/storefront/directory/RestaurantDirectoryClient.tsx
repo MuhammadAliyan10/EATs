@@ -13,6 +13,8 @@ import type { PublicRestaurantListing, RestaurantDirectoryPage, RestaurantDiscov
 import { loadRestaurantDirectory } from "@/server/actions/storefront-directory";
 import { PageHeader } from "@/components/shared/page-header";
 import { useAnalyticsImpression } from "@/components/storefront/analytics/useAnalyticsImpression";
+import { CustomerFavoriteButton } from "@/components/features/customer-auth/customer-favorite-button";
+import { recordAnonymousEntityView } from "@/lib/customer/anonymous-profile";
 import { trackSearchPerformed } from "@/lib/analytics/client";
 
 type Filters = { openNow: boolean; nearMe: boolean; delivery: boolean; pickup: boolean; dineIn: boolean };
@@ -49,8 +51,9 @@ function RestaurantCard({ restaurant }: { restaurant: PublicRestaurantListing })
   const statusStyle = restaurant.isPaused ? "border-amber-200 bg-amber-50 text-amber-900" : restaurant.isOpen ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-red-200 bg-red-50 text-red-900";
   const location = [restaurant.distanceKm === null ? null : `${restaurant.distanceKm.toFixed(1)} km`, restaurant.location].filter(Boolean).join(" · ");
   const mapUrl = `https://www.google.com/maps/search/?api=1&query=${restaurant.latitude},${restaurant.longitude}`;
-  return <article ref={impressionRef} className="group overflow-hidden rounded-2xl border bg-card transition-colors hover:border-primary/50">
-    <Link href={`/${restaurant.citySlug}/${restaurant.slug}`} aria-label={`View ${restaurant.name}`} className="relative block aspect-[16/8] w-full overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:aspect-[16/7]">
+  return <article ref={impressionRef} className="group relative overflow-hidden rounded-2xl border bg-card transition-colors hover:border-primary/50">
+    <CustomerFavoriteButton kind="restaurant" id={restaurant.id} label={restaurant.name} />
+    <Link href={`/${restaurant.citySlug}/${restaurant.slug}`} onClick={() => recordAnonymousEntityView("restaurant", restaurant.id)} aria-label={`View ${restaurant.name}`} className="relative block aspect-[16/8] w-full overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:aspect-[16/7]">
       {restaurant.bannerUrl ? <Image src={restaurant.bannerUrl} alt={`${restaurant.name} restaurant`} fill sizes="(max-width: 767px) 100vw, (max-width: 1279px) 50vw, 33vw" className="object-cover transition-transform duration-300 group-hover:scale-[1.02]" /> : <div className="absolute inset-0 flex items-center justify-center text-muted-foreground"><Utensils className="size-9" aria-hidden="true" /></div>}
       <Badge variant="outline" className={`absolute left-3 top-3 rounded-full font-semibold ${statusStyle}`}>{status}</Badge>
       {restaurant.logoUrl ? <span className="absolute bottom-3 left-3 size-12 overflow-hidden rounded-full border-2 border-background bg-background shadow-sm"><Image src={restaurant.logoUrl} alt="" fill sizes="48px" className="object-contain p-1" /></span> : null}

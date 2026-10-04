@@ -21,6 +21,8 @@ import {
 } from "@/database/schema";
 import { calculateDistanceKm } from "@/lib/utils/delivery-math";
 import { normalizePakistaniPhone } from "@/lib/phone";
+import { canonicalPakistaniPhone } from "@/lib/phone";
+import { getCustomerSession } from "@/lib/auth/customer-session";
 import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
@@ -279,6 +281,10 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     if (customer.orderType === "dine_in" && (!features.data.dineIn || !features.data.qr)) return fail("INVALID_FULFILLMENT", "Dine-in ordering is not available at this restaurant.");
 
     const normalizedPhone = normalizePakistaniPhone(customer.customerPhone);
+    const customerSession = await getCustomerSession();
+    const customerAccountId = customerSession && customerSession.phone === canonicalPakistaniPhone(customer.customerPhone)
+      ? customerSession.id
+      : null;
     const blockedPhone = await db.query.customerPhoneBlocks.findFirst({
       where: and(eq(customerPhoneBlocks.restaurantId, verifiedRestaurantId), eq(customerPhoneBlocks.phone, normalizedPhone)),
       columns: { id: true },
@@ -507,6 +513,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         trackingToken,
         customerName: customer.customerName,
         customerPhone: normalizedPhone,
+        customerAccountId,
         orderType: customer.orderType,
         tableId: tableContext?.tableId ?? null,
         tableNumber: tableContext?.tableName ?? null,

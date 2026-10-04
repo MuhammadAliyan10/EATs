@@ -14,7 +14,6 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Accordion,
@@ -30,10 +29,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { submitReview } from "@/server/actions/product";
+import { getEligibleItemReviewOrders, submitReview } from "@/server/actions/product";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const reviewSchema = z.object({
-  customerName: z.string().min(2, "Name must be at least 2 characters"),
+  orderItemId: z.string().uuid("Choose a completed order."),
   rating: z.number().min(1).max(5),
   comment: z.string().min(5, "Comment must be at least 5 characters"),
 });
@@ -55,11 +55,14 @@ interface ProductReview {
 
 export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductReviewsProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [eligibleOrders, setEligibleOrders] = useState<{ orderItemId: string; orderId: string; restaurantName: string; createdAt: Date | null }[]>([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
 
   const form = useForm<z.infer<typeof reviewSchema>>({
     resolver: zodResolver(reviewSchema),
     defaultValues: {
-      customerName: "",
+      orderItemId: "",
       rating: 5,
       comment: "",
     },
@@ -67,10 +70,7 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
 
   async function onSubmit(values: z.infer<typeof reviewSchema>) {
     setIsSubmitting(true);
-    const result = await submitReview({
-      menuItemId,
-      ...values
-    });
+    const result = await submitReview(menuItemId, values);
 
     setIsSubmitting(false);
 
@@ -91,7 +91,14 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
         </Button>
       </DialogTrigger>
       
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto w-[90vw]">
+      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto w-[90vw]" onOpenAutoFocus={() => {
+        if (ordersLoading || eligibleOrders.length || ordersError) return;
+        setOrdersLoading(true);
+        void getEligibleItemReviewOrders(menuItemId).then((result) => {
+          if (result.success) setEligibleOrders(result.orders);
+          else setOrdersError(result.error);
+        }).catch(() => setOrdersError("Could not check your order history.")).finally(() => setOrdersLoading(false));
+      }}>
         <DialogHeader>
           <DialogTitle className="text-xl font-heading font-black tracking-tight mb-2 text-foreground">Customer Reviews</DialogTitle>
         </DialogHeader>
@@ -136,19 +143,18 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
                       </FormItem>
                     )}
                   />
-                  <FormField
-                    control={form.control}
-                    name="customerName"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="text-xs font-semibold">Your Name</FormLabel>
-                        <FormControl>
-                          <Input placeholder="John Doe" className="h-10 text-sm bg-background border-border/50 focus-visible:ring-primary/20" {...field} />
-                        </FormControl>
-                        <FormMessage className="text-xs" />
-                      </FormItem>
-                    )}
-                  />
+                  <FormField control={form.control} name="orderItemId" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs font-semibold">Completed order</FormLabel>
+                      <Select value={field.value} onValueChange={field.onChange} disabled={ordersLoading || eligibleOrders.length === 0}>
+                        <FormControl><SelectTrigger className="h-10 w-full text-sm"><SelectValue placeholder={ordersLoading ? "Checking your orders…" : "Choose a completed order"} /></SelectTrigger></FormControl>
+                        <SelectContent>{eligibleOrders.map((order) => <SelectItem key={order.orderItemId} value={order.orderItemId}>{order.restaurantName} · {order.orderId}</SelectItem>)}</SelectContent>
+                      </Select>
+                      {ordersError ? <p className="text-sm text-destructive">{ordersError}</p> : null}
+                      {!ordersLoading && !ordersError && !eligibleOrders.length ? <p className="text-sm text-muted-foreground">Sign in and complete an order containing this item to review it.</p> : null}
+                      <FormMessage className="text-xs" />
+                    </FormItem>
+                  )} />
                   <FormField
                     control={form.control}
                     name="comment"
@@ -166,7 +172,7 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
                       </FormItem>
                     )}
                   />
-                  <Button type="submit" size="sm" disabled={isSubmitting} className="w-full font-bold h-10 text-sm">
+                  <Button type="submit" size="sm" disabled={isSubmitting || !eligibleOrders.length} className="w-full font-bold h-10 text-sm">
                     {isSubmitting ? "Submitting..." : "Submit Review"}
                   </Button>
                 </form>
