@@ -10,6 +10,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:reset-dev": "node scripts/reset-dev-db.mjs",
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "remove:demo": "tsx scripts/remove-demo.ts",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio"
   },

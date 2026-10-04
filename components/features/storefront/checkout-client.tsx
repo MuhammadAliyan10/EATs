@@ -18,6 +18,7 @@ import { useCartStore, type CartItem } from "@/lib/store/cart-store";
 import { ItemCustomizationDrawer, type CustomizationProduct } from "@/components/storefront/menu/ItemCustomizationDrawer";
 import { checkoutSchema, type CheckoutValues } from "@/lib/validations/checkout";
 import { submitOrder } from "@/server/actions/checkout";
+import { getCustomerCheckoutDefaults } from "@/server/actions/customer-discovery";
 import { getPublicCheckoutContext, getPublicDeliveryQuote, type PublicCheckoutContext } from "@/server/actions/public-checkout";
 import { addRecentOrder } from "@/lib/storefront/recent-orders";
 import { getAnalyticsContext, trackAnalyticsEvent } from "@/lib/analytics/client";
@@ -113,6 +114,8 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isEditingOrder, setIsEditingOrder] = useState(false);
   const firstErrorRef = useRef<HTMLDivElement>(null);
+  const customerDefaultsLoadedFor = useRef<string | null>(null);
+  const activeCheckoutRestaurantKey = useRef<string | null>(null);
 
   const cartMatchesTenant = Boolean(restaurant && items.length > 0 && restaurant.citySlug === citySlug
     && items.every((item) => item.restaurantId === restaurant.restaurantId
@@ -160,6 +163,43 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
   const currentQuote = quote.status !== "idle" && "key" in quote && quote.key === quoteKey
     ? quote
     : { status: "idle" as const };
+
+  useEffect(() => {
+    activeCheckoutRestaurantKey.current = restaurant ? `${restaurant.citySlug}/${restaurant.restaurantId}` : null;
+  }, [restaurant]);
+
+  useEffect(() => {
+    if (!hydrated || !restaurant || !items.length || !cartMatchesTenant) return;
+    const key = `${restaurant.citySlug}/${restaurant.restaurantId}`;
+    if (customerDefaultsLoadedFor.current === key) return;
+    customerDefaultsLoadedFor.current = key;
+    void getCustomerCheckoutDefaults(restaurant.citySlug).then((result) => {
+      if (activeCheckoutRestaurantKey.current !== key || !result.success || !result.data) return;
+      const defaults = result.data;
+      const fillIfUntouched = (
+        name: "customerName" | "customerPhone" | "deliveryAddress" | "deliveryNotes",
+        value: string,
+      ) => {
+        const currentValue = form.getValues(name);
+        if (value && !form.getFieldState(name).isDirty && typeof currentValue === "string" && !currentValue.trim()) {
+          form.setValue(name, value, { shouldDirty: false, shouldValidate: true });
+        }
+      };
+      fillIfUntouched("customerName", defaults.customerName);
+      fillIfUntouched("customerPhone", defaults.customerPhone);
+      fillIfUntouched("deliveryAddress", defaults.deliveryAddress);
+      fillIfUntouched("deliveryNotes", defaults.deliveryNotes);
+      if (defaults.latitude !== null && defaults.longitude !== null
+        && !form.getFieldState("latitude").isDirty && !form.getFieldState("longitude").isDirty
+        && form.getValues("latitude") === undefined && form.getValues("longitude") === undefined) {
+        form.setValue("latitude", defaults.latitude, { shouldDirty: false, shouldValidate: true });
+        form.setValue("longitude", defaults.longitude, { shouldDirty: false, shouldValidate: true });
+      }
+    }).catch(() => {
+      // Saved checkout details are an optional convenience; checkout remains usable if loading fails.
+    });
+  }, [hydrated, restaurant, items.length, cartMatchesTenant, form]);
+
   useEffect(() => {
     if (!hydrated) return;
     if (!restaurant || !items.length || !cartMatchesTenant) return;

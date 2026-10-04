@@ -12,7 +12,7 @@ import { trackAnalyticsEvent } from "@/lib/analytics/client";
 type RestaurantIdentityProps = {
   restaurant: Pick<StorefrontCapabilities,
     | "restaurantId" | "citySlug" | "restaurantName" | "logoUrl" | "themeColor" | "bannerUrl" | "headline" | "location"
-    | "latitude" | "longitude" | "phoneNumber" | "discoveryTags"
+    | "latitude" | "longitude" | "phoneNumber"
     | "supportsDelivery" | "supportsPickup" | "supportsDineIn" | "isOpen" | "isPaused"
     | "supportsQrOrdering"
   >;
@@ -49,10 +49,10 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   const map = mapHref(restaurant);
   const status = statusStyle(restaurant.isOpen, restaurant.isPaused);
   const serviceModes = [
-    restaurant.supportsDineIn ? { name: "Dine-in", Icon: Utensils } : null,
-    restaurant.supportsPickup ? { name: "Pickup", Icon: ShoppingBag } : null,
-    restaurant.supportsDelivery ? { name: "Delivery", Icon: Bike } : null,
-  ].filter((mode): mode is { name: string; Icon: typeof Bike } => mode !== null);
+    restaurant.supportsDineIn ? { name: "Dine-in", Icon: Utensils, className: "border-violet-200 bg-violet-50 text-violet-800" } : null,
+    restaurant.supportsPickup ? { name: "Pickup", Icon: ShoppingBag, className: "border-sky-200 bg-sky-50 text-sky-800" } : null,
+    restaurant.supportsDelivery ? { name: "Delivery", Icon: Bike, className: "border-emerald-200 bg-emerald-50 text-emerald-800" } : null,
+  ].filter((mode) => mode !== null);
 
   const shareRestaurant = async () => {
     const shareData = { title: restaurant.restaurantName, text: restaurant.location ? `${restaurant.restaurantName} · ${restaurant.location}` : restaurant.restaurantName, url: window.location.href };
@@ -105,12 +105,10 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
         {tableName ? <Badge variant="secondary" className="mb-1 hidden max-w-36 truncate sm:inline-flex">Table {tableName}</Badge> : null}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        {restaurant.discoveryTags.slice(0, 5).map((tag) => <span key={tag} className="inline-flex items-center rounded-sm bg-muted/60 border border-border px-2.5 py-0.5 text-xs font-semibold text-muted-foreground hover:bg-muted transition-colors">{tag}</span>)}
-        {serviceModes.length ? <span aria-hidden="true" className="text-muted-foreground">·</span> : null}
-        {serviceModes.map(({ name, Icon }) => <span key={name} className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><Icon className="size-3.5" aria-hidden="true" />{name}</span>)}
-        {restaurant.supportsDineIn && restaurant.supportsQrOrdering ? <span className="sr-only">QR table ordering available</span> : null}
-      </div>
+      {serviceModes.length ? <div className="mt-3 flex flex-wrap items-center gap-2" aria-label="Available order types">
+        {serviceModes.map(({ name, Icon, className }) => <Badge key={name} variant="outline" className={`h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium ${className}`}><Icon className="size-3.5" aria-hidden="true" />{name}</Badge>)}
+      </div> : null}
+      {restaurant.supportsDineIn && restaurant.supportsQrOrdering ? <span className="sr-only">QR table ordering available</span> : null}
 
       {location ? <a href={map} onClick={() => trackAnalyticsEvent({ type: "location_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId })} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} location in Google Maps`} className="mt-3 flex min-h-10 w-fit max-w-full items-center gap-2 text-sm text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="line-clamp-2 min-w-0 break-words">{location}</span></a> : null}
 

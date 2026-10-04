@@ -49,6 +49,39 @@ export async function getCustomerDiscoveryData() {
   return { success: true as const, interests: interests.map((item) => item.slug), addresses, favoriteRestaurants, favoriteItems, tags };
 }
 
+/** Return only the signed-in customer's checkout details and a default address for this city. */
+export async function getCustomerCheckoutDefaults(rawCitySlug: unknown) {
+  const citySlug = z.string().trim().min(1).max(100).safeParse(rawCitySlug);
+  if (!citySlug.success) return { success: false as const, error: "Choose a valid city." };
+  const customer = await getCustomerSession();
+  if (!customer) return { success: true as const, data: null };
+
+  const [address] = await db.select({
+    address: customerAddresses.address,
+    instructions: customerAddresses.instructions,
+    latitude: customerAddresses.latitude,
+    longitude: customerAddresses.longitude,
+  }).from(customerAddresses).where(and(
+    eq(customerAddresses.customerAccountId, customer.id),
+    eq(customerAddresses.citySlug, citySlug.data),
+    eq(customerAddresses.isDefault, true),
+  )).limit(1);
+
+  const latitude = address?.latitude == null ? null : Number(address.latitude);
+  const longitude = address?.longitude == null ? null : Number(address.longitude);
+  return {
+    success: true as const,
+    data: {
+      customerName: customer.fullName,
+      customerPhone: customer.phone,
+      deliveryAddress: address?.address ?? "",
+      deliveryNotes: address?.instructions ?? "",
+      latitude: latitude !== null && Number.isFinite(latitude) ? latitude : null,
+      longitude: longitude !== null && Number.isFinite(longitude) ? longitude : null,
+    },
+  };
+}
+
 export async function saveCustomerInterests(rawTags: unknown) {
   const customer = await getCustomerSession();
   if (!customer) return { success: false, error: "Sign in to update your interests." };

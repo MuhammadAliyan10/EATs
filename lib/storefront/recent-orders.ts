@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const STORAGE_KEY = "eats_recent_orders";
 const STORAGE_VERSION = 1 as const;
-export const MAX_RECENT_ORDERS = 8;
+export const MAX_RECENT_ORDERS = 3;
 export const RECENT_ORDER_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const recentOrderSchema = z.object({

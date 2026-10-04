@@ -83,15 +83,15 @@ export function TrackingDetail({ initialOrder }: { initialOrder: PublicTrackingO
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 pb-28 sm:px-6 sm:py-10">
-      <Button asChild variant="ghost" className="mb-5 -ml-3 rounded-lg text-muted-foreground">
-        <Link href={`/${order.citySlug}/track`}><ArrowLeft className="mr-2 size-4" aria-hidden="true" />All recent orders</Link>
-      </Button>
-
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-        <div>
-          <p className="text-sm font-medium text-muted-foreground">{order.restaurantName}</p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Order {order.orderNumber}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">Placed {formatDate(order.createdAt)}</p>
+        <div className="flex min-w-0 items-start gap-2">
+          <Button asChild variant="ghost" size="icon" aria-label="Back to recent orders" className="mt-0.5 size-9 shrink-0 text-muted-foreground">
+            <Link href={`/${order.citySlug}/track`}><ArrowLeft className="size-5" aria-hidden="true" /></Link>
+          </Button>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Order {order.orderNumber}</h1>
+            <p className="mt-2 text-sm text-muted-foreground">Placed {formatDate(order.createdAt)}</p>
+          </div>
         </div>
         <Badge variant="outline" className={`h-7 w-fit rounded-full px-3 ${badgeClass(order.status)}`}>
           {getCustomerStatusLabel(order.status, order.orderType)}
@@ -129,8 +129,8 @@ export function TrackingDetail({ initialOrder }: { initialOrder: PublicTrackingO
             {timeline.steps.map((step, index) => (
               <li key={step.key} className="relative flex min-h-14 gap-3">
                 {index < timeline.steps.length - 1 && <span aria-hidden="true" className={`absolute left-[11px] top-6 h-full w-px ${step.complete ? "bg-emerald-400" : "bg-border"}`} />}
-                <span className={`relative z-10 mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border ${step.complete ? "border-emerald-600 bg-emerald-600 text-white" : step.current ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background text-muted-foreground"}`}>
-                  {step.complete ? <Check className="size-3.5" aria-hidden="true" /> : <span className="size-1.5 rounded-full bg-current" />}
+                <span className={`relative z-10 mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border ${step.complete ? "border-emerald-600 bg-emerald-600 text-white" : step.current ? "border-primary bg-primary text-white" : "border-border bg-background text-muted-foreground"}`}>
+                  {step.complete ? <Check className="size-3.5" aria-hidden="true" /> : <span className={`size-1.5 rounded-full ${step.current ? "bg-white" : "bg-current"}`} />}
                 </span>
                 <div className="min-w-0 pb-4">
                   <p className={`text-sm ${step.current ? "font-semibold text-foreground" : step.complete ? "text-foreground" : "text-muted-foreground"}`}>{step.label}</p>
@@ -154,7 +154,10 @@ export function TrackingDetail({ initialOrder }: { initialOrder: PublicTrackingO
       </Card>
 
       <Card className="mt-4 rounded-xl shadow-none">
-        <CardHeader className="pb-2"><CardTitle className="text-base">Order summary</CardTitle></CardHeader>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">Order summary</CardTitle>
+          <p className="mt-1 text-sm font-semibold">{order.restaurantName}</p>
+        </CardHeader>
         <CardContent>
           <ul className="space-y-3">
             {order.items.map((item, index) => (
@@ -174,7 +177,7 @@ export function TrackingDetail({ initialOrder }: { initialOrder: PublicTrackingO
         </CardContent>
       </Card>
       <div className="mt-5 text-center">
-        <Button asChild variant="link" className="text-muted-foreground"><Link href={`/${order.citySlug}/${order.restaurantSlug}`}>Back to {order.restaurantName}</Link></Button>
+        <Button asChild variant="link" className="font-semibold text-primary underline-offset-4 hover:text-primary/80 hover:underline"><Link href={`/${order.citySlug}/${order.restaurantSlug}`}>Back to {order.restaurantName}</Link></Button>
       </div>
     </div>
   );

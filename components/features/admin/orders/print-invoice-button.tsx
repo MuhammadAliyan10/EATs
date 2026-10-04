@@ -138,24 +138,18 @@ export function PrintInvoiceButton() {
   );
 }
 
-// ─── Kitchen Token (KOT) print – DO NOT MODIFY ────────────────────────────────
+// ─── Kitchen Token (KOT) print ────────────────────────────────────────────────
 interface KitchenPrintItem {
   quantity: number;
   itemName: string;
-  variantName?: string | null;
-  selectedAddOns?: unknown;
-  dealSelections?: { name: string }[] | null;
-  specialInstructions?: string | null;
   roundNumber?: number | null;
 }
 
 interface KitchenPrintOrder {
   id: string;
-  batchNumber?: number;
   orderType: string;
   createdAt: Date | null;
   tableNumber?: string | null;
-  tableCategoryName?: string | null;
   items: KitchenPrintItem[];
 }
 
@@ -165,83 +159,55 @@ function escapeHtml(value: string): string {
   })[character] ?? character);
 }
 
-function selectedAddOnNames(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((addOn) => typeof addOn === "object" && addOn !== null && "name" in addOn && typeof addOn.name === "string" ? [addOn.name] : []);
-}
-
 export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
   const latestRound = Math.max(1, ...order.items.map((item) => item.roundNumber ?? 1));
-  const tokenSequence = Math.max(order.batchNumber ?? 1, latestRound);
   const tokenItems = order.items.filter((item) => (item.roundNumber ?? 1) === latestRound);
-  const isUpdated = tokenSequence > 1;
-  const isDineIn = order.orderType === "dine_in" || order.orderType === "dine-in";
 
   const itemsHtml = tokenItems.map((item) => {
-    const addOns = selectedAddOnNames(item.selectedAddOns);
     const isDeal = item.itemName.includes("[DEAL]");
     const dealName = isDeal ? item.itemName.replace(/^\[DEAL\]\s*/, "") : null;
-    const dealSelections = isDeal ? item.dealSelections ?? null : null;
-
-    let html = `
-      <div style="margin-bottom:8px;">
-        <div style="display:flex;align-items:flex-start;">
-          <div style="width:40px;font-size:24px;font-weight:900;text-align:left;">${item.quantity}x</div>
-          <div style="flex:1;padding-left:8px;">
-            <div style="font-weight:800;font-size:18px;margin-bottom:4px;">
-              ${isUpdated ? `<span style="margin-right:4px;">[R${item.roundNumber || 1}]</span>` : ""}
-              ${escapeHtml(isDeal ? dealName ?? "Deal" : item.itemName)}
-              ${!isDeal && item.variantName && item.variantName !== "Deal" ? `<span style="font-weight:normal;font-size:14px;"> (${escapeHtml(item.variantName)})</span>` : ""}
-            </div>`;
-
-    if (dealSelections && dealSelections.length > 0) {
-      html += `<div style="font-size:14px;color:#333;margin-bottom:4px;">`;
-      dealSelections.forEach((selection) => { html += `<div style="font-weight:600;font-style:italic;">• ${escapeHtml(selection.name)}</div>`; });
-      html += `</div>`;
-    }
-    if (!isDeal && addOns.length > 0) {
-      html += `<div style="font-size:14px;color:#333;margin-bottom:4px;font-weight:600;font-style:italic;">+ ${addOns.map(escapeHtml).join(", ")}</div>`;
-    }
-    if (item.specialInstructions && !isDeal) {
-      item.specialInstructions.split(" • ").forEach((instruction) => {
-        html += `<div style="font-size:14px;font-weight:900;margin-top:2px;text-transform:uppercase;font-style:italic;">*** ${escapeHtml(instruction)}</div>`;
-      });
-    }
-    html += `</div></div><div style="border-bottom:1px solid #000;margin-top:4px;"></div></div>`;
-    return html;
+    return `<div class="kot-item">
+      <div class="kot-quantity">${item.quantity}×</div>
+      <div class="kot-item-name">${escapeHtml(isDeal ? dealName ?? "Deal" : item.itemName)}</div>
+    </div>`;
   }).join("");
 
-  const orderTypeTitle = escapeHtml(order.orderType.replace(/_/g, " ").toUpperCase());
-  const dateStr = order.createdAt ? format(new Date(order.createdAt), "MM/dd/yyyy hh:mm a") : "N/A";
-  const tableLine = isDineIn ? `<div style="display:flex;"><span style="width:85px;">Table No.</span><span style="font-weight:bold;">: ${escapeHtml(order.tableNumber || "N/A")} ${order.tableCategoryName ? `(${escapeHtml(order.tableCategoryName.toUpperCase())})` : ""}</span></div>` : "";
-  const totalQty = tokenItems.reduce((sum, item) => sum + (item.quantity || 1), 0);
+  const normalizedOrderType = order.orderType.toLowerCase().replaceAll("_", "-");
+  const isDineIn = normalizedOrderType === "dine-in";
+  const orderTypeLabel = normalizedOrderType === "pickup" ? "PICKUP" : "DELIVERY";
+  const serviceLabel = isDineIn
+    ? `<span class="kot-table-label">TABLE</span><strong class="kot-table-number">${escapeHtml(order.tableNumber || "N/A")}</strong>`
+    : `<strong>${orderTypeLabel}</strong>`;
+  const time = order.createdAt ? format(new Date(order.createdAt), "hh:mm a") : "";
 
-  const html = `<!DOCTYPE html><html><head><title>KOT ${order.id}</title><style>@page{margin:0;size:80mm 297mm} *{box-sizing:border-box;margin:0;padding:0}</style></head><body style="margin:0;padding:0;">
-    <div style="width:80mm;margin:0;padding:8px;color:#000;background-color:#fff;font-family:'Courier New',Courier,monospace;font-size:14px;line-height:1.2;">
-      <div style="text-align:center;font-weight:900;font-size:24px;text-transform:uppercase;letter-spacing:2px;margin-bottom:8px;">${isUpdated ? `ADD-ON #${tokenSequence}` : "KITCHEN TOKEN"}</div>
-      <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:4px;font-size:13px;">
-        <div style="display:flex;flex-direction:column;"><span style="font-weight:bold;font-size:16px;">#${escapeHtml(order.id.toUpperCase())}</span></div>
-        <span>${dateStr}</span>
-      </div>
-      <div style="border-bottom:1px solid #000;margin-bottom:6px;"></div>
-      <div style="text-align:center;font-size:20px;font-weight:900;margin-bottom:8px;text-transform:uppercase;">${orderTypeTitle}</div>
-      <div style="font-size:13px;margin-bottom:8px;line-height:1.5;">${tableLine}</div>
-      <div style="display:flex;justify-content:space-between;background-color:#ddd;color:#000;padding:6px 4px;font-size:14px;font-weight:bold;margin-bottom:6px;-webkit-print-color-adjust:exact;border-top:1px solid #000;border-bottom:1px solid #000;">
-        <div style="width:40px;text-align:left;">Qty</div>
-        <div style="flex:1;padding-left:8px;">Product</div>
-      </div>
-      <div style="margin:5px 0;">${itemsHtml}</div>
-      <div style="display:flex;justify-content:flex-end;align-items:center;font-size:14px;margin-bottom:8px;padding-right:4px;">
-        <span style="font-weight:bold;margin-right:8px;">Total Items :</span>
-        <span style="font-weight:bold;width:40px;text-align:center;">${totalQty}</span>
-      </div>
-      <div style="border-bottom:1px solid #000;margin-top:8px;"></div>
-    </div>
-  </body></html>`;
+  const html = `<!doctype html><html><head><meta charset="utf-8"/><meta name="color-scheme" content="light"/><title>KOT ${escapeHtml(order.id)}</title>
+    <style>
+      @page { size: 58mm auto; margin: 0; }
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body { width: 58mm; min-height: 0; margin: 0; padding: 0; background: #fff; color: #000; }
+      body { font: 12px/1.2 Arial, Helvetica, sans-serif; }
+      .kot { width: 58mm; padding: 4mm; }
+      .kot-id { margin-bottom: 3mm; text-align: center; font-size: 17px; line-height: 1.1; font-weight: 900; overflow-wrap: anywhere; }
+      .kot-context { display: flex; align-items: baseline; justify-content: center; gap: 2mm; margin-bottom: 2mm; text-align: center; font-size: 12px; line-height: 1.1; font-weight: 800; }
+      .kot-table-label { font-size: 10px; letter-spacing: .08em; }
+      .kot-table-number { font-size: 15px; }
+      .kot-items { padding-top: 1mm; }
+      .kot-item { display: grid; grid-template-columns: 11mm minmax(0, 1fr); align-items: start; gap: 1.5mm; padding: 2mm 0; break-inside: avoid; }
+      .kot-item + .kot-item { margin-top: 1mm; }
+      .kot-quantity { font-size: 21px; line-height: 1; font-weight: 900; }
+      .kot-item-name { min-width: 0; font-size: 14px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; }
+      .kot-time { display: block; margin-top: 3mm; text-align: right; font-size: 9px; line-height: 1; color: #333; }
+    </style></head><body><main class="kot">
+      <div class="kot-id">#${escapeHtml(order.id.toUpperCase())}</div>
+      <div class="kot-context">${serviceLabel}</div>
+      <section class="kot-items">${itemsHtml}</section>
+      ${time ? `<time class="kot-time">${time}</time>` : ""}
+    </main></body></html>`;
 
   const iframe = document.createElement("iframe");
   iframe.style.display = "none";
   document.body.appendChild(iframe);
+  iframe.contentWindow?.document.open();
   iframe.contentWindow?.document.write(html);
   iframe.contentWindow?.document.close();
   iframe.contentWindow?.focus();

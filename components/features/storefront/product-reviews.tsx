@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { Star, MessageSquare } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -58,6 +59,7 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
   const [eligibleOrders, setEligibleOrders] = useState<{ orderItemId: string; orderId: string; restaurantName: string; createdAt: Date | null }[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
 
   const form = useForm<z.infer<typeof reviewSchema>>({
     resolver: zodResolver(reviewSchema),
@@ -96,7 +98,10 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
         setOrdersLoading(true);
         void getEligibleItemReviewOrders(menuItemId).then((result) => {
           if (result.success) setEligibleOrders(result.orders);
-          else setOrdersError(result.error);
+          else {
+            setOrdersError(result.error);
+            setAuthRequired(result.reason === "unauthenticated");
+          }
         }).catch(() => setOrdersError("Could not check your order history.")).finally(() => setOrdersLoading(false));
       }}>
         <DialogHeader>
@@ -150,8 +155,8 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
                         <FormControl><SelectTrigger className="h-10 w-full text-sm"><SelectValue placeholder={ordersLoading ? "Checking your orders…" : "Choose a completed order"} /></SelectTrigger></FormControl>
                         <SelectContent>{eligibleOrders.map((order) => <SelectItem key={order.orderItemId} value={order.orderItemId}>{order.restaurantName} · {order.orderId}</SelectItem>)}</SelectContent>
                       </Select>
-                      {ordersError ? <p className="text-sm text-destructive">{ordersError}</p> : null}
-                      {!ordersLoading && !ordersError && !eligibleOrders.length ? <p className="text-sm text-muted-foreground">Sign in and complete an order containing this item to review it.</p> : null}
+                      {ordersError ? <div className="space-y-2"><p className="text-sm text-destructive">{ordersError}</p>{authRequired ? <Button asChild type="button" size="sm" variant="outline"><Link href="/account/login">Sign in</Link></Button> : null}</div> : null}
+                      {!ordersLoading && !ordersError && !eligibleOrders.length ? <p className="text-sm text-muted-foreground">Complete an order that includes this item. It will appear here when it is eligible for review.</p> : null}
                       <FormMessage className="text-xs" />
                     </FormItem>
                   )} />

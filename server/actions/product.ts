@@ -21,7 +21,8 @@ async function authenticatedReviewAccount() {
 export async function getEligibleItemReviewOrders(rawMenuItemId: unknown) {
   const customer = await authenticatedReviewAccount();
   const parsed = z.string().uuid().safeParse(rawMenuItemId);
-  if (!customer || !parsed.success) return { success: false as const, error: "Sign in to review an item you ordered.", orders: [] };
+  if (!parsed.success) return { success: false as const, reason: "invalid_item" as const, error: "This menu item is unavailable for review.", orders: [] };
+  if (!customer) return { success: false as const, reason: "unauthenticated" as const, error: "Sign in to review an item you ordered.", orders: [] };
   const rows = await db.select({ orderItemId: orderItems.id, orderId: orders.id, restaurantName: restaurants.name, createdAt: orders.createdAt })
     .from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))
     .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))

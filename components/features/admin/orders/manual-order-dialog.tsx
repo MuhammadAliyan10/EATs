@@ -42,6 +42,14 @@ const PAYMENT_METHODS = ["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"]
 type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 const isManualOrderType = (value: string): value is ManualOrderFormValues["orderType"] => MANUAL_ORDER_TYPES.some(option => option === value);
 const isPaymentMethod = (value: string): value is PaymentMethod => PAYMENT_METHODS.some(option => option === value);
+const optionalUuid = z.preprocess(
+  value => value === "" ? undefined : value,
+  z.string().uuid().optional(),
+);
+const optionalNullableUuid = z.preprocess(
+  value => value === "" ? undefined : value,
+  z.string().uuid().nullable().optional(),
+);
 
 function hasAddOnName(value: unknown): value is { name: string } {
   return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string";
@@ -57,9 +65,9 @@ const manualOrderSchema = z.object({
   deliveryAddress: z.string().trim().max(1000).optional(),
   deliveryNotes: z.string().trim().max(1000).optional(),
   tableNumber: z.string().trim().max(20).optional(),
-  tableId: z.string().uuid().optional(),
-  tableSessionId: z.string().uuid().optional(),
-  waiterId: z.string().uuid().optional().nullable(),
+  tableId: optionalUuid,
+  tableSessionId: optionalUuid,
+  waiterId: optionalNullableUuid,
   deliveryFee: z.number().int().min(0).max(10_000_000).default(0),
   discountAmount: z.number().int().min(0).max(10_000_000).default(0),
   paymentMethod: z.enum(["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"]).default("Cash"),
@@ -128,6 +136,8 @@ const generateItemHash = (menuItemId: string, variantId?: string | null, addOns:
 
 export function ManualOrderDialog({ children, existingOrder, defaultTableId, defaultTableNumber }: { children: React.ReactNode; existingOrder?: LiveOrder; defaultTableId?: string; defaultTableNumber?: string }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const isSubmittingOrderRef = useRef(false);
   const createIdempotencyKey = useRef<{ fingerprint: string; key: string } | null>(null);
   const initializedOpen = useRef(false);
   const queryClient = useQueryClient();
@@ -396,24 +406,6 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
   const appliedDeliveryFee = orderType === "delivery" ? deliveryFee : 0;
   const grandTotal = Math.max(0, subtotal + appliedDeliveryFee - calculatedDiscount);
 
-  // Computed valid state
-  const isFormValid = useMemo(() => {
-    if (existingOrder) return true;
-    if (orderType === "dine_in") {
-      const table = tablesData?.find(candidate => candidate.id === tableId);
-      const waiter = staffWaiters?.find(candidate => candidate.id === waiterId);
-      return !isTablesLoading && !isTablesError && !!table && (!table.isOccupied || tableSessionId === table.activeSessionId) && !isWaitersLoading && !isWaitersError && !!waiter;
-    }
-    const isValidPhone = !!customerPhone && isValidPakistaniMobile(customerPhone);
-    if (orderType === "delivery") {
-      return (customerName?.trim() || "") !== "" && isValidPhone && (deliveryAddress?.trim() || "") !== "";
-    }
-    if (orderType === "pickup") {
-      return (customerName?.trim() || "") !== "" && isValidPhone;
-    }
-    return false;
-  }, [existingOrder, orderType, tableId, tableSessionId, waiterId, customerName, customerPhone, deliveryAddress, tablesData, staffWaiters, isTablesLoading, isTablesError, isWaitersLoading, isWaitersError]);
-
   const handleTableChange = (selectedId: string) => {
     if (!selectedId) {
       form.setValue("tableId", "");
@@ -681,6 +673,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         toast.error("No changes made — add items or mark items for removal.");
         return;
       }
+      if (isSubmittingOrderRef.current) return;
+      isSubmittingOrderRef.current = true;
+      setIsSubmittingOrder(true);
       
       let wasDuplicate = false;
       try {
@@ -790,6 +785,9 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
         toast.success(msg, { duration: 5000 });
       } catch (err: unknown) {
         toast.error(err instanceof Error ? err.message : "Failed to update order");
+      } finally {
+        isSubmittingOrderRef.current = false;
+        setIsSubmittingOrder(false);
       }
   };
 
@@ -839,7 +837,15 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
             <Form {...form}>
               {/* The submit callback reads the idempotency ref only after a form event; this is an event-time access, not render-time ref access. */}
               {/* eslint-disable-next-line react-hooks/refs */}
-              <form onSubmit={form.handleSubmit(onSubmit)} className="h-full flex flex-col">
+              <form onSubmit={form.handleSubmit(onSubmit, (errors) => {
+                const firstError = errors.customerName?.message
+                  ?? errors.customerPhone?.message
+                  ?? errors.deliveryAddress?.message
+                  ?? errors.tableId?.message
+                  ?? errors.waiterId?.message
+                  ?? errors.items?.message;
+                toast.error(typeof firstError === "string" ? firstError : "Please check the required order details and try again.");
+              })} className="h-full flex flex-col">
                 <div className="flex-1 p-3 overflow-y-auto">
                 <div className="mb-2">
                   <Tabs value={orderType} onValueChange={(value) => {
@@ -854,7 +860,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                         // For existing orders: show the actual order type label but don't allow switching
                         <TabsTrigger 
                           value={existingOrder.orderType}
-                          className="text-lg font-bold rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-6 py-2 transition-none"
+                          className="text-[15px] font-semibold tracking-tight rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-5 py-2.5 transition-none"
                         >
                           {existingOrder.orderType === "dine_in" ? "Dine-In" : existingOrder.orderType === "pickup" ? "Pickup" : "Delivery"} (Edit Order)
                         </TabsTrigger>
@@ -862,19 +868,19 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                         <>
                           <TabsTrigger 
                             value="dine_in" 
-                            className="text-lg font-bold rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-6 py-2 transition-none"
+                            className="text-[15px] font-semibold tracking-tight rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-5 py-2.5 transition-none"
                           >
                             Dine-In
                           </TabsTrigger>
                           <TabsTrigger 
                             value="pickup" 
-                            className="text-lg font-bold rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-6 py-2 transition-none"
+                            className="text-[15px] font-semibold tracking-tight rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-5 py-2.5 transition-none"
                           >
                             Pickup
                           </TabsTrigger>
                           <TabsTrigger 
                             value="delivery" 
-                            className="text-lg font-bold rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-6 py-2 transition-none"
+                            className="text-[15px] font-semibold tracking-tight rounded-none bg-transparent border-transparent border-t-0 border-l-0 border-r-0 border-b-2 data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none px-5 py-2.5 transition-none"
                           >
                             Delivery
                           </TabsTrigger>
@@ -1263,24 +1269,34 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                    </div>
                 </div>
 
+                {(!existingOrder && items.length === 0) && (
+                  <p role="status" className="mb-2 text-center text-xs text-muted-foreground">
+                    Add at least one menu item before placing this order.
+                  </p>
+                )}
+                {(existingOrder && items.length === 0 && itemsToRemove.size === 0) && (
+                  <p role="status" className="mb-2 text-center text-xs text-muted-foreground">
+                    Add an item or mark an existing item for removal to update this order.
+                  </p>
+                )}
                 <Button 
                   type="submit"
                   className="w-full h-14 text-lg font-bold gap-2" 
+                  aria-busy={isSubmittingOrder || form.formState.isSubmitting}
                   disabled={
                     // For new orders: cart must not be empty
                     // For edits: at least one new item OR one removal must be pending
                     (!existingOrder && items.length === 0) ||
                     (existingOrder && items.length === 0 && itemsToRemove.size === 0) ||
-                    !isFormValid ||
-                    form.formState.isSubmitting
+                    isSubmittingOrder || form.formState.isSubmitting
                   }
                 >
-                  {form.formState.isSubmitting ? (
+                  {isSubmittingOrder || form.formState.isSubmitting ? (
                     <Loader2 className="h-5 w-5 animate-spin" />
                   ) : (
                     <Check className="h-5 w-5" />
                   )}
-                  {form.formState.isSubmitting 
+                  {isSubmittingOrder || form.formState.isSubmitting
                     ? "Processing..." 
                     : existingOrder
                       ? `Update Order${itemsToRemove.size > 0 ? ` (-${itemsToRemove.size})` : ""}${items.length > 0 ? ` (+${items.length})` : ""}`
@@ -1366,15 +1382,11 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
 
                 <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 mt-2 pb-20">
                   {filteredItems.map(item => {
-                    const hasVariants = menuData?.variants.some(v => v.menuItemId === item.id);
-                    const hasAddOns = menuData?.addOns.some(a => a.menuItemId === item.id);
-                    const cartQty = items.filter(c => c.menuItemId === item.id).reduce((sum, c) => sum + (c.quantity || 0), 0);
-
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        className="group flex flex-col text-left bg-background border overflow-hidden shadow-sm hover:shadow-md hover:border-primary transition-all active:scale-95 relative h-[240px] w-full rounded-none"
+                        className="group flex h-[184px] w-full flex-col overflow-hidden rounded-none border bg-background text-left shadow-sm transition-all hover:border-primary hover:shadow-md active:scale-[0.98]"
                         onClick={() => {
                           const itemVariants = menuData?.variants.filter(v => v.menuItemId === item.id) || [];
                           const itemAddOns = menuData?.addOns.filter(a => a.menuItemId === item.id) || [];
@@ -1386,7 +1398,7 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                           }
                         }}
                       >
-                        <div className="w-full h-[120px] bg-muted relative shrink-0">
+                        <div className="relative h-[116px] w-full shrink-0 bg-muted">
                           {item.imageUrl ? (
                             <Image src={item.imageUrl as string} alt={item.name} fill className="object-cover transition-transform group-hover:scale-105" sizes="(max-width: 768px) 50vw, 25vw" />
                           ) : (
@@ -1394,24 +1406,10 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                               <ShoppingBag className="w-10 h-10 text-muted-foreground/30" />
                             </div>
                           )}
-                          <div className="absolute top-2 left-2 flex flex-col gap-1">
-                            {hasVariants && <span className="text-[10px] bg-background/90 backdrop-blur-sm px-1.5 py-0.5 rounded-none font-medium shadow-sm border border-border/50">Variants</span>}
-                            {hasAddOns && <span className="text-[10px] bg-background/90 backdrop-blur-sm px-1.5 py-0.5 rounded-none font-medium shadow-sm border border-border/50">Add-ons</span>}
-                          </div>
-                          {cartQty > 0 && (
-                            <div className="absolute top-2 right-2 bg-primary text-primary-foreground text-xs font-bold px-2 py-1 shadow-sm rounded-none">
-                              {cartQty} in cart
-                            </div>
-                          )}
                         </div>
-                        <div className="p-3 w-full flex flex-col flex-1 min-h-0">
-                          <h4 className="font-bold text-sm line-clamp-1 mb-1 shrink-0">{item.name}</h4>
-                          <div className="overflow-hidden mb-2">
-                            <p className="text-[11px] text-muted-foreground line-clamp-2 leading-snug break-words">
-                              {item.description || "A delicious meal prepared fresh for you."}
-                            </p>
-                          </div>
-                          <div className="text-primary font-black text-sm mt-auto shrink-0">Rs. {item.basePrice}</div>
+                        <div className="flex min-h-0 w-full flex-1 flex-col justify-between px-3 py-2">
+                          <h4 className="truncate text-sm font-semibold leading-tight">{item.name}</h4>
+                          <div className="text-sm font-bold leading-none text-primary">Rs. {item.basePrice}</div>
                         </div>
                       </button>
                     );
@@ -1442,15 +1440,15 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
 
                 {/* Deal list or deal slot builder */}
                 {!isDealsLoading && !isDealsError && dealsData && dealsData.length > 0 && !configDeal && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-20">
+                  <div className="grid grid-cols-2 gap-4 pb-20 md:grid-cols-3 xl:grid-cols-4">
                     {dealsData.map((deal) => (
                       <button
                         key={deal.id}
                         type="button"
-                        className="group flex flex-col text-left bg-background border overflow-hidden shadow-sm hover:shadow-md hover:border-primary transition-all active:scale-95 rounded-none"
+                        className="group flex h-[184px] w-full flex-col overflow-hidden rounded-none border bg-background text-left shadow-sm transition-all hover:border-primary hover:shadow-md active:scale-[0.98]"
                         onClick={() => openDealConfig(deal)}
                       >
-                        <div className="w-full h-[130px] bg-muted relative shrink-0">
+                        <div className="relative h-[116px] w-full shrink-0 bg-muted">
                           {deal.imageUrl ? (
                             <Image src={deal.imageUrl as string} alt={deal.name} fill className="object-cover transition-transform group-hover:scale-105" sizes="(max-width: 768px) 50vw, 25vw" />
                           ) : (
@@ -1458,19 +1456,10 @@ export function ManualOrderDialog({ children, existingOrder, defaultTableId, def
                               <ShoppingBag className="w-10 h-10 text-muted-foreground/30" />
                             </div>
                           )}
-                          <div className="absolute top-2 left-2 bg-primary text-primary-foreground text-[10px] font-bold px-2 py-0.5 rounded-none">
-                            {deal.eventLabel || "DEAL"}
-                          </div>
                         </div>
-                        <div className="p-3 flex flex-col gap-1 flex-1">
-                          <h4 className="font-bold text-sm line-clamp-1">{deal.name}</h4>
-                          {deal.description && (
-                            <p className="text-[11px] text-muted-foreground line-clamp-2 leading-snug">{deal.description}</p>
-                          )}
-                          <div className="flex items-center gap-2 mt-auto pt-2">
-                            <span className="text-muted-foreground line-through text-xs">Rs. {deal.originalPrice}</span>
-                            <span className="text-primary font-black text-base">Rs. {deal.dealPrice}</span>
-                          </div>
+                        <div className="flex min-h-0 w-full flex-1 flex-col justify-between px-3 py-2">
+                          <h4 className="truncate text-sm font-semibold leading-tight">{deal.name}</h4>
+                          <div className="text-sm font-bold leading-none text-primary">Rs. {deal.dealPrice}</div>
                         </div>
                       </button>
                     ))}

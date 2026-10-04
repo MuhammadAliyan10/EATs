@@ -63,7 +63,9 @@ export function MobileBottomNav({ citySlug }: MobileBottomNavProps) {
     >
       {navItems.map((item) => {
         const Icon = item.icon;
-        const isActive = normalizedPath === item.href || (item.name === "Home" && normalizedPath === basePath && currentHash === "");
+        const isActive = normalizedPath === item.href
+          || (item.name === "Track" && normalizedPath.startsWith(`${item.href}/`))
+          || (item.name === "Home" && normalizedPath === basePath && currentHash === "");
 
         return (
           <Link

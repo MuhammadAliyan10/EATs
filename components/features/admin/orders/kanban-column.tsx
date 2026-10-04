@@ -34,10 +34,13 @@ export function KanbanColumn({ status, orders, restaurantId, role, onStatusChang
   const isKitchen = role === "kitchen";
 
   return (
-    <div className={cn(
-      "flex flex-col shrink-0 h-full min-h-[calc(100vh-220px)] max-h-[300vh] bg-muted/20  overflow-hidden border border-border/50",
-      isKitchen ? "w-full flex-1" : "w-[440px]"
-    )}>
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "flex flex-col shrink-0 min-h-[calc(100vh-220px)] bg-muted/20 overflow-hidden border border-border/50",
+        isKitchen ? "w-full flex-1" : "w-[440px]"
+      )}
+    >
       <div className={cn("px-4 py-3 border-b font-semibold flex items-center justify-between shadow-sm", config.color)}>
         <span className={cn(isKitchen ? "text-xl uppercase tracking-wider font-bold" : "text-sm font-bold")}>
           {config.label}
@@ -48,9 +51,8 @@ export function KanbanColumn({ status, orders, restaurantId, role, onStatusChang
       </div>
 
       <div
-        ref={setNodeRef}
         className={cn(
-          "flex-1 overflow-y-auto p-3 space-y-3 transition-colors",
+          "flex-1 p-3 space-y-3 transition-colors",
           isOver ? "bg-muted/80" : ""
         )}
       >

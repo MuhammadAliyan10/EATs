@@ -151,12 +151,21 @@ export async function getLiveOrders() {
     // Load rider details separately so the tenant boundary is explicit. The
     // orders relation is keyed by user ID and cannot express this predicate.
     const riderIds = [...new Set(liveOrdersData.flatMap((row) => row.riderId ? [row.riderId] : []))];
-    const riders = riderIds.length
-      ? await db.select({ id: users.id, name: users.name, phone: users.phone })
-          .from(users)
-          .where(and(inArray(users.id, riderIds), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider")))
-      : [];
+    const waiterIds = [...new Set(liveOrdersData.flatMap((row) => row.waiterId ? [row.waiterId] : []))];
+    const [riders, waiters] = await Promise.all([
+      riderIds.length
+        ? db.select({ id: users.id, name: users.name, phone: users.phone })
+            .from(users)
+            .where(and(inArray(users.id, riderIds), eq(users.restaurantId, session.restaurantId), eq(users.role, "rider")))
+        : Promise.resolve([]),
+      waiterIds.length
+        ? db.select({ id: users.id, name: users.name })
+            .from(users)
+            .where(and(inArray(users.id, waiterIds), eq(users.restaurantId, session.restaurantId), eq(users.role, "waiter")))
+        : Promise.resolve([]),
+    ]);
     const riderById = new Map(riders.map((rider) => [rider.id, rider]));
+    const waiterById = new Map(waiters.map((waiter) => [waiter.id, waiter]));
 
     const formattedOrders: LiveOrderProjection[] = liveOrdersData.map((row) => ({
       id: row.id,
@@ -184,7 +193,7 @@ export async function getLiveOrders() {
       paymentStatus: row.paymentStatus,
       delayReason: row.delayReason,
       estimatedReadyAt: row.estimatedReadyAt,
-      waiterName: row.waiterName || null,
+      waiterName: row.waiterName || (row.waiterId ? waiterById.get(row.waiterId)?.name : null) || null,
       tableCategoryId: row.table?.categoryId ?? null,
       tableCategoryName: row.table?.category.name ?? null,
       rider: row.riderId ? (riderById.get(row.riderId) ?? null) : null,
@@ -689,9 +698,9 @@ const manualOrderSchema = z.object({
   deliveryAddress: z.string().trim().max(1000).optional(),
   deliveryNotes: z.string().trim().max(1000).optional(),
   tableNumber: z.string().trim().max(20).optional(),
-  tableId: z.string().uuid().optional(),
-  tableSessionId: z.string().uuid().optional(),
-  waiterId: z.string().uuid().optional().nullable(),
+  tableId: z.preprocess(value => value === "" ? undefined : value, z.string().uuid().optional()),
+  tableSessionId: z.preprocess(value => value === "" ? undefined : value, z.string().uuid().optional()),
+  waiterId: z.preprocess(value => value === "" ? undefined : value, z.string().uuid().nullable().optional()),
   deliveryFee: z.number().int().min(0).max(10_000_000).default(0),
   discountAmount: z.number().int().min(0).max(10_000_000).default(0),
   idempotencyKey: z.string().uuid().optional(),

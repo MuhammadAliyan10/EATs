@@ -5,6 +5,7 @@ import Image from "next/image";
 import { ChevronLeft, ChevronRight, ImageIcon, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { RestaurantSectionHeading } from "@/components/storefront/restaurant/RestaurantSectionHeading";
 
 export function RestaurantMenuGallery({ restaurantName, images }: { restaurantName: string; images: string[] }) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -19,7 +20,7 @@ export function RestaurantMenuGallery({ restaurantName, images }: { restaurantNa
   }
 
   return <section aria-labelledby="restaurant-menu-photos-heading" className="space-y-3">
-    <div className="flex items-center gap-2"><ImageIcon className="size-5 text-muted-foreground" aria-hidden="true" /><h2 id="restaurant-menu-photos-heading" className="text-lg font-semibold tracking-tight">Menu photos</h2></div>
+    <RestaurantSectionHeading id="restaurant-menu-photos-heading" title="Menu photos" icon={<ImageIcon className="size-5 text-muted-foreground" aria-hidden="true" />} />
     <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {visibleImages.slice(0, 3).map((image, index) => <button key={`${image}-${index}`} type="button" onClick={() => { setActiveIndex(index); setZoom(1); }} aria-label={`Open menu photo ${index + 1}`} className="relative aspect-[4/3] w-[min(68vw,250px)] shrink-0 snap-start overflow-hidden rounded-lg border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Image src={image} alt={`${restaurantName} menu photo ${index + 1}`} fill sizes="(max-width: 440px) 68vw, 250px" className="object-cover" />

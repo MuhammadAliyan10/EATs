@@ -8,6 +8,7 @@ import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 
 const trackingTokenSchema = z.string().uuid();
 const trackingTokenListSchema = z.array(trackingTokenSchema).min(1).max(10);
+const TRACKING_REQUEST_LIMIT = 300;
 
 export type PublicTrackingStatus = (typeof orderStatusEnum.enumValues)[number];
 export type PublicTrackingOrderType = "delivery" | "pickup" | "dine_in";
@@ -30,7 +31,8 @@ export interface PublicTrackingOrder {
   statusHistory: { fromStatus: string | null; toStatus: string; createdAt: string }[];
 }
 
-type TrackingResult = { success: true; data: PublicTrackingOrder } | { success: false; error: string };
+type TrackingErrorCode = "not_found" | "rate_limited" | "unavailable";
+type TrackingResult = { success: true; data: PublicTrackingOrder } | { success: false; code: TrackingErrorCode; error: string };
 
 async function loadTrackingOrders(tokens: string[]): Promise<PublicTrackingOrder[]> {
   const rows = await db.query.orders.findMany({
@@ -99,14 +101,14 @@ async function loadTrackingOrders(tokens: string[]): Promise<PublicTrackingOrder
 /** Public tracking is authorized by the opaque token only. Order numbers are never credentials. */
 export async function getOrderTrackingStatus(rawToken: unknown): Promise<TrackingResult> {
   const parsedToken = trackingTokenSchema.safeParse(rawToken);
-  if (!parsedToken.success) return { success: false, error: "We could not find that order." };
+  if (!parsedToken.success) return { success: false, code: "not_found", error: "We could not find that order." };
   try {
-    if (!(await consumePublicAttempt("tracking", 30))) return { success: false, error: "Too many tracking requests. Please try again later." };
+    if (!(await consumePublicAttempt("tracking", TRACKING_REQUEST_LIMIT))) return { success: false, code: "rate_limited", error: "Too many tracking requests. Please try again later." };
     const [data] = await loadTrackingOrders([parsedToken.data]);
-    return data ? { success: true, data } : { success: false, error: "We could not find that order." };
+    return data ? { success: true, data } : { success: false, code: "not_found", error: "We could not find that order." };
   } catch (error) {
     console.error("Order tracking lookup failed.", error);
-    return { success: false, error: "We could not load this order right now. Please try again." };
+    return { success: false, code: "unavailable", error: "We could not load this order right now. Please try again." };
   }
 }
 
@@ -120,7 +122,7 @@ export async function getRecentOrderTrackingStatuses(rawTokens: unknown): Promis
   if (!tokens.length) return { success: true, data: [] };
 
   try {
-    if (!(await consumePublicAttempt("tracking", 30))) return { success: false, error: "Too many tracking requests. Please try again later." };
+    if (!(await consumePublicAttempt("tracking", TRACKING_REQUEST_LIMIT))) return { success: false, error: "Too many tracking requests. Please try again later." };
     return { success: true, data: await loadTrackingOrders(tokens) };
   } catch (error) {
     console.error("Recent order tracking lookup failed.", error);

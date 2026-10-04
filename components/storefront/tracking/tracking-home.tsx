@@ -76,15 +76,8 @@ export function TrackingHome({ citySlug }: { citySlug: string }) {
   }, [refresh]);
 
   const activeEntries = useMemo(() => {
-    const serverByToken = new Map(serverOrders.map((order) => [order.trackingToken, order]));
-    return [...recentOrders].sort((a, b) => {
-      const aOrder = serverByToken.get(a.trackingToken);
-      const bOrder = serverByToken.get(b.trackingToken);
-      const aActive = !aOrder || !isTerminalTrackingStatus(aOrder.status);
-      const bActive = !bOrder || !isTerminalTrackingStatus(bOrder.status);
-      return Number(bActive) - Number(aActive) || Date.parse(b.createdAt) - Date.parse(a.createdAt);
-    });
-  }, [recentOrders, serverOrders]);
+    return [...recentOrders].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }, [recentOrders]);
 
   useEffect(() => {
     const hasActiveOrder = recentOrders.some((entry) => {
@@ -187,34 +180,31 @@ export function TrackingHome({ citySlug }: { citySlug: string }) {
             {activeEntries.map((entry) => {
               const order = serverByToken.get(entry.trackingToken);
               return (
-                <Card key={entry.trackingToken} className="rounded-xl shadow-none">
-                  <CardContent className="p-4 sm:p-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <button type="button" onClick={() => openTracking(entry.trackingToken, entry.citySlug)} className="min-w-0 flex-1 text-left">
-                        <span className="block truncate font-semibold">{order?.restaurantName ?? entry.restaurantName}</span>
-                        <span className="mt-1 block text-sm text-muted-foreground">Order <span className="font-medium text-foreground">{entry.orderNumber}</span></span>
-                      </button>
-                      <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0 text-muted-foreground" onClick={() => removeEntry(entry.trackingToken)} aria-label={`Remove order ${entry.orderNumber} from recent orders`}>
-                        <Trash2 className="size-4" aria-hidden="true" />
+                <Card key={entry.trackingToken} className="rounded-xl py-0 shadow-none">
+                  <CardContent className="space-y-2 p-2.5">
+                    <div className="flex items-center gap-2">
+                      <Link href={`/${entry.citySlug}/track/${entry.trackingToken}`} className="min-w-0 flex-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        <span className="block truncate text-sm font-semibold">{order?.restaurantName ?? entry.restaurantName}</span>
+                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">Order <span className="font-medium text-foreground">{entry.orderNumber}</span></span>
+                      </Link>
+                      <Button type="button" variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground" onClick={() => removeEntry(entry.trackingToken)} aria-label={`Remove order ${entry.orderNumber} from recent orders`}>
+                        <Trash2 className="size-3.5" aria-hidden="true" />
                       </Button>
                     </div>
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                       {order ? (
-                        <Badge variant="outline" className={`h-6 rounded-full px-2.5 ${statusClasses(order.status)}`}>
+                        <Badge variant="outline" className={`h-5 rounded-full px-2 text-[11px] ${statusClasses(order.status)}`}>
                           {getCustomerStatusLabel(order.status, order.orderType)}
                         </Badge>
                       ) : loadError ? (
-                        <Badge variant="outline" className="h-6 rounded-full border-amber-200 bg-amber-50 text-amber-800">Status unavailable</Badge>
+                        <Badge variant="outline" className="h-5 rounded-full border-amber-200 bg-amber-50 px-2 text-[11px] text-amber-800">Status unavailable</Badge>
                       ) : loaded ? (
-                        <Badge variant="outline" className="h-6 rounded-full border-muted text-muted-foreground">Order not found</Badge>
+                        <Badge variant="outline" className="h-5 rounded-full border-muted px-2 text-[11px] text-muted-foreground">Order not found</Badge>
                       ) : (
-                        <Skeleton className="h-6 w-28 rounded-full" />
+                        <Skeleton className="h-5 w-24 rounded-full" />
                       )}
-                      <span className="text-xs text-muted-foreground">{formatPlacedAt(entry.createdAt)}</span>
+                      <span className="whitespace-nowrap text-[11px] text-muted-foreground">{formatPlacedAt(entry.createdAt)}</span>
                     </div>
-                    <Button type="button" variant="link" className="mt-2 h-auto p-0 text-sm" onClick={() => openTracking(entry.trackingToken, entry.citySlug)}>
-                      View order details <ArrowRight className="ml-1 size-4" aria-hidden="true" />
-                    </Button>
                   </CardContent>
                 </Card>
               );

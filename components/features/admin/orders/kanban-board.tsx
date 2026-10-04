@@ -5,6 +5,8 @@ import {
   DndContext,
   DragOverlay,
   closestCorners,
+  pointerWithin,
+  type CollisionDetection,
   KeyboardSensor,
   PointerSensor,
   useSensor,
@@ -13,7 +15,7 @@ import {
   DragEndEvent,
 } from "@dnd-kit/core";
 import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from "react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { getLiveOrders, updateLiveOrderStatus, OrderStatus, LiveOrderProjection } from "@/server/actions/live-orders";
 import { boardStatus, canTransitionForFulfillment } from "@/lib/orders/fsm";
 import { KanbanColumn } from "./kanban-column";
@@ -85,6 +87,11 @@ const ADMIN_COLUMNS: OrderStatus[] = [
   "delivered",
 ];
 
+const pointerFirstCollisionDetection: CollisionDetection = (args) => {
+  const pointerCollisions = pointerWithin(args);
+  return pointerCollisions.length > 0 ? pointerCollisions : closestCorners(args);
+};
+
 export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
   const isKitchen = role === "kitchen";
   const columns = isKitchen ? KITCHEN_COLUMNS : ADMIN_COLUMNS;
@@ -120,35 +127,12 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
     minutes: "30",
   });
   
-  const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const searchQuery = searchParams.get("search") || "";
-  const [searchDraft, setSearchDraft] = useState({ query: searchQuery, value: searchQuery });
-  const searchInput = searchDraft.query === searchQuery ? searchDraft.value : searchQuery;
+  const [searchInput, setSearchInput] = useState(searchQuery);
+  const [typeFilter, setTypeFilter] = useState(searchParams.get("type") || "all");
   const deferredSearchQuery = useDeferredValue(searchInput);
-  const typeFilter = searchParams.get("type") || "all";
-  const searchParamsValue = searchParams.toString();
-
-  const setSearchQuery = (value: string) => setSearchDraft({ query: searchQuery, value });
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const params = new URLSearchParams(searchParamsValue);
-      if (searchInput) params.set("search", searchInput);
-      else params.delete("search");
-      const next = params.toString();
-      if (next !== searchParamsValue) router.replace(`${pathname}${next ? `?${next}` : ""}`, { scroll: false });
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [searchInput, pathname, searchParamsValue, router]);
-
-  const setTypeFilter = (val: string) => {
-    const params = new URLSearchParams(searchParams.toString());
-    if (val && val !== "all") params.set("type", val);
-    else params.delete("type");
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
-  };
 
   // Fetch orders with polling
   const { data: result, isLoading, isError, error, refetch } = useQuery({
@@ -473,8 +457,8 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
               <Input
                 placeholder="Search by ID, name, or phone..."
                 className="pl-9 h-10 bg-card border shadow-sm focus-visible:ring-1 focus-visible:ring-primary text-sm"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
               />
             </div>
             <ToggleGroup type="single" value={typeFilter} onValueChange={(v) => v && setTypeFilter(v)} className="bg-card border p-1 shadow-sm w-full sm:w-auto justify-start sm:justify-end overflow-x-auto scrollbar-none">
@@ -503,7 +487,7 @@ export function LiveOrdersBoard({ role, restaurantId }: LiveOrdersBoardProps) {
         >
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCorners}
+            collisionDetection={pointerFirstCollisionDetection}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
           >

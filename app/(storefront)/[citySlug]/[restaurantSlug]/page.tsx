@@ -130,7 +130,7 @@ export default async function RestaurantMenuPage({
         tableName={tableContext?.tableName ?? null}
         cityHref={`/${citySlug}`}
       />
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] pt-5 sm:gap-8 sm:px-6 lg:px-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] pt-5 sm:px-6 lg:px-8">
         <RestaurantPresenceSections restaurant={restaurantDetails} data={presence} canOrder={canOrder} />
         <MenuNavigation
           categories={menuCategories}

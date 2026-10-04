@@ -6,13 +6,13 @@ import { Clock3, CreditCard, Phone, Star, Check } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandTiktok, IconBrandWhatsapp } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer";
 import { StorefrontProductCard } from "@/components/storefront/StorefrontProductCard";
 import type { StorefrontCapabilities } from "@/lib/storefront/storefront-capabilities";
 import type { RestaurantPresenceData } from "@/lib/storefront/restaurant-presence";
 import type { StorefrontMenuNavigationItem } from "@/lib/storefront/menu-navigation-types";
 import { RestaurantMenuGallery } from "@/components/storefront/restaurant/RestaurantMenuGallery";
+import { RestaurantSectionHeading } from "@/components/storefront/restaurant/RestaurantSectionHeading";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
 
 type PublicRestaurant = Pick<StorefrontCapabilities,
@@ -23,6 +23,14 @@ type PublicRestaurant = Pick<StorefrontCapabilities,
 
 const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
 const dayKeys = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+
+function formatBusinessTime(value: string) {
+  const [hourText, minute] = value.split(":");
+  const hour = Number(hourText);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !minute) return value;
+  const period = hour < 12 ? "AM" : "PM";
+  return `${hour % 12 || 12}:${minute} ${period}`;
+}
 
 function mapsUrl(restaurant: PublicRestaurant) {
   const latitude = Number(restaurant.latitude);
@@ -75,7 +83,7 @@ function HoursSection({ hours }: { hours: PublicRestaurant["businessHours"] }) {
     <div className="mt-4 ml-8 space-y-2.5 text-sm text-muted-foreground">
       {dayKeys.map((key, index) => {
         const day = hours.days[key];
-        return <div key={key} className="flex items-center justify-between gap-4"><span>{dayNames[index]}</span><span className="text-foreground">{day.enabled ? `${day.opensAt} – ${day.closesAt}` : "Closed"}</span></div>;
+        return <div key={key} className="flex items-center justify-between gap-4"><span>{dayNames[index]}</span><span className="text-foreground">{day.enabled ? `${formatBusinessTime(day.opensAt)} – ${formatBusinessTime(day.closesAt)}` : "Closed"}</span></div>;
       })}
       {hours.closedDates.length > 0 ? <p className="pt-1 text-xs">Holiday hours may vary.</p> : null}
     </div>
@@ -122,12 +130,12 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
 
   return <>
     {featuredItems.length > 0 ? <section aria-labelledby="restaurant-featured-heading" className="space-y-3">
-      <div className="flex items-end justify-between gap-3"><div><h2 id="restaurant-featured-heading" className="text-lg font-semibold tracking-tight">Featured</h2><p className="mt-0.5 text-sm text-muted-foreground">Recommended by the restaurant</p></div></div>
+      <RestaurantSectionHeading id="restaurant-featured-heading" title="Featured" description="Recommended by the restaurant" />
       <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{featuredItems.map((item) => <div className="w-[min(68vw,260px)] shrink-0 snap-start" key={item.id}><StorefrontProductCard item={item} restaurant={{ restaurantId: restaurant.restaurantId, restaurantName: restaurant.restaurantName, restaurantSlug: restaurant.restaurantSlug, citySlug: restaurant.citySlug }} categoryName={data.featuredItems.find((candidate) => candidate.id === item.id)?.categoryName ?? "Featured"} showRestaurantName={false} canOrder={canOrder} dineInOnly={restaurant.supportsDineIn && !restaurant.supportsDelivery && !restaurant.supportsPickup} variant="rail" actionThemeColor={restaurant.themeColor} directionsHref={mapsUrl(restaurant)} /></div>)}</div>
     </section> : null}
 
     {data.offers.length > 0 ? <section aria-labelledby="restaurant-offers-heading" className="space-y-3">
-      <div><h2 id="restaurant-offers-heading" className="text-lg font-semibold tracking-tight">Current offers</h2><p className="mt-0.5 text-sm text-muted-foreground">Available from this restaurant</p></div>
+      <RestaurantSectionHeading id="restaurant-offers-heading" title="Current offers" description="Available from this restaurant" />
       <div className="grid gap-3 sm:grid-cols-2">{data.offers.map((offer) => <Link key={offer.id} href={`/${restaurant.citySlug}/deals?q=${encodeURIComponent(offer.name)}`} className="flex min-h-24 items-center justify-between gap-4 rounded-lg border bg-card p-4 outline-none transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring">
         <span className="min-w-0"><Badge variant="secondary" className="mb-2 rounded-md">{offer.dealType === "event" ? offer.eventLabel || "Special offer" : "Combo deal"}</Badge><span className="block truncate font-semibold">{offer.name}</span>{offer.description?.trim() ? <span className="mt-0.5 line-clamp-1 block text-sm text-muted-foreground">{offer.description}</span> : null}</span>
         <span className="shrink-0 text-right"><span className="block font-bold tabular-nums">Rs {offer.dealPrice.toLocaleString()}</span>{offer.originalPrice > offer.dealPrice ? <span className="text-xs text-muted-foreground line-through">Rs {offer.originalPrice.toLocaleString()}</span> : null}</span>
@@ -137,12 +145,12 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
     {restaurant.menuImages.length > 0 ? <RestaurantMenuGallery restaurantName={restaurant.restaurantName} images={restaurant.menuImages} /> : null}
 
     <section aria-labelledby="restaurant-reviews-heading" className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 id="restaurant-reviews-heading" className="text-lg font-semibold tracking-tight">Verified reviews</h2><p className="mt-0.5 text-sm text-muted-foreground">{data.reviewSummary.count > 0 ? `${data.reviewSummary.rating.toFixed(1)} ★ · ${data.reviewSummary.count} verified ${data.reviewSummary.count === 1 ? "rating" : "ratings"}` : "No verified reviews yet"}</p></div></div>
+      <RestaurantSectionHeading id="restaurant-reviews-heading" title="Verified reviews" description={data.reviewSummary.count > 0 ? `${data.reviewSummary.rating.toFixed(1)} ★ · ${data.reviewSummary.count} verified ${data.reviewSummary.count === 1 ? "rating" : "ratings"}` : "No verified reviews yet"} />
       {reviews.length > 0 ? <div className="space-y-2">{reviews.slice(0, 3).map((review, index) => <article key={`${review.createdAt}-${index}`} className="rounded-lg border bg-card px-4 py-3"><div className="flex items-center gap-1.5 text-sm font-semibold"><Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{review.rating}.0<span className="font-normal text-muted-foreground">· Verified diner</span></div><p className="mt-1 line-clamp-3 whitespace-pre-line text-sm leading-5 text-muted-foreground">{review.comment}</p></article>)}</div> : null}
     </section>
 
-    {description ? <section aria-labelledby="restaurant-about-heading" className="space-y-1.5 pt-2">
-      <div><h2 id="restaurant-about-heading" className="text-lg font-semibold tracking-tight">About {restaurant.restaurantName}</h2></div>
+    {description ? <section aria-labelledby="restaurant-about-heading" className="space-y-3">
+      <RestaurantSectionHeading id="restaurant-about-heading" title={`About ${restaurant.restaurantName}`} />
       <p className="line-clamp-3 whitespace-pre-line break-words text-sm leading-snug text-muted-foreground">{description}</p>
       {description.length > 220 ? <Drawer><DrawerTrigger asChild><Button variant="link" className="h-8 px-0 text-sm font-medium">Read more</Button></DrawerTrigger><DrawerContent className="max-h-[80svh] rounded-t-2xl px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]"><DrawerHeader className="px-0 text-left"><DrawerTitle>About {restaurant.restaurantName}</DrawerTitle><DrawerDescription>More about the restaurant</DrawerDescription></DrawerHeader><p className="overflow-y-auto whitespace-pre-line break-words pb-4 text-sm leading-snug text-muted-foreground">{description}</p></DrawerContent></Drawer> : null}
     </section> : null}
@@ -151,8 +159,8 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
       {socials.map(({ key, label, href, Icon, colorClass }) => <Button key={key} asChild variant="ghost" size="icon" className={`size-11 rounded-full transition-colors ${colorClass}`}><a href={href} onClick={() => trackAnalyticsEvent({ type: "social_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, network: key as "whatsapp" | "instagram" | "facebook" | "tiktok" })} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} on ${label}`} title={label}><Icon className="size-5" aria-hidden="true" /></a></Button>)}
     </nav> : null}
 
-    <section aria-labelledby="restaurant-information-heading" className="space-y-4 pt-2">
-      <div><h2 id="restaurant-information-heading" className="text-lg font-semibold tracking-tight">Restaurant information</h2></div>
+    <section aria-labelledby="restaurant-information-heading" className="space-y-3">
+      <RestaurantSectionHeading id="restaurant-information-heading" title="Restaurant information" />
       <div className="divide-y divide-border/60">
         <HoursSection hours={restaurant.businessHours} />
         
@@ -176,9 +184,8 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
       </div>
     </section>
 
-    {restaurant.ownerAdminName?.trim() || ownerPhone ? <section aria-labelledby="restaurant-owner-heading" className="space-y-4 pt-2">
-      <Separator />
-      <div><h2 id="restaurant-owner-heading" className="text-lg font-semibold tracking-tight">Meet the owner</h2><p className="mt-0.5 text-sm text-muted-foreground">The people behind the restaurant</p></div>
+    {restaurant.ownerAdminName?.trim() || ownerPhone ? <section aria-labelledby="restaurant-owner-heading" className="space-y-3">
+      <RestaurantSectionHeading id="restaurant-owner-heading" title="Meet the owner" description="The people behind the restaurant" />
       <div className="flex flex-col gap-1 text-sm">
         {restaurant.ownerAdminName?.trim() ? <p className="font-medium text-foreground">{restaurant.ownerAdminName}</p> : null}
         {ownerPhone ? <CopyPhoneButton phoneNumber={restaurant.ownerAdminPhone!} className="inline-flex w-fit items-center gap-2 text-muted-foreground hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" /> : null}

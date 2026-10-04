@@ -1031,9 +1031,6 @@ export const KanbanCard = React.memo(function KanbanCard({
                   <div className="flex items-center gap-2 text-sm font-bold text-purple-600 dark:text-purple-400">
                     <UtensilsCrossed className="h-4 w-4 shrink-0" />
                     <span className="truncate">{order.tableNumber || "N/A"}</span>
-                    {order.tableCategoryName && order.tableCategoryName.toLowerCase() !== "general" && (
-                      <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 bg-primary/10 text-primary border border-primary/20 shrink-0">{order.tableCategoryName}</span>
-                    )}
                     <span className="text-muted-foreground font-normal">•</span>
                     <span className="text-foreground font-semibold truncate">{order.waiterName || "Unassigned"}</span>
                   </div>
