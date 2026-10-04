@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff, LoaderCircle, LockKeyhole, Phone, UserRound } from "lucide-react";
+import { OTPInput, REGEXP_ONLY_DIGITS, type SlotProps } from "input-otp";
 import { useForm, useWatch } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +28,38 @@ function FormField({ id, label, icon: Icon, error, children }: {
   id: string; label: string; icon: typeof Phone; error?: string; children: React.ReactNode;
 }) {
   return <div className="pt-2"><div className="relative z-0 mt-1">{children}<label htmlFor={id} className="absolute top-3 -z-10 origin-[0] -translate-y-6 scale-75 transform inline-flex items-center text-sm text-muted-foreground duration-300 peer-placeholder-shown:translate-y-0 peer-placeholder-shown:scale-100 peer-focus:-translate-y-6 peer-focus:scale-75 peer-focus:start-0 peer-focus:text-primary"><Icon className="mr-1.5 size-4" aria-hidden="true" />{label}</label></div>{error ? <p className="mt-2 text-sm text-destructive" role="alert">{error}</p> : null}</div>;
+}
+
+function OtpCodeInput({ id, label, value, onChange }: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return <div className="space-y-2">
+    <Label htmlFor={id}>{label}</Label>
+    <OTPInput
+      id={id}
+      aria-label={label}
+      autoComplete="one-time-code"
+      inputMode="numeric"
+      pattern={REGEXP_ONLY_DIGITS}
+      maxLength={6}
+      value={value}
+      onChange={(nextValue) => onChange(nextValue.replace(/\D/g, "").slice(0, 6))}
+      containerClassName="flex w-full max-w-sm items-center justify-between gap-2"
+      render={({ slots }) => <>
+        {slots.map((slot, index) => <OtpCodeSlot key={index} {...slot} />)}
+      </>}
+    />
+  </div>;
+}
+
+function OtpCodeSlot({ char, isActive, hasFakeCaret }: SlotProps) {
+  return <div className={`relative flex size-12 flex-1 items-center justify-center rounded-md border bg-background text-lg font-semibold tabular-nums transition-colors ${isActive ? "border-primary ring-2 ring-primary/20" : "border-input"}`}>
+    {char}
+    {hasFakeCaret ? <span className="h-5 w-px animate-pulse bg-foreground" aria-hidden="true" /> : null}
+  </div>;
 }
 
 function PasswordField({ id, label, error, value, onChange, autoComplete, minLength }: {
@@ -155,7 +188,7 @@ export function CustomerSignupForm() {
         <div className="min-w-0"><p className="text-sm font-medium">Verify your number</p><p className="mt-1 truncate text-sm text-muted-foreground">Code sent to {form.getValues("phone")}</p></div>
         <Button type="button" variant="ghost" size="sm" className="shrink-0 text-primary" onClick={() => { setStep("details"); setCode(""); setServerError(null); setNotice(null); }}>Change</Button>
       </div>
-      <div className="space-y-2"><Label htmlFor="customer-signup-code">WhatsApp verification code</Label><Input id="customer-signup-code" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]*" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" className="h-12 text-center text-lg tracking-[0.4em]" /></div>
+      <OtpCodeInput id="customer-signup-code" label="WhatsApp verification code" value={code} onChange={setCode} />
     </> : null}
     {step === "password" ? <>
       <div className="rounded-md border border-emerald-600/20 bg-emerald-600/5 px-3 py-2 text-sm text-emerald-800">Mobile number verified: {form.getValues("phone")}</div>
@@ -202,7 +235,7 @@ export function CustomerPasswordResetForm() {
   return <form onSubmit={submitReset} className="space-y-5" noValidate>
     <FormField id="reset-phone" label="Mobile number" icon={Phone}><Input id="reset-phone" type="tel" inputMode="tel" autoComplete="tel-national" placeholder=" " maxLength={24} className="peer block h-auto w-full appearance-none rounded-none border-0 border-b-2 border-foreground/20 bg-transparent px-0 py-2.5 text-sm text-foreground shadow-none focus-visible:border-primary focus-visible:ring-0" value={phone} onChange={(event) => setPhone(event.target.value)} /></FormField>
     {!requested ? <Button type="button" disabled={busy} onClick={() => void sendCode()} className="h-12 w-full bg-primary text-white hover:bg-primary/90">{busy ? "Sending code…" : "Send recovery code"}</Button> : <>
-      <div className="space-y-2"><Label htmlFor="reset-code">WhatsApp recovery code</Label><Input id="reset-code" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} className="h-12 text-center text-lg tracking-[0.4em]" /></div>
+      <OtpCodeInput id="reset-code" label="WhatsApp recovery code" value={code} onChange={setCode} />
       <PasswordField id="reset-password" label="New password" value={password} onChange={setPassword} autoComplete="new-password" minLength={10} />
       {notice ? <p role="status" className="text-sm text-muted-foreground">{notice}</p> : null}
       <Button type="submit" disabled={busy} className="h-12 w-full bg-primary text-white hover:bg-primary/90">{busy ? "Updating password…" : "Reset password"}</Button>
