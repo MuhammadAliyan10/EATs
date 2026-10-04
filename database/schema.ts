@@ -906,6 +906,7 @@ export const marketplaceContent = pgTable("marketplace_content", {
   ctaLabel: varchar("cta_label", { length: 40 }),
   ctaType: varchar("cta_type", { length: 24 }), // none, restaurant, restaurants, menu, deals, search
   ctaRestaurantId: uuid("cta_restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+  targetRestaurantId: uuid("target_restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }),
   citySlug: text("city_slug").references(() => cities.slug, { onDelete: "restrict", onUpdate: "cascade" }), // null = global
   capability: varchar("capability", { length: 16 }).default("all").notNull(), // all, delivery, pickup, dine_in
   status: varchar("status", { length: 16 }).default("draft").notNull(),
@@ -923,6 +924,7 @@ export const marketplaceContent = pgTable("marketplace_content", {
   liveCityIdx: index("marketplace_content_live_city_idx").on(table.citySlug, table.status, table.type, table.startsAt, table.endsAt),
   listingIdx: index("marketplace_content_listing_idx").on(table.type, table.status, table.updatedAt),
   cityOrderIdx: index("marketplace_content_city_order_idx").on(table.citySlug, table.sectionOrder),
+  targetRestaurantIdx: index("marketplace_content_target_restaurant_idx").on(table.targetRestaurantId, table.status, table.startsAt, table.endsAt),
   datesValid: check("marketplace_content_dates_valid", sql`${table.endsAt} is null or ${table.startsAt} is null or ${table.endsAt} > ${table.startsAt}`),
   statusValid: check("marketplace_content_status_valid", sql`${table.status} in ('draft', 'scheduled', 'published', 'archived')`),
   typeValid: check("marketplace_content_type_valid", sql`${table.type} in ('hero', 'banner', 'collection', 'announcement')`),

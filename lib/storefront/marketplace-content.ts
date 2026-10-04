@@ -58,6 +58,7 @@ async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePay
   const candidates = await db.select().from(marketplaceContent)
     .where(and(
       or(isNull(marketplaceContent.citySlug), eq(marketplaceContent.citySlug, citySlug)),
+      isNull(marketplaceContent.targetRestaurantId),
       or(
         eq(marketplaceContent.status, "published"),
         and(eq(marketplaceContent.status, "scheduled"), isNotNull(marketplaceContent.startsAt)),
@@ -220,7 +221,8 @@ async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePay
           : campaign.ctaType === "deals" ? `/${citySlug}/deals` : null;
     const imageUrl = safeCampaignImage(campaign.imageUrl);
     const mobileImageUrl = safeCampaignImage(campaign.mobileImageUrl);
-    if ((campaign.type === "hero" || campaign.type === "banner") && (!imageUrl || !ctaHref || !campaign.ctaLabel)) return [];
+    if (campaign.type === "hero" && (!imageUrl || !ctaHref || !campaign.ctaLabel)) return [];
+    if (campaign.type === "banner" && (!ctaHref || !campaign.ctaLabel)) return [];
 
     const expectedType = campaign.collectionType === "restaurants" ? "restaurant" : campaign.collectionType === "items" ? "item" : "deal";
     const campaignEntities: MarketplaceHomeEntity[] = [];
@@ -254,5 +256,48 @@ export function getMarketplaceHomeContent(citySlug: string) {
   if (normalized.length > 100 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(normalized)) return Promise.resolve({ sections: [], dealSelections: [] });
   return unstable_cache(() => readMarketplaceHome(normalized), ["marketplace-home-v2", normalized], {
     revalidate: 10, tags: ["marketplace-content", `marketplace-city-${normalized}`],
+  })();
+}
+
+/** Restaurant profile announcements are isolated from city-wide marketplace placements. */
+export function getRestaurantMarketplaceAnnouncements(restaurant: { id: string; citySlug: string }) {
+  return unstable_cache(async () => {
+    const now = new Date();
+    const campaigns = await db.select().from(marketplaceContent).where(and(
+      eq(marketplaceContent.targetRestaurantId, restaurant.id),
+      eq(marketplaceContent.citySlug, restaurant.citySlug),
+      eq(marketplaceContent.type, "announcement"),
+      or(eq(marketplaceContent.status, "published"), and(eq(marketplaceContent.status, "scheduled"), isNotNull(marketplaceContent.startsAt))),
+      or(isNull(marketplaceContent.startsAt), lte(marketplaceContent.startsAt, now)),
+      or(isNull(marketplaceContent.endsAt), sql`${marketplaceContent.endsAt} > ${now}`),
+    )).orderBy(desc(marketplaceContent.priority), asc(marketplaceContent.sectionOrder), desc(marketplaceContent.publishedAt), asc(marketplaceContent.id)).limit(3);
+    const ctaIds = campaigns.flatMap((campaign) => campaign.ctaRestaurantId ? [campaign.ctaRestaurantId] : []);
+    const ctaRestaurants = ctaIds.length ? await db.select({ id: restaurants.id, slug: restaurants.slug, citySlug: restaurants.citySlug, active: restaurants.isActive }).from(restaurants).where(inArray(restaurants.id, ctaIds)) : [];
+    const restaurantById = new Map(ctaRestaurants.filter((row) => row.active && row.citySlug === restaurant.citySlug).map((row) => [row.id, row]));
+    return campaigns.flatMap((campaign): MarketplaceHomeSection[] => {
+      const target = campaign.ctaRestaurantId ? restaurantById.get(campaign.ctaRestaurantId) : null;
+      const ctaHref = campaign.ctaType === "restaurant" ? (target ? `/${target.citySlug}/${target.slug}` : null)
+        : campaign.ctaType === "restaurants" ? `/${restaurant.citySlug}/restaurants`
+          : campaign.ctaType === "menu" ? `/${restaurant.citySlug}/menu`
+            : campaign.ctaType === "deals" ? `/${restaurant.citySlug}/deals` : null;
+      if (campaign.ctaType === "restaurant" && !ctaHref) return [];
+      return [{
+        campaignId: campaign.id,
+        citySlug: restaurant.citySlug,
+        type: "announcement",
+        collectionType: null,
+        title: campaign.title,
+        subtitle: campaign.subtitle,
+        message: campaign.message,
+        imageUrl: null,
+        mobileImageUrl: null,
+        ctaLabel: campaign.ctaLabel,
+        ctaHref,
+        entities: [],
+      }];
+    });
+  }, ["restaurant-announcements-v1", restaurant.id, restaurant.citySlug], {
+    revalidate: 10,
+    tags: ["marketplace-content", `marketplace-city-${restaurant.citySlug}`],
   })();
 }

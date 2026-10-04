@@ -50,10 +50,9 @@ function CampaignSection({ section, priority }: { section: MarketplaceHomeSectio
     {section.ctaHref && section.ctaLabel ? <Link className="inline-flex min-h-10 shrink-0 items-center gap-1 text-sm font-semibold text-primary" href={section.ctaHref}>{section.ctaLabel}<ArrowRight className="size-4" aria-hidden="true" /></Link> : null}
   </aside></CampaignAnalyticsBoundary>;
 
-  if (section.type === "banner") return <CampaignAnalyticsBoundary campaignId={section.campaignId} citySlug={section.citySlug}><Link href={section.ctaHref!} className="group relative block min-h-28 w-full overflow-hidden bg-muted sm:min-h-32">
-    <CampaignImage src={section.imageUrl} alt={section.title} sizes="100vw" />
-    <div className="absolute inset-0 bg-gradient-to-r from-black/70 to-transparent" aria-hidden="true" />
-    <div className="relative z-10 flex min-h-28 flex-col justify-center px-5 py-4 text-white sm:px-7"><p className="font-bold">{section.title}</p>{section.subtitle ? <p className="text-sm text-white/90">{section.subtitle}</p> : null}{section.ctaLabel ? <span className="mt-1 inline-flex items-center gap-1 text-sm font-semibold">{section.ctaLabel}<ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span> : null}</div>
+  if (section.type === "banner") return <CampaignAnalyticsBoundary campaignId={section.campaignId} citySlug={section.citySlug}><Link href={section.ctaHref!} className={`group relative block min-h-28 w-full overflow-hidden sm:min-h-32 ${section.imageUrl ? "bg-muted" : "border-y border-primary/10 bg-primary/5"}`}>
+    {section.imageUrl ? <><CampaignImage src={section.imageUrl} alt={section.title} sizes="100vw" /><div className="absolute inset-0 bg-gradient-to-r from-black/70 to-transparent" aria-hidden="true" /></> : null}
+    <div className={`relative z-10 flex min-h-28 flex-col justify-center px-5 py-4 sm:px-7 ${section.imageUrl ? "text-white" : "text-foreground"}`}><p className="font-bold">{section.title}</p>{section.subtitle ? <p className={section.imageUrl ? "text-sm text-white/90" : "text-sm text-muted-foreground"}>{section.subtitle}</p> : null}{section.ctaLabel ? <span className={`mt-1 inline-flex items-center gap-1 text-sm font-semibold ${section.imageUrl ? "" : "text-primary"}`}>{section.ctaLabel}<ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden="true" /></span> : null}</div>
   </Link></CampaignAnalyticsBoundary>;
 
   if (!section.entities.length) return null;
@@ -74,6 +73,11 @@ export function MarketplaceHero({ sections }: { sections: MarketplaceHomeSection
 export function MarketplaceAnnouncementsTop({ sections }: { sections: MarketplaceHomeSection[] }) {
   const announcements = sections.filter((section) => section.type === "announcement");
   return announcements.length ? <div className="flex w-full flex-col">{announcements.map((section, index) => <CampaignSection key={`${section.type}-${section.title}-${index}`} section={section} priority={false} />)}</div> : null;
+}
+
+/** Restaurant-specific announcement bars sit directly beneath the storefront navbar. */
+export function MarketplaceRestaurantAnnouncements({ sections }: { sections: MarketplaceHomeSection[] }) {
+  return sections.length ? <div className="flex w-full flex-col">{sections.map((section, index) => <CampaignSection key={`${section.campaignId}-${index}`} section={section} priority={false} />)}</div> : null;
 }
 
 /** Promotional banners follow the first discovery rail. */

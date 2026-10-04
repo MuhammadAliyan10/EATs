@@ -568,6 +568,13 @@
       "when": 1791100876342,
       "tag": "0080_little_sentinels",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1791116150373,
+      "tag": "0081_lively_mandrill",
+      "breakpoints": true
     }
   ]
 }

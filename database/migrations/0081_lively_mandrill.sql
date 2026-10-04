@@ -1,0 +1,3 @@
+ALTER TABLE "marketplace_content" ADD COLUMN "target_restaurant_id" uuid;--> statement-breakpoint
+ALTER TABLE "marketplace_content" ADD CONSTRAINT "marketplace_content_target_restaurant_id_restaurants_id_fk" FOREIGN KEY ("target_restaurant_id") REFERENCES "public"."restaurants"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "marketplace_content_target_restaurant_idx" ON "marketplace_content" USING btree ("target_restaurant_id","status","starts_at","ends_at");

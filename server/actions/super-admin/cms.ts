@@ -17,7 +17,7 @@ const inputSchema = z.object({
   subtitle: z.string().trim().max(180).default(""), message: z.string().trim().max(500).default(""),
   imageUrl: z.string().trim().max(500).default(""), mobileImageUrl: z.string().trim().max(500).default(""),
   ctaLabel: z.string().trim().max(40).default(""), ctaType: z.enum(["none", "restaurant", "restaurants", "menu", "deals"]).default("none"),
-  ctaRestaurantId: z.string().uuid().optional(), citySlug: z.string().max(100).nullable().default(null),
+  ctaRestaurantId: z.string().uuid().optional(), targetRestaurantId: z.string().uuid().nullable().default(null), citySlug: z.string().max(100).nullable().default(null),
   capability: z.enum(["all", "delivery", "pickup", "dine_in"]).default("all"),
   status: z.enum(["draft", "scheduled", "published", "archived"]), priority: z.coerce.number().int().min(-100).max(100).default(0),
   sectionOrder: z.coerce.number().int().min(0).max(1000).default(0),
@@ -28,6 +28,7 @@ const inputSchema = z.object({
   if (data.type !== "collection" && data.capability !== "all") ctx.addIssue({ code: "custom", path: ["capability"], message: "Capability targeting is only available for curated collections." });
   if (data.type === "collection" && !data.collectionType) ctx.addIssue({ code: "custom", path: ["collectionType"], message: "Choose a collection type." });
   if (data.type !== "collection" && data.entries.length) ctx.addIssue({ code: "custom", path: ["entries"], message: "Only collections can contain selected entities." });
+  if (data.type !== "announcement" && data.targetRestaurantId) ctx.addIssue({ code: "custom", path: ["targetRestaurantId"], message: "Only announcements can target a restaurant page." });
   if (data.entries.length > 0 && data.type === "collection") {
     const expected = data.collectionType === "restaurants" ? "restaurant" : data.collectionType === "items" ? "item" : "deal";
     if (data.entries.some((entry) => entry.type !== expected)) ctx.addIssue({ code: "custom", path: ["entries"], message: "Collection entries must match its selected type." });
@@ -35,7 +36,7 @@ const inputSchema = z.object({
   const isPublishing = data.status === "published" || data.status === "scheduled";
   if (isPublishing && data.ctaType === "restaurant" && !data.ctaRestaurantId) ctx.addIssue({ code: "custom", path: ["ctaRestaurantId"], message: "Choose a restaurant destination." });
   if (isPublishing && data.type === "hero" && (!data.imageUrl || data.ctaType === "none")) ctx.addIssue({ code: "custom", path: ["imageUrl"], message: "A hero needs an image and a valid destination." });
-  if (isPublishing && data.type === "banner" && (!data.imageUrl || data.ctaType === "none")) ctx.addIssue({ code: "custom", path: ["imageUrl"], message: "A promotional banner needs an image and a valid destination." });
+  if (isPublishing && data.type === "banner" && data.ctaType === "none") ctx.addIssue({ code: "custom", path: ["ctaType"], message: "A promotional banner needs a valid destination." });
 });
 
 async function requireSuperAdmin() {
@@ -47,6 +48,7 @@ async function requireSuperAdmin() {
 function invalidateMarketplace() {
   updateTag("marketplace-content");
   revalidatePath("/[citySlug]", "page");
+  revalidatePath("/[citySlug]/[restaurantSlug]", "page");
   revalidatePath("/super-admin/cms");
 }
 
@@ -64,19 +66,28 @@ async function validateEntities(data: z.infer<typeof inputSchema>) {
   const capabilityKey = data.capability === "dine_in" ? "dineIn" : data.capability;
   const capabilitySql = capabilityKey === "all" ? undefined : sql`${restaurants.features}->>'onlineStore' = 'true' and ${restaurants.features}->>${capabilityKey} = 'true'`;
   const orderableSql = sql`${restaurants.features}->>'onlineStore' = 'true' and (${restaurants.features}->>'delivery' = 'true' or ${restaurants.features}->>'pickup' = 'true' or ${restaurants.features}->>'dineIn' = 'true')`;
+  let targetRestaurantCitySlug: string | null = null;
+  if (data.targetRestaurantId) {
+    const [target] = await db.select({ id: restaurants.id, active: restaurants.isActive, city: restaurants.citySlug })
+      .from(restaurants).where(eq(restaurants.id, data.targetRestaurantId)).limit(1);
+    if (!target) throw new Error("Choose an existing restaurant for this announcement.");
+    if (data.status !== "draft" && data.status !== "archived" && !target.active) throw new Error("The target restaurant must be active before publishing this announcement.");
+    if (data.citySlug && target.city !== data.citySlug) throw new Error("The target restaurant must belong to the selected city.");
+    targetRestaurantCitySlug = target.city;
+  }
   if (data.ctaType === "restaurant" && data.ctaRestaurantId) {
     const [row] = await db.select({ id: restaurants.id, active: restaurants.isActive, city: restaurants.citySlug, features: restaurants.features }).from(restaurants).where(eq(restaurants.id, data.ctaRestaurantId)).limit(1);
     if (!row || !row.active || (data.citySlug && row.city !== data.citySlug)) throw new Error("Choose an active restaurant in the selected city.");
     const features = restaurantFeaturesSchema.safeParse(row.features);
     if (!features.success || (data.capability === "delivery" && !features.data.delivery) || (data.capability === "pickup" && !features.data.pickup) || (data.capability === "dine_in" && !features.data.dineIn)) throw new Error("The destination restaurant does not support this campaign context.");
   }
-  if (data.status === "draft" || data.status === "archived") return;
+  if (data.status === "draft" || data.status === "archived") return targetRestaurantCitySlug;
   if (data.capability !== "all") {
     const cityFilter = data.citySlug ? eq(restaurants.citySlug, data.citySlug) : undefined;
     const eligible = await db.select({ id: restaurants.id }).from(restaurants).where(and(eq(restaurants.isActive, true), cityFilter, capabilitySql)).limit(1);
     if (!eligible.length) throw new Error("No active restaurant in this audience supports the selected fulfillment context.");
   }
-  if ((data.type === "hero" || data.type === "banner") && !data.imageUrl) throw new Error("Add an image before publishing this campaign.");
+  if (data.type === "hero" && !data.imageUrl) throw new Error("Add an image before publishing this hero.");
   if (data.type === "collection") {
     if (!data.collectionType || data.entries.length === 0) throw new Error("Add at least one eligible item to the collection before publishing.");
     const ids = data.entries.map((entry) => entry.id);
@@ -94,6 +105,7 @@ async function validateEntities(data: z.infer<typeof inputSchema>) {
       if (rows.length !== ids.length) throw new Error("Every featured deal must be active, in date, in an active restaurant, and match the selected city/context.");
     }
   }
+  return targetRestaurantCitySlug;
 }
 
 export async function getMarketplaceCMS(input: { search?: string; type?: string; city?: string; status?: string; page?: number; pageSize?: number } = {}) {
@@ -142,9 +154,9 @@ export async function getMarketplaceCMS(input: { search?: string; type?: string;
   const live = overviewRows.filter((row) => ["published", "scheduled"].includes(row.status) && (!row.startsAt || row.startsAt.getTime() <= now) && (!row.endsAt || row.endsAt.getTime() > now));
   const upcoming = overviewRows.filter((row) => row.status === "scheduled" && row.startsAt && row.startsAt.getTime() > now);
   const expired = overviewRows.filter((row) => row.endsAt && row.endsAt.getTime() <= now);
-  const issues = overviewRows.filter((row) => ((row.type === "hero" || row.type === "banner") && !row.imageUrl) || (row.citySlug && !cityRows.some((city) => city.slug === row.citySlug && city.isActive)));
+  const issues = overviewRows.filter((row) => (row.type === "hero" && !row.imageUrl) || (row.citySlug && !cityRows.some((city) => city.slug === row.citySlug && city.isActive)));
   const total = Number(totalRows[0]?.total ?? 0);
-  return { items: rows.map((row) => ({ ...row, entries: groupedEntries.get(row.id) ?? [], issues: [...((row.type === "hero" || row.type === "banner") && !row.imageUrl ? ["Image is missing"] : []), ...(row.citySlug && !cityRows.some((city) => city.slug === row.citySlug && city.isActive) ? ["Target city is inactive or missing"] : []), ...(refIssues.get(row.id) ?? [])] })), cities: cityRows, page: filters.page, pageSize: filters.pageSize, total, pageCount: Math.ceil(total / filters.pageSize), counts: { published: Number(stats.find((row) => row.status === "published")?.total ?? 0), draft: Number(stats.find((row) => row.status === "draft")?.total ?? 0), scheduled: Number(stats.find((row) => row.status === "scheduled")?.total ?? 0), expired: expired.length, issues: issues.length, live: live.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, endsAt: row.endsAt })), upcoming: upcoming.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, startsAt: row.startsAt })) } };
+  return { items: rows.map((row) => ({ ...row, entries: groupedEntries.get(row.id) ?? [], issues: [...(row.type === "hero" && !row.imageUrl ? ["Hero image is missing"] : []), ...(row.citySlug && !cityRows.some((city) => city.slug === row.citySlug && city.isActive) ? ["Target city is inactive or missing"] : []), ...(refIssues.get(row.id) ?? [])] })), cities: cityRows, page: filters.page, pageSize: filters.pageSize, total, pageCount: Math.ceil(total / filters.pageSize), counts: { published: Number(stats.find((row) => row.status === "published")?.total ?? 0), draft: Number(stats.find((row) => row.status === "draft")?.total ?? 0), scheduled: Number(stats.find((row) => row.status === "scheduled")?.total ?? 0), expired: expired.length, issues: issues.length, live: live.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, endsAt: row.endsAt })), upcoming: upcoming.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, startsAt: row.startsAt })) } };
 }
 
 export async function searchMarketplaceEntities(input: { type: "restaurants" | "items" | "deals"; query?: string; citySlug?: string; ids?: string[] }) {
@@ -157,39 +169,40 @@ export async function searchMarketplaceEntities(input: { type: "restaurants" | "
   const findByItemId = parsed.ids?.length ? inArray(menuItems.id, parsed.ids) : undefined;
   const findByDealId = parsed.ids?.length ? inArray(deals.id, parsed.ids) : undefined;
   const textFilter = parsed.query.length >= 2 ? ilike(restaurants.name, pattern) : undefined;
-  if (parsed.type === "restaurants") return db.select({ id: restaurants.id, name: restaurants.name, restaurantName: restaurants.name }).from(restaurants).where(and(eq(restaurants.isActive, true), cityFilter, findById ?? textFilter)).orderBy(asc(restaurants.name)).limit(20);
-  if (parsed.type === "items") return db.select({ id: menuItems.id, name: menuItems.name, restaurantName: restaurants.name }).from(menuItems).innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId)).innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, restaurants.id))).where(and(eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(restaurants.isActive, true), eq(categories.isActive, true), eq(categories.isArchived, false), cityFilter, findByItemId ?? (parsed.query.length >= 2 ? ilike(menuItems.name, pattern) : undefined))).orderBy(asc(menuItems.name)).limit(20);
-  return db.select({ id: deals.id, name: deals.name, restaurantName: restaurants.name }).from(deals).innerJoin(restaurants, eq(restaurants.id, deals.restaurantId)).where(and(eq(deals.isActive, true), eq(deals.isArchived, false), eq(restaurants.isActive, true), cityFilter, findByDealId ?? (parsed.query.length >= 2 ? ilike(deals.name, pattern) : undefined))).orderBy(asc(deals.name)).limit(20);
+  if (parsed.type === "restaurants") return db.select({ id: restaurants.id, name: restaurants.name, restaurantName: restaurants.name, citySlug: restaurants.citySlug }).from(restaurants).where(and(eq(restaurants.isActive, true), cityFilter, findById ?? textFilter)).orderBy(asc(restaurants.name)).limit(20);
+  if (parsed.type === "items") return db.select({ id: menuItems.id, name: menuItems.name, restaurantName: restaurants.name, citySlug: restaurants.citySlug }).from(menuItems).innerJoin(restaurants, eq(restaurants.id, menuItems.restaurantId)).innerJoin(categories, and(eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, restaurants.id))).where(and(eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(restaurants.isActive, true), eq(categories.isActive, true), eq(categories.isArchived, false), cityFilter, findByItemId ?? (parsed.query.length >= 2 ? ilike(menuItems.name, pattern) : undefined))).orderBy(asc(menuItems.name)).limit(20);
+  return db.select({ id: deals.id, name: deals.name, restaurantName: restaurants.name, citySlug: restaurants.citySlug }).from(deals).innerJoin(restaurants, eq(restaurants.id, deals.restaurantId)).where(and(eq(deals.isActive, true), eq(deals.isArchived, false), eq(restaurants.isActive, true), cityFilter, findByDealId ?? (parsed.query.length >= 2 ? ilike(deals.name, pattern) : undefined))).orderBy(asc(deals.name)).limit(20);
 }
 
 export async function saveMarketplaceContent(input: unknown) {
   const actor = await requireSuperAdmin();
   const data = inputSchema.parse(input);
-  if (!isSafeMarketplaceImage(data.imageUrl) || !isSafeMarketplaceImage(data.mobileImageUrl)) throw new Error("Images must use the verified Eats Marketplace R2 upload path.");
+  if (data.type === "hero" && (!isSafeMarketplaceImage(data.imageUrl) || !isSafeMarketplaceImage(data.mobileImageUrl))) throw new Error("Images must use the verified Eats Marketplace R2 upload path.");
   if (data.ctaType !== "none" && !data.ctaLabel) throw new Error("Add a label for the selected customer action.");
-  await validateEntities(data);
+  const targetRestaurantCitySlug = await validateEntities(data);
   const now = new Date();
   const status = data.status === "published" && data.startsAt && Date.parse(data.startsAt) > now.getTime() ? "scheduled" : data.status;
   const values = {
     type: data.type, collectionType: data.type === "collection" ? data.collectionType ?? null : null,
     internalName: data.internalName, title: data.title, subtitle: data.subtitle || null, message: data.message || null,
-    imageUrl: data.imageUrl || null, mobileImageUrl: data.mobileImageUrl || null, ctaLabel: data.ctaLabel || null,
+    imageUrl: data.type === "hero" ? data.imageUrl || null : null, mobileImageUrl: data.type === "hero" ? data.mobileImageUrl || null : null, ctaLabel: data.ctaLabel || null,
     ctaType: data.ctaType === "none" ? null : data.ctaType, ctaRestaurantId: data.ctaType === "restaurant" ? data.ctaRestaurantId ?? null : null,
-    citySlug: data.citySlug, capability: data.capability, status, priority: data.priority, sectionOrder: data.sectionOrder,
+    targetRestaurantId: data.type === "announcement" ? data.targetRestaurantId : null,
+    citySlug: targetRestaurantCitySlug ?? data.citySlug, capability: data.capability, status, priority: data.priority, sectionOrder: data.sectionOrder,
     startsAt: data.startsAt ? new Date(data.startsAt) : null, endsAt: data.endsAt ? new Date(data.endsAt) : null,
     updatedBy: actor.id, updatedAt: now,
     publishedAt: status === "published" ? now : null,
     archivedAt: status === "archived" ? now : null,
   };
   const contentId = await db.transaction(async (tx) => {
-    const cityOrderScope = data.citySlug ? eq(marketplaceContent.citySlug, data.citySlug) : isNull(marketplaceContent.citySlug);
+    const cityOrderScope = values.citySlug ? eq(marketplaceContent.citySlug, values.citySlug) : isNull(marketplaceContent.citySlug);
     const previous = data.id ? await tx.query.marketplaceContent.findFirst({ where: eq(marketplaceContent.id, data.id), columns: { citySlug: true, sectionOrder: true } }) : undefined;
-    const shouldReorder = !previous || previous.citySlug !== data.citySlug || previous.sectionOrder !== data.sectionOrder;
+    const shouldReorder = !previous || previous.citySlug !== values.citySlug || previous.sectionOrder !== data.sectionOrder;
     if (shouldReorder) await tx.update(marketplaceContent).set({ sectionOrder: sql`${marketplaceContent.sectionOrder} + 1`, updatedAt: now })
       .where(and(cityOrderScope, sql`${marketplaceContent.sectionOrder} >= ${data.sectionOrder}`, data.id ? ne(marketplaceContent.id, data.id) : undefined, ne(marketplaceContent.status, "archived")));
     if (data.type === "hero" && status !== "draft" && status !== "archived") {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('eats-marketplace-hero'))`);
-      const cityMatch = data.citySlug ? eq(marketplaceContent.citySlug, data.citySlug) : isNull(marketplaceContent.citySlug);
+      const cityMatch = values.citySlug ? eq(marketplaceContent.citySlug, values.citySlug) : isNull(marketplaceContent.citySlug);
       const overlaps = await tx.select({ id: marketplaceContent.id }).from(marketplaceContent).where(and(ne(marketplaceContent.id, data.id ?? "00000000-0000-0000-0000-000000000000"), eq(marketplaceContent.type, "hero"), cityMatch, inArray(marketplaceContent.status, ["published", "scheduled"]), sql`coalesce(${marketplaceContent.startsAt}, '-infinity'::timestamptz) < coalesce(${values.endsAt}, 'infinity'::timestamptz) and coalesce(${values.startsAt}, now()) < coalesce(${marketplaceContent.endsAt}, 'infinity'::timestamptz)`)).limit(1);
       if (overlaps.length) throw new Error("Another hero is already scheduled for this audience window. City-specific heroes can override a global hero.");
     }
@@ -204,11 +217,42 @@ export async function saveMarketplaceContent(input: unknown) {
       id = inserted[0]!.id;
     }
     if (data.entries.length) await tx.insert(marketplaceContentEntries).values(data.entries.map((entry, sortOrder) => ({ contentId: id!, entityType: entry.type, restaurantId: entry.type === "restaurant" ? entry.id : null, menuItemId: entry.type === "item" ? entry.id : null, dealId: entry.type === "deal" ? entry.id : null, sortOrder })));
-    await tx.insert(activityLog).values({ userId: null, action: `platform.marketplace_content.${!data.id ? "created" : status === "published" ? "published" : status === "archived" ? "archived" : "updated"}`, targetType: "marketplace_content", targetId: id!, metadata: { actorPlatformAdminId: actor.id, type: data.type, citySlug: data.citySlug, status } });
+    await tx.insert(activityLog).values({ userId: null, action: `platform.marketplace_content.${!data.id ? "created" : status === "published" ? "published" : status === "archived" ? "archived" : "updated"}`, targetType: "marketplace_content", targetId: id!, metadata: { actorPlatformAdminId: actor.id, type: data.type, citySlug: values.citySlug, targetRestaurantId: values.targetRestaurantId, status } });
     return id!;
   });
   invalidateMarketplace();
   return { success: true as const, id: contentId, status };
+}
+
+/** Archive removes a placement from customers; restore returns it safely to draft. */
+export async function setMarketplaceContentArchived(input: unknown) {
+  const actor = await requireSuperAdmin();
+  const parsed = z.object({ id: z.string().uuid(), expectedUpdatedAt: z.string().datetime(), archived: z.boolean() }).parse(input);
+  const now = new Date();
+  const status = parsed.archived ? "archived" : "draft";
+  await db.transaction(async (tx) => {
+    const [updated] = await tx.update(marketplaceContent).set({
+      status,
+      archivedAt: parsed.archived ? now : null,
+      publishedAt: null,
+      updatedBy: actor.id,
+      updatedAt: now,
+    }).where(and(
+      eq(marketplaceContent.id, parsed.id),
+      eq(marketplaceContent.updatedAt, new Date(parsed.expectedUpdatedAt)),
+      parsed.archived ? ne(marketplaceContent.status, "archived") : eq(marketplaceContent.status, "archived"),
+    )).returning({ id: marketplaceContent.id, type: marketplaceContent.type, citySlug: marketplaceContent.citySlug, targetRestaurantId: marketplaceContent.targetRestaurantId });
+    if (!updated) throw new Error("This content changed in another session. Refresh the list and try again.");
+    await tx.insert(activityLog).values({
+      userId: null,
+      action: parsed.archived ? "platform.marketplace_content.archived" : "platform.marketplace_content.restored",
+      targetType: "marketplace_content",
+      targetId: parsed.id,
+      metadata: { actorPlatformAdminId: actor.id, type: updated.type, citySlug: updated.citySlug, targetRestaurantId: updated.targetRestaurantId },
+    });
+  });
+  invalidateMarketplace();
+  return { success: true as const, status };
 }
 
 export async function duplicateMarketplaceContent(id: string) {

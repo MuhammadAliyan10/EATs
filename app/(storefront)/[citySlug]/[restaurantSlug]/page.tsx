@@ -11,6 +11,8 @@ import { getPublicMenuNavigation } from "@/lib/storefront/public-menu-navigation
 import { FloatingBucket } from "@/components/storefront/bucket/FloatingBucket";
 import { RestaurantPresenceSections } from "@/components/storefront/restaurant/RestaurantPresenceSections";
 import { getPublicRestaurantPresence } from "@/lib/storefront/restaurant-presence";
+import { getRestaurantMarketplaceAnnouncements } from "@/lib/storefront/marketplace-content";
+import { MarketplaceRestaurantAnnouncements } from "@/components/storefront/home/MarketplaceHomeContent";
 
 type RestaurantRouteProps = {
   params: Promise<{ citySlug: string; restaurantSlug: string }>;
@@ -82,9 +84,10 @@ export default async function RestaurantMenuPage({
     !fulfillmentContext.isValid ||
     fulfillmentContext.selectedType !== "dine_in"
   )) notFound();
-  const [menuCategories, presence] = await Promise.all([
+  const [menuCategories, presence, restaurantAnnouncements] = await Promise.all([
     getPublicMenuNavigation(tenant),
     getPublicRestaurantPresence(tenant),
+    getRestaurantMarketplaceAnnouncements({ id: tenant.restaurantId, citySlug: tenant.citySlug }),
   ]);
   // Dine-in can add items to the bucket only after a valid table QR has
   // established the table context. A regular restaurant/menu visit is browse-only
@@ -121,6 +124,7 @@ export default async function RestaurantMenuPage({
   return (
     <div className="min-h-[calc(100svh-3.5rem)] bg-muted/40 text-foreground">
       <Script id="restaurant-structured-data" type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replace(/</g, "\\u003c") }} />
+      <MarketplaceRestaurantAnnouncements sections={restaurantAnnouncements} />
       <RestaurantIdentity
         restaurant={capabilities}
         tableName={tableContext?.tableName ?? null}
