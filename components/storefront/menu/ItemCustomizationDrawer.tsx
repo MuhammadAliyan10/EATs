@@ -3,8 +3,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, MapPin, Minus, Plus, Star, Utensils } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, MapPin, Minus, Plus, Star, Utensils } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,9 +18,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 import { getCityMenuCustomization, getCityMenuReviews } from "@/server/actions/city-menu";
 import type { CityMenuCustomization, CityMenuRecommendation } from "@/lib/storefront/city-menu-types";
-import { useCartStore, type CartItemInput } from "@/lib/store/cart-store";
+import { useCartStore, type CartItem, type CartItemInput } from "@/lib/store/cart-store";
 import { formatCurrency } from "@/lib/utils";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
+import { drinkAddonKey, MAX_DRINK_ADDON_QUANTITY, MAX_DRINK_PRODUCTS_PER_ITEM, MAX_DRINK_VARIANT_LINES_PER_ITEM, MAX_TOTAL_DRINK_ADDON_QUANTITY } from "@/lib/store/drink-addons";
 
 export interface CustomizationProduct {
   id: string;
@@ -48,6 +50,7 @@ interface ItemCustomizationDrawerProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   unavailableAction?: { href: string; label: string; themeColor?: string };
+  editingCartItem?: CartItem;
 }
 
 function detailInput(product: CustomizationProduct) {
@@ -70,16 +73,15 @@ function RecommendationRail({
   isDrink = false,
   selectedDrinks,
   onDrinkQuantityChange,
-  onDrinkVariantChange,
 }: {
   title: string;
   items: CityMenuRecommendation[];
   onSelect: (item: CityMenuRecommendation) => void;
   isDrink?: boolean;
-  selectedDrinks?: Record<string, { quantity: number; variantId: string | null }>;
-  onDrinkQuantityChange?: (itemId: string, quantity: number) => void;
-  onDrinkVariantChange?: (itemId: string, variantId: string) => void;
+  selectedDrinks?: Record<string, number>;
+  onDrinkQuantityChange?: (itemId: string, variantId: string | null, quantity: number) => void;
 }) {
+  const [expandedDrinkId, setExpandedDrinkId] = useState<string | null>(null);
   if (items.length === 0) return null;
   return <section aria-label={title} className="space-y-3">
     <div className="flex items-center justify-between"><h2 className="text-base font-bold">{title}</h2><Badge variant="secondary">Optional</Badge></div>
@@ -88,25 +90,29 @@ function RecommendationRail({
         const hasRating = item.rating !== null && item.reviewCount > 0;
         const rating = hasRating ? (item.rating ?? 0) : 0;
         const ratingTone = rating >= 4 ? "bg-emerald-50 text-emerald-700" : rating >= 3 ? "bg-amber-50 text-amber-700" : rating > 0 ? "bg-orange-50 text-orange-700" : "bg-muted text-muted-foreground";
-        const selection = selectedDrinks?.[item.id] ?? { quantity: 0, variantId: null };
-        const selectedVariant = item.variants?.find((option) => option.id === selection.variantId);
-        const drinkPrice = selectedVariant?.price ?? item.price;
-        return isDrink ? <div key={item.id} className="flex w-full items-center gap-3 rounded-xl border bg-card p-2">
-          <span className={isDrink ? "relative block size-20 shrink-0 self-center overflow-hidden rounded-lg bg-muted" : "relative block aspect-[4/3] w-full bg-muted"}>
-            {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill sizes={isDrink ? "80px" : "160px"} className="object-cover" /> : <span className="flex size-full items-center justify-center text-muted-foreground"><Utensils className="size-6" aria-hidden="true" /></span>}
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 py-1">
-            <span className="flex min-w-0 items-center justify-between gap-2"><span className="line-clamp-1 text-sm font-semibold leading-5">{item.name}</span><span className="flex shrink-0 items-center gap-1">
-              <Button type="button" variant="outline" size="icon" className="size-7 rounded-full" aria-label={`Remove one ${item.name}`} onClick={() => onDrinkQuantityChange?.(item.id, Math.max(0, selection.quantity - 1))} disabled={selection.quantity === 0}><Minus className="size-3.5" /></Button>
-              <span className="min-w-4 text-center text-xs font-semibold" aria-live="polite">{selection.quantity}</span>
-              <Button type="button" variant="outline" size="icon" className="size-7 rounded-full" aria-label={`Add one ${item.name}`} onClick={() => onDrinkQuantityChange?.(item.id, Math.min(99, selection.quantity + 1))} disabled={selection.quantity >= 99 || Boolean(item.variants?.length && !selectedVariant)}><Plus className="size-3.5" /></Button>
-            </span></span>
-            {item.variants && item.variants.length > 0 ? <span className="flex flex-wrap gap-1">{item.variants.map((option) => <Badge key={option.id} asChild variant={option.id === selection.variantId ? "default" : "secondary"} className="h-5 cursor-pointer rounded-md px-1.5 text-[10px] font-medium"><button type="button" aria-pressed={option.id === selection.variantId} onClick={() => onDrinkVariantChange?.(item.id, option.id)}>{option.name}</button></Badge>)}</span> : null}
-            <span className="mt-auto flex items-center justify-between gap-1 pt-1">
-              <span className={`inline-flex min-h-5 items-center gap-1 rounded-full px-1.5 text-[11px] font-semibold ${ratingTone}`} aria-label={hasRating ? `${rating.toFixed(1)} out of 5, ${item.reviewCount} reviews` : "No reviews yet, rating 0"}><Star className={`size-3 ${hasRating ? "fill-current" : ""}`} aria-hidden="true" />{rating.toFixed(1)}</span>
-              <span className="truncate text-right text-xs font-bold">{item.displayPriceFrom && !selectedVariant ? "From " : ""}{formatCurrency(drinkPrice)}</span>
-            </span>
-          </span>
+        const variants = item.variants?.length ? item.variants : [{ id: "", name: "", price: item.price }];
+        const selectedLines = variants.map((option) => ({ option, quantity: selectedDrinks?.[drinkAddonKey(item.id, option.id || null)] ?? 0 })).filter((line) => line.quantity > 0);
+        const selectedQuantity = selectedLines.reduce((sum, line) => sum + line.quantity, 0);
+        const selectedTotal = selectedLines.reduce((sum, line) => sum + line.quantity * line.option.price, 0);
+        return isDrink ? <div key={item.id} className="overflow-hidden rounded-xl border bg-card">
+          <Button type="button" variant="ghost" aria-expanded={expandedDrinkId === item.id} aria-controls={`drink-options-${item.id}`} className="h-auto min-h-14 w-full justify-between gap-3 rounded-none px-3 py-2 text-left" onClick={() => setExpandedDrinkId((current) => current === item.id ? null : item.id)}>
+            <span className="min-w-0"><span className="block truncate text-sm font-semibold">{item.name}</span><span className="block truncate text-xs text-muted-foreground">{selectedQuantity ? `${selectedQuantity} selected · ${formatCurrency(selectedTotal)}` : item.variants?.length ? "Choose size" : formatCurrency(item.price)}</span></span>
+            {expandedDrinkId === item.id ? <ChevronDown className="size-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="size-4 shrink-0" aria-hidden="true" />}
+          </Button>
+          {expandedDrinkId === item.id ? <div id={`drink-options-${item.id}`} className="divide-y border-t px-3">
+            {variants.map((option) => {
+              const key = drinkAddonKey(item.id, option.id || null);
+              const selectedQty = selectedDrinks?.[key] ?? 0;
+              return <div key={key} className="flex min-h-14 items-center justify-between gap-3 py-2">
+                <span className="min-w-0"><span className="block truncate text-sm font-medium">{option.name || item.name}</span><span className="text-xs text-muted-foreground">{formatCurrency(option.price)}</span></span>
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <Button type="button" variant="outline" size="icon" className="size-9 rounded-full" aria-label={`Decrease ${item.name} ${option.name} quantity`} onClick={() => onDrinkQuantityChange?.(item.id, option.id || null, Math.max(0, selectedQty - 1))} disabled={selectedQty === 0}><Minus className="size-4" /></Button>
+                  <span className="min-w-6 text-center text-sm font-semibold tabular-nums" aria-live="polite">{selectedQty}</span>
+                  <Button type="button" variant="outline" size="icon" className="size-9 rounded-full" aria-label={`Increase ${item.name} ${option.name} quantity`} onClick={() => onDrinkQuantityChange?.(item.id, option.id || null, selectedQty + 1)} disabled={selectedQty >= MAX_DRINK_ADDON_QUANTITY}><Plus className="size-4" /></Button>
+                </span>
+              </div>;
+            })}
+          </div> : null}
         </div> : <button key={item.id} type="button" onClick={() => onSelect(item)} className="w-36 shrink-0 overflow-hidden rounded-xl border bg-card text-left transition-colors hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-40">
           <span className="relative block aspect-[4/3] w-full bg-muted">
             {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill sizes="160px" className="object-cover" /> : <span className="flex size-full items-center justify-center text-muted-foreground"><Utensils className="size-6" aria-hidden="true" /></span>}
@@ -156,6 +162,7 @@ function ProductExperienceContent({
   dineInOnly,
   allowOrdering,
   unavailableAction,
+  editingCartItem,
   onClose,
   onSelectProduct,
 }: {
@@ -163,6 +170,7 @@ function ProductExperienceContent({
   dineInOnly: boolean;
   allowOrdering: boolean;
   unavailableAction?: { href: string; label: string; themeColor?: string };
+  editingCartItem?: CartItem;
   onClose: () => void;
   onSelectProduct: (product: CustomizationProduct) => void;
 }) {
@@ -175,48 +183,48 @@ function ProductExperienceContent({
   const details = detailsQuery.data;
   const variants = details?.variants ?? [];
   const addOns = details?.addOns ?? [];
-  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
-  const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>([]);
-  const [quantity, setQuantity] = useState(1);
-  const [selectedDrinks, setSelectedDrinks] = useState<Record<string, { quantity: number; variantId: string | null }>>({});
-  const [instructions, setInstructions] = useState("");
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(() => editingCartItem?.variantId ?? null);
+  const [selectedAddOnIds, setSelectedAddOnIds] = useState<string[]>(() => (editingCartItem?.addOns ?? []).map((addOn) => addOn.id));
+  const [quantity, setQuantity] = useState(() => editingCartItem?.quantity ?? 1);
+  const [selectedDrinks, setSelectedDrinks] = useState<Record<string, number>>(() => Object.fromEntries((editingCartItem?.drinkAddons ?? []).map((drink) => [drinkAddonKey(drink.menuItemId, drink.variantId), drink.quantity])));
+  const [instructions, setInstructions] = useState(() => editingCartItem?.specialInstructions ?? "");
   const [pendingCartItem, setPendingCartItem] = useState<CartItemInput | null>(null);
   const [replaceCartOpen, setReplaceCartOpen] = useState(false);
   const addItem = useCartStore((state) => state.addItem);
+  const updateItem = useCartStore((state) => state.updateItem);
   const replaceCartForRestaurant = useCartStore((state) => state.replaceCartForRestaurant);
   const variant = variants.find((entry) => entry.id === selectedVariantId) ?? null;
   const requiresVariantSelection = variants.length > 0;
   const missingRequiredSelection = requiresVariantSelection && !variant;
   const selectedAddOns = addOns.filter((addOn) => selectedAddOnIds.includes(addOn.id));
   const unitPrice = (variant?.price ?? details?.price ?? product.price) + selectedAddOns.reduce((total, addOn) => total + addOn.price, 0);
-  const selectedDrinkItems = details?.drinks.filter((drink) => (selectedDrinks[drink.id]?.quantity ?? 0) > 0) ?? [];
-  const missingDrinkVariant = selectedDrinkItems.some((drink) => drink.variants?.length && !drink.variants.some((option) => option.id === selectedDrinks[drink.id]?.variantId));
-  const drinksSubtotal = selectedDrinkItems.reduce((total, drink) => {
-    const selection = selectedDrinks[drink.id];
-    const selectedDrinkVariant = drink.variants?.find((option) => option.id === selection?.variantId);
-    return total + (selectedDrinkVariant?.price ?? drink.price) * (selection?.quantity ?? 0);
-  }, 0);
+  const currentDrinkAddons = details?.drinks.flatMap((drink) => {
+    const options = drink.variants?.length ? drink.variants : [{ id: "", name: "", price: drink.price }];
+    return options.flatMap((option) => {
+      const quantity = selectedDrinks[drinkAddonKey(drink.id, option.id || null)] ?? 0;
+      return quantity > 0 ? [{ menuItemId: drink.id, variantId: option.id || null, name: drink.name, variantName: option.name || null, unitPrice: option.price, quantity, imageUrl: drink.imageUrl }] : [];
+    });
+  }) ?? [];
+  const currentDrinkKeys = new Set(currentDrinkAddons.map((drink) => drinkAddonKey(drink.menuItemId, drink.variantId)));
+  const staleDrinkAddons = (editingCartItem?.drinkAddons ?? []).filter((drink) => !currentDrinkKeys.has(drinkAddonKey(drink.menuItemId, drink.variantId)) && (selectedDrinks[drinkAddonKey(drink.menuItemId, drink.variantId)] ?? 0) > 0);
+  const selectedDrinkAddons = [...currentDrinkAddons, ...staleDrinkAddons.map((drink) => ({ ...drink, quantity: selectedDrinks[drinkAddonKey(drink.menuItemId, drink.variantId)] ?? 0 }))];
+  const drinksSubtotal = selectedDrinkAddons.reduce((total, addon) => total + addon.unitPrice * addon.quantity, 0);
   const subtotal = unitPrice * quantity + drinksSubtotal;
 
-  const addSelectedDrinks = () => {
-    if (!details) return;
-    for (const drink of selectedDrinkItems) {
-      const selection = selectedDrinks[drink.id];
-      const drinkVariant = drink.variants?.find((option) => option.id === selection?.variantId);
-      addItem({
-        menuItemId: drink.id,
-        restaurantId: details.restaurantId,
-        restaurantName: details.restaurantName,
-        restaurantSlug: details.restaurantSlug,
-        citySlug: details.citySlug,
-        name: drink.name,
-        variantId: drinkVariant?.id,
-        variantName: drinkVariant?.name,
-        quantity: selection?.quantity ?? 0,
-        unitPrice: drinkVariant?.price ?? drink.price,
-        imageUrl: drink.imageUrl,
-      });
+  const changeDrinkQuantity = (menuItemId: string, variantId: string | null, nextQuantity: number) => {
+    const key = drinkAddonKey(menuItemId, variantId);
+    const currentQuantity = selectedDrinks[key] ?? 0;
+    const nextLines = Object.entries(selectedDrinks).filter(([lineKey]) => lineKey !== key);
+    if (nextQuantity > 0) nextLines.push([key, nextQuantity]);
+    const selectedCount = nextLines.reduce((sum, [, lineQuantity]) => sum + lineQuantity, 0);
+    const selectedLineCount = nextLines.filter(([, lineQuantity]) => lineQuantity > 0).length;
+    const selectedProductCount = new Set(nextLines.filter(([, lineQuantity]) => lineQuantity > 0).map(([lineKey]) => lineKey.slice(0, lineKey.lastIndexOf(":")))).size;
+    if (nextQuantity > MAX_DRINK_ADDON_QUANTITY || selectedCount > MAX_TOTAL_DRINK_ADDON_QUANTITY || selectedLineCount > MAX_DRINK_VARIANT_LINES_PER_ITEM || selectedProductCount > MAX_DRINK_PRODUCTS_PER_ITEM) {
+      toast.error("Drink selection limit reached.");
+      return;
     }
+    if (nextQuantity === currentQuantity) return;
+    setSelectedDrinks(Object.fromEntries(nextLines));
   };
 
   const switchTo = (item: CityMenuRecommendation) => onSelectProduct({
@@ -246,6 +254,7 @@ function ProductExperienceContent({
       variantId: variant?.id,
       variantName: variant?.name,
       addOns: selectedAddOns.length ? selectedAddOns : undefined,
+      drinkAddons: selectedDrinkAddons.length ? selectedDrinkAddons : undefined,
       unitPrice,
       quantity,
       imageUrl: details.imageUrl || null,
@@ -254,19 +263,17 @@ function ProductExperienceContent({
   };
 
   const handleAdd = () => {
-    if (missingDrinkVariant) return;
     const item = createCartInput();
     if (!item || !allowOrdering) return;
-    const result = addItem(item);
+    const result = editingCartItem ? updateItem(editingCartItem.cartItemId, item) : addItem(item);
     if (result.status === "different_restaurant_confirmation_required") {
       setPendingCartItem(item);
       setReplaceCartOpen(true);
       return;
     }
-    if (result.status === "added" || result.status === "same_restaurant" || result.status === "replaced") trackAnalyticsEvent({ type: "add_to_cart", citySlug: product.citySlug, restaurantId: product.restaurantId, itemId: product.id });
-    addSelectedDrinks();
-    const drinkCount = selectedDrinkItems.reduce((total, drink) => total + (selectedDrinks[drink.id]?.quantity ?? 0), 0);
-    if (reportCartAddResult(result, `${quantity} × ${details?.name ?? product.name}${drinkCount > 0 ? ` and ${drinkCount} drink${drinkCount === 1 ? "" : "s"}` : ""} added to bucket`)) onClose();
+    if (!editingCartItem && (result.status === "added" || result.status === "same_restaurant" || result.status === "replaced")) trackAnalyticsEvent({ type: "add_to_cart", citySlug: product.citySlug, restaurantId: product.restaurantId, itemId: product.id });
+    const drinkCount = selectedDrinkAddons.reduce((total, addon) => total + addon.quantity, 0);
+    if (reportCartAddResult(result, editingCartItem ? "Bucket item updated." : `${quantity} × ${details?.name ?? product.name}${drinkCount > 0 ? ` and ${drinkCount} drink${drinkCount === 1 ? "" : "s"}` : ""} added to bucket`)) onClose();
   };
 
   const confirmCartReplacement = () => {
@@ -275,8 +282,7 @@ function ProductExperienceContent({
     setPendingCartItem(null);
     setReplaceCartOpen(false);
     trackAnalyticsEvent({ type: "add_to_cart", citySlug: product.citySlug, restaurantId: product.restaurantId, itemId: product.id });
-    addSelectedDrinks();
-    const drinkCount = selectedDrinkItems.reduce((total, drink) => total + (selectedDrinks[drink.id]?.quantity ?? 0), 0);
+    const drinkCount = selectedDrinkAddons.reduce((total, addon) => total + addon.quantity, 0);
     if (reportCartAddResult(result, `${pendingCartItem.quantity} × ${pendingCartItem.name}${drinkCount > 0 ? ` and ${drinkCount} drink${drinkCount === 1 ? "" : "s"}` : ""} added to bucket`)) onClose();
   };
 
@@ -341,9 +347,8 @@ function ProductExperienceContent({
           onSelect={switchTo}
           isDrink
           selectedDrinks={selectedDrinks}
-          onDrinkQuantityChange={(itemId, nextQuantity) => setSelectedDrinks((current) => ({ ...current, [itemId]: { quantity: nextQuantity, variantId: current[itemId]?.variantId ?? null } }))}
-          onDrinkVariantChange={(itemId, variantId) => setSelectedDrinks((current) => ({ ...current, [itemId]: { quantity: current[itemId]?.quantity ?? 0, variantId } }))}
-        /></> : null}
+          onDrinkQuantityChange={changeDrinkQuantity}
+        />{staleDrinkAddons.length ? <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3"><p className="text-xs font-semibold text-destructive">A saved drink option is no longer available.</p>{staleDrinkAddons.map((drink) => <div key={drinkAddonKey(drink.menuItemId, drink.variantId)} className="mt-2 flex items-center justify-between gap-3 text-xs"><span className="truncate">{drink.name}{drink.variantName ? ` · ${drink.variantName}` : ""} × {selectedDrinks[drinkAddonKey(drink.menuItemId, drink.variantId)]}</span><Button type="button" variant="outline" size="sm" onClick={() => changeDrinkQuantity(drink.menuItemId, drink.variantId, 0)}>Remove</Button></div>)}</div> : null}</> : null}
         {allowOrdering && details.recommendations.length > 0 ? <><Separator /><RecommendationRail title={`More from ${details.restaurantName}`} items={details.recommendations} onSelect={switchTo} /></> : null}
         <Separator />
         <ReviewSection product={product} details={details} />
@@ -358,9 +363,9 @@ function ProductExperienceContent({
           <span aria-live="polite" aria-atomic="true" className="min-w-6 text-center text-sm font-semibold">{quantity}</span>
           <Button type="button" variant="ghost" size="icon" className="size-9 rounded-full" onClick={() => setQuantity((current) => Math.min(99, current + 1))} disabled={quantity >= 99} aria-label="Increase quantity"><Plus className="size-4" /></Button>
         </div>
-        <div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">{missingRequiredSelection || missingDrinkVariant ? "Required choice" : "Subtotal"}</p><p aria-live="polite" aria-atomic="true" className="truncate text-lg font-bold">{missingRequiredSelection ? "Select an option" : missingDrinkVariant ? "Choose drink size" : formatCurrency(subtotal)}</p></div>
-        <Button type="button" className="min-h-12 min-w-32 rounded-full px-4 text-sm font-semibold sm:min-w-40 sm:px-5" onClick={handleAdd} disabled={!details || detailsQuery.isPending || detailsQuery.isError || !allowOrdering || missingRequiredSelection || missingDrinkVariant}>
-          {detailsQuery.isPending ? "Loading item…" : missingRequiredSelection || missingDrinkVariant ? "Choose an option" : "Add to bucket"}
+        <div className="min-w-0 flex-1"><p className="text-xs text-muted-foreground">{missingRequiredSelection ? "Required choice" : "Subtotal"}</p><p aria-live="polite" aria-atomic="true" className="truncate text-lg font-bold">{missingRequiredSelection ? "Select an option" : formatCurrency(subtotal)}</p></div>
+        <Button type="button" className="min-h-12 min-w-32 rounded-full px-4 text-sm font-semibold sm:min-w-40 sm:px-5" onClick={handleAdd} disabled={!details || detailsQuery.isPending || detailsQuery.isError || !allowOrdering || missingRequiredSelection}>
+          {detailsQuery.isPending ? "Loading item…" : missingRequiredSelection ? "Choose an option" : "Add to bucket"}
         </Button>
       </div>
     </footer> : null}
@@ -383,7 +388,7 @@ function ProductExperienceContent({
   </>;
 }
 
-export function ItemCustomizationDrawer({ product, trigger, dineInOnly = false, allowOrdering = true, open, onOpenChange, unavailableAction }: ItemCustomizationDrawerProps) {
+export function ItemCustomizationDrawer({ product, trigger, dineInOnly = false, allowOrdering = true, open, onOpenChange, unavailableAction, editingCartItem }: ItemCustomizationDrawerProps) {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isControlled = open !== undefined;
   const isOpen = open ?? internalIsOpen;
@@ -407,11 +412,12 @@ export function ItemCustomizationDrawer({ product, trigger, dineInOnly = false, 
       className="w-full max-w-none overflow-hidden rounded-t-2xl border-x border-t p-0 text-sm focus:outline-none [&>div:first-child]:hidden"
     >
       <ProductExperienceContent
-        key={`${activeProduct.id}-${session}`}
+        key={`${activeProduct.id}-${session}-${editingCartItem?.cartItemId ?? "new"}`}
         product={activeProduct}
         dineInOnly={dineInOnly}
         allowOrdering={allowOrdering}
         unavailableAction={unavailableAction}
+        editingCartItem={editingCartItem}
         onClose={() => handleOpenChange(false)}
         onSelectProduct={setActiveProduct}
       />

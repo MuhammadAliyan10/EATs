@@ -1,7 +1,7 @@
 "use server";
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, exists, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { db } from "@/database/db";
@@ -28,6 +28,7 @@ import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-r
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { resolveTableQrContext } from "@/lib/storefront/resolve-table-qr-context";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
+import { canShowDrinkUpsell } from "@/lib/store/drink-addons";
 import { paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
 import { publicCheckoutRequestSchema, type PublicCheckoutRequest } from "@/lib/validations/checkout";
 import { consumePublicAttempt } from "@/lib/auth/rate-limit";
@@ -292,7 +293,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     if (blockedPhone) return fail("PHONE_BLOCKED", "Orders from this phone number are blocked. Please contact the restaurant.");
 
     const productIds = [...new Set(request.items.flatMap((line) => line.kind === "menu_item"
-      ? [line.menuItemId]
+      ? [line.menuItemId, ...line.drinkAddons.map((addon) => addon.menuItemId)]
       : line.selections.flatMap((selection) => selection.menuItemId ? [selection.menuItemId] : [])))];
     const addOnIds = [...new Set(request.items.flatMap((line) => line.kind === "menu_item" ? line.addOnIds : []))];
     if (request.items.some((line) => line.kind === "menu_item" && line.addOnIds.length !== new Set(line.addOnIds).size)) {
@@ -306,6 +307,10 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
             inArray(menuItems.id, productIds),
             eq(menuItems.isAvailable, true),
             eq(menuItems.isArchived, false),
+            exists(db.select({ id: categories.id }).from(categories).where(and(
+              eq(categories.id, menuItems.categoryId), eq(categories.restaurantId, verifiedRestaurantId),
+              eq(categories.isActive, true), eq(categories.isArchived, false),
+            ))),
           ))
         : Promise.resolve([]),
       productIds.length ? db.select().from(itemVariants).where(inArray(itemVariants.menuItemId, productIds)) : Promise.resolve([]),
@@ -359,6 +364,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
 
     const orderLines: PricedOrderLine[] = [];
     let subtotal = 0;
+    let expectedPriceIndex = 0;
     for (const line of request.items) {
       if (line.kind === "deal") {
         const deal = dealsById.get(line.dealId);
@@ -367,6 +373,8 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         if (!verifiedSelections) return fail("INVALID_SELECTION", "A deal selection is no longer valid. Please choose the deal contents again.");
         const lineSubtotal = deal.dealPrice * line.quantity;
         if (!isSafeAmount(lineSubtotal)) return fail("INVALID_SELECTION", "The order total is too large to process.");
+        if (deal.dealPrice !== request.expectedUnitPrices[expectedPriceIndex]) return fail("PRICE_CHANGED", `The price for ${deal.name} has changed. Review your bucket and try again.`);
+        expectedPriceIndex += 1;
         subtotal += lineSubtotal;
         orderLines.push({
           menuItemId: null,
@@ -408,6 +416,8 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
       }
       const lineSubtotal = unitPrice * line.quantity;
       if (!isSafeAmount(unitPrice) || !isSafeAmount(lineSubtotal)) return fail("INVALID_SELECTION", "The order total is too large to process.");
+      if (unitPrice !== request.expectedUnitPrices[expectedPriceIndex]) return fail("PRICE_CHANGED", `The price for ${product.name} has changed. Review your bucket and try again.`);
+      expectedPriceIndex += 1;
       subtotal += lineSubtotal;
       orderLines.push({
         menuItemId: product.id,
@@ -421,9 +431,45 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         specialInstructions: line.specialInstructions ?? null,
         dealSelections: null,
       });
+
+      if (line.drinkAddons.length && !canShowDrinkUpsell({ isDrink: product.tags?.isDrink, isSweet: product.tags?.isSweet })) {
+        return fail("INVALID_SELECTION", "Drink add-ons are not available for this product.");
+      }
+      for (const selection of line.drinkAddons) {
+        const drink = productById.get(selection.menuItemId);
+        if (!drink || drink.id === product.id || drink.restaurantId !== verifiedRestaurantId || drink.tags?.isDrink !== true) {
+          return fail("INVALID_SELECTION", "A selected drink is not available at this restaurant.");
+        }
+        const drinkVariants = variantsByMenuItemId.get(drink.id) ?? [];
+        const availableDrinkVariants = drinkVariants.filter((candidate) => candidate.isAvailable !== false && !candidate.isArchived);
+        if (drinkVariants.length > 0 && availableDrinkVariants.length === 0) return fail("ITEM_UNAVAILABLE", `${drink.name} has no available options right now.`);
+        let drinkVariant: typeof itemVariants.$inferSelect | undefined;
+        if (selection.variantId) {
+          drinkVariant = variantById.get(selection.variantId);
+          if (!drinkVariant || drinkVariant.menuItemId !== drink.id || drinkVariant.isAvailable === false || drinkVariant.isArchived) {
+            return fail("INVALID_SELECTION", `A selected option for ${drink.name} is no longer available.`);
+          }
+        } else if (drinkVariants.length > 0) {
+          return fail("INVALID_SELECTION", `Choose an available option for ${drink.name}.`);
+        }
+        const drinkPrice = drinkVariant?.price ?? drink.basePrice;
+        const drinkSubtotal = drinkPrice * selection.quantity;
+        if (!isSafeAmount(drinkPrice) || !isSafeAmount(drinkSubtotal)) return fail("ITEM_UNAVAILABLE", `${drink.name} has invalid pricing configured.`);
+        subtotal += drinkSubtotal;
+        orderLines.push({
+          menuItemId: drink.id,
+          variantId: drinkVariant?.id ?? null,
+          itemName: drink.name,
+          variantName: drinkVariant?.name ?? null,
+          quantity: selection.quantity,
+          unitPrice: drinkPrice,
+          subtotal: drinkSubtotal,
+          selectedAddOns: null,
+          specialInstructions: null,
+          dealSelections: null,
+        });
+      }
     }
-    const changedLine = orderLines.find((line, index) => line.unitPrice !== request.expectedUnitPrices[index]);
-    if (changedLine) return fail("PRICE_CHANGED", `The price for ${changedLine.itemName.replace(/^\[DEAL\]\s*/, "")} has changed. Review your bucket and try again.`);
     if (!isSafeAmount(subtotal)) return fail("INVALID_SELECTION", "The order total is too large to process.");
 
     let deliveryFee = 0;

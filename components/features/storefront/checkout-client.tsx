@@ -14,7 +14,8 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
-import { useCartStore } from "@/lib/store/cart-store";
+import { useCartStore, type CartItem } from "@/lib/store/cart-store";
+import { ItemCustomizationDrawer, type CustomizationProduct } from "@/components/storefront/menu/ItemCustomizationDrawer";
 import { checkoutSchema, type CheckoutValues } from "@/lib/validations/checkout";
 import { submitOrder } from "@/server/actions/checkout";
 import { getPublicCheckoutContext, getPublicDeliveryQuote, type PublicCheckoutContext } from "@/server/actions/public-checkout";
@@ -96,6 +97,7 @@ function CheckoutSkeleton() {
 }
 
 export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToken?: string }) {
+  const [editingCartItem, setEditingCartItem] = useState<CartItem | null>(null);
   const router = useRouter();
   const hydrated = useSyncExternalStore(subscribeToHydration, getHydrationSnapshot, getServerHydrationSnapshot);
   const items = useCartStore((state) => state.items);
@@ -124,7 +126,12 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
   const contextError = routeKey && contextErrorState?.key === routeKey ? contextErrorState.message : null;
   const contextLoading = Boolean(!cartError && routeKey && loadedContextKey !== routeKey && contextError === null);
   const cartSubtotal = items.reduce((sum, item) => sum + item.subtotal, 0);
-  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const itemCount = items.reduce((sum, item) => sum + item.quantity + (item.drinkAddons ?? []).reduce((drinkSum, drink) => drinkSum + drink.quantity, 0), 0);
+  const editingProduct: CustomizationProduct | null = editingCartItem && !editingCartItem.dealId ? {
+    id: editingCartItem.menuItemId, name: editingCartItem.name, description: "", price: editingCartItem.unitPrice,
+    imageUrl: editingCartItem.imageUrl ?? "", restaurantName: editingCartItem.restaurantName, restaurantId: editingCartItem.restaurantId,
+    restaurantSlug: editingCartItem.restaurantSlug, citySlug: editingCartItem.citySlug,
+  } : null;
 
   const form = useForm<CheckoutValues>({
     resolver: zodResolver(checkoutSchema),
@@ -286,6 +293,7 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
               quantity: item.quantity,
               ...(item.variantId ? { variantId: item.variantId } : {}),
               addOnIds: item.addOns?.map((addOn) => addOn.id) ?? [],
+              drinkAddons: (item.drinkAddons ?? []).map((drink) => ({ menuItemId: drink.menuItemId, ...(drink.variantId ? { variantId: drink.variantId } : {}), quantity: drink.quantity })),
               ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
             }),
         expectedUnitPrices: items.map((item) => Math.round(item.unitPrice)),
@@ -357,7 +365,7 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
   const displayedDeliveryFee = currentQuote.status === "ready" ? currentQuote.deliveryFee : context.baseDeliveryFee;
   const estimatedBeforeDiscount = cartSubtotal + (deliveryEnabled ? displayedDeliveryFee : 0);
 
-  return <main className="mx-auto w-full max-w-2xl px-4 pb-[calc(7.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-10">
+  return <><main className="mx-auto w-full max-w-2xl px-4 pb-[calc(7.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:pb-10">
     <header className="sticky top-0 z-20 -mx-4 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur sm:-mx-6 sm:px-6">
       <Button type="button" variant="ghost" size="icon" aria-label="Back to order" onClick={() => router.back()} className="size-10"><ArrowLeft className="size-5" /></Button>
       <h1 className="text-lg font-semibold">Checkout</h1>
@@ -390,12 +398,14 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
                 {isEditingOrder ? <>
                   {item.variantName ? <p className="text-xs text-muted-foreground">{item.variantName}</p> : null}
                   {item.addOns?.length ? <p className="text-xs text-muted-foreground">Add-ons: {item.addOns.map((addOn) => addOn.name).join(", ")}</p> : null}
+                  {item.drinkAddons?.map((drink) => <p key={`${item.cartItemId}-${drink.menuItemId}-${drink.variantId ?? "base"}`} className="text-xs text-muted-foreground">Drink: {drink.name}{drink.variantName ? ` · ${drink.variantName}` : ""} × {drink.quantity} · Rs. {(drink.unitPrice * drink.quantity).toLocaleString()}</p>)}
                   {item.dealSelections?.map((selection, index) => <p key={`${item.cartItemId}-deal-${index}`} className="text-xs text-muted-foreground">{selection.name}</p>)}
                   {item.specialInstructions ? <p className="text-xs text-muted-foreground">Item note: {item.specialInstructions}</p> : null}
                   <div className="mt-2 flex items-center gap-2" aria-label={`Quantity for ${item.name}`}>
                     <Button type="button" variant="outline" size="icon" className="size-8" aria-label={`Remove one ${item.name}`} onClick={() => updateQuantity(item.cartItemId, item.quantity - 1)}><span aria-hidden="true">−</span></Button>
                     <span className="min-w-5 text-center text-sm tabular-nums">{item.quantity}</span>
                     <Button type="button" variant="outline" size="icon" className="size-8" aria-label={`Add one ${item.name}`} onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}><span aria-hidden="true">+</span></Button>
+                    {!item.dealId ? <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setEditingCartItem(item)}>Edit</Button> : null}
                     <Button type="button" variant="ghost" size="sm" className="ml-auto h-8 text-xs text-destructive" onClick={() => removeItem(item.cartItemId)}>Remove</Button>
                   </div>
                 </> : null}
@@ -498,5 +508,5 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
         {submitError ? <p className="mx-auto mt-2 max-w-2xl text-xs text-destructive sm:hidden">{submitError}</p> : null}
       </div>
     </form>
-  </main>;
+  </main>{editingProduct && editingCartItem ? <ItemCustomizationDrawer product={editingProduct} editingCartItem={editingCartItem} open onOpenChange={(nextOpen) => { if (!nextOpen) setEditingCartItem(null); }} /> : null}</>;
 }

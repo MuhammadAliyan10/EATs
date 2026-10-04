@@ -7,6 +7,7 @@ import { db } from "@/database/db";
 import { categories, itemAddOns, itemVariants, menuItemDiscoveryTags, menuItems, restaurantDiscoveryTags, restaurants, reviews } from "@/database/schema";
 import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
+import { canShowDrinkUpsell } from "@/lib/store/drink-addons";
 import type { CityMenuCustomization, CityMenuFilters, CityMenuPageResult, CityMenuSmartOptions, CityMenuTag } from "@/lib/storefront/city-menu-types";
 import { CITY_MENU_MAX_PAGE_SIZE, CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
 import { discoveryTagsFromSearch, type DiscoveryTag } from "@/lib/discovery/taxonomy";
@@ -620,9 +621,10 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
         .limit(24);
       return rows;
     })(),
-    item.tags?.isSweet || item.tags?.isDrink
+    !canShowDrinkUpsell({ isSweet: item.tags?.isSweet, isDrink: item.tags?.isDrink })
       ? Promise.resolve([])
       : (async () => {
+          try {
           const rows = await db.select({
             id: menuItems.id,
             name: menuItems.name,
@@ -630,6 +632,7 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
             basePrice: menuItems.basePrice,
             displayPrice: sql<number>`coalesce(${recommendationVariantStats.minimumPrice}, ${menuItems.basePrice})`,
             displayPriceFrom: sql<boolean>`coalesce(${recommendationVariantStats.availableCount}, 0) > 1`,
+            hasVariants: sql<boolean>`coalesce(${recommendationVariantStats.configuredCount}, 0) > 0`,
             categoryName: categories.name,
             isFeatured: menuItems.isFeatured,
             rating: drinkStats.rating,
@@ -645,17 +648,28 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
               or(isNull(recommendationVariantStats.menuItemId), eq(recommendationVariantStats.configuredCount, 0), gt(recommendationVariantStats.availableCount, 0)),
               sql`${menuItems.tags}->>'isDrink' = 'true'`,
             ))
-            .orderBy(desc(sql`coalesce("drink_recommendation_stats"."rating", 0)`), desc(sql`coalesce("drink_recommendation_stats"."review_count", 0)`), desc(menuItems.isFeatured), asc(menuItems.id))
+            .orderBy(asc(categories.sortOrder), asc(menuItems.name), asc(menuItems.id))
             .limit(5);
           return rows;
+          } catch {
+            // These are optional suggestions; a failure must not block ordering the main item.
+            console.error("[storefront product detail] optional drink query failed");
+            return [];
+          }
         })(),
   ]);
 
+  let drinkVariantQuerySucceeded = true;
   const drinkVariants = drinks.length > 0
     ? await db.select({ menuItemId: itemVariants.menuItemId, id: itemVariants.id, name: itemVariants.name, price: itemVariants.price })
       .from(itemVariants)
       .where(and(inArray(itemVariants.menuItemId, drinks.map((drink) => drink.id)), eq(itemVariants.isAvailable, true), eq(itemVariants.isArchived, false)))
       .orderBy(asc(itemVariants.price), asc(itemVariants.id))
+      .catch(() => {
+        drinkVariantQuerySucceeded = false;
+        console.error("[storefront product detail] optional drink variants query failed");
+        return [];
+      })
     : [];
   const drinkVariantsByItem = new Map<string, { id: string; name: string; price: number }[]>();
   for (const drinkVariant of drinkVariants) {
@@ -680,10 +694,10 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
     tags: { isSweet: item.tags?.isSweet === true, isDrink: item.tags?.isDrink === true },
     variants: variants.map((variant) => ({ ...variant, price: Number(variant.price) })),
     addOns: addOns.map((addOn) => ({ ...addOn, price: Number(addOn.price) })),
-    drinks: drinks.map((drink) => ({
+    drinks: drinks.filter((drink) => drinkVariantQuerySucceeded || !drink.hasVariants).map((drink) => ({
       id: drink.id, name: drink.name, imageUrl: drink.imageUrl, price: Number(drink.displayPrice),
       displayPriceFrom: drink.displayPriceFrom, rating: drink.rating === null ? null : Number(drink.rating),
-      reviewCount: Number(drink.reviewCount), isDrink: true, categoryName: drink.categoryName,
+      reviewCount: Number(drink.reviewCount), isDrink: true, hasVariants: drink.hasVariants, categoryName: drink.categoryName,
       variants: drinkVariantsByItem.get(drink.id) ?? [],
     })),
     recommendations: recommendations.filter((candidate) => !candidate.isDrink).slice(0, 6).map((candidate) => ({

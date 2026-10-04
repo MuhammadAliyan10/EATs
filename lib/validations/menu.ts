@@ -1,10 +1,12 @@
 // lib/validations/menu.ts
 import * as z from "zod";
 
+export const MAX_MENU_ITEM_VARIANTS = 12;
+
 const variantSchema = z.object({
   id:          z.string().optional(),
-  name:        z.string().trim().min(1, "Variant name is required").max(100),
-  price:       z.coerce.number().int("Enter a whole number price").min(0, "Price cannot be negative"),
+  name:        z.string().trim().min(1, "Variant name is required").max(50, "Variant name cannot exceed 50 characters"),
+  price:       z.coerce.number().int("Enter a whole number price").min(0, "Price cannot be negative").max(1_000_000, "Price cannot exceed PKR 1,000,000"),
   isAvailable: z.boolean().default(true),
 });
 
@@ -34,8 +36,15 @@ export const menuItemSchema = z.object({
   isFeatured:      z.boolean().default(false),
   preparationTime: z.coerce.number().int().min(0).optional().nullable(),
   tags:            tagsSchema.default({ isSpicy: false, isVeg: false, isNew: false, isPopular: false, isSweet: false, isDrink: false }),
-  variants:        z.array(variantSchema).optional(),
+  variants:        z.array(variantSchema).max(MAX_MENU_ITEM_VARIANTS, `A menu item can have at most ${MAX_MENU_ITEM_VARIANTS} variants`).optional(),
   addOns:          z.array(addOnSchema).optional(),
+}).superRefine((item, ctx) => {
+  const seen = new Set<string>();
+  for (const [index, variant] of (item.variants ?? []).entries()) {
+    const key = variant.name.trim().toLowerCase();
+    if (seen.has(key)) ctx.addIssue({ code: "custom", path: ["variants", index, "name"], message: "Variant names must be unique for this menu item." });
+    seen.add(key);
+  }
 });
 
 export type MenuItemValues   = z.infer<typeof menuItemSchema>;

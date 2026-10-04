@@ -2,10 +2,12 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { Minus, Plus, ShoppingBag, Trash2 } from "lucide-react";
 import { AppDrawer } from "@/components/ui/app-drawer";
 import { Button } from "@/components/ui/button";
 import { useCartStore, type CartItem } from "@/lib/store/cart-store";
+import { ItemCustomizationDrawer, type CustomizationProduct } from "@/components/storefront/menu/ItemCustomizationDrawer";
 
 interface CheckoutDrawerProps {
   open: boolean;
@@ -14,20 +16,31 @@ interface CheckoutDrawerProps {
 
 function itemOptions(item: CartItem): string[] {
   if (item.dealSelections?.length) return item.dealSelections.map((selection) => selection.name);
-  return [item.variantName, ...(item.addOns ?? []).map((addOn) => `+ ${addOn.name}`)].filter((value): value is string => Boolean(value));
+  return [
+    item.variantName,
+    ...(item.addOns ?? []).map((addOn) => `+ ${addOn.name}`),
+    ...(item.drinkAddons ?? []).map((drink) => `Drink: ${drink.name}${drink.variantName ? ` · ${drink.variantName}` : ""} × ${drink.quantity} · Rs. ${(drink.unitPrice * drink.quantity).toLocaleString()}`),
+  ].filter((value): value is string => Boolean(value));
 }
 
 export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
   const router = useRouter();
+  const [editingItem, setEditingItem] = useState<CartItem | null>(null);
   const items = useCartStore((state) => state.items);
   const restaurant = useCartStore((state) => state.restaurant);
   const updateQuantity = useCartStore((state) => state.updateQuantity);
   const removeItem = useCartStore((state) => state.removeItem);
   const total = items.reduce((sum, item) => sum + item.subtotal, 0);
-  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const itemCount = items.reduce((sum, item) => sum + item.quantity + (item.drinkAddons ?? []).reduce((drinkSum, drink) => drinkSum + drink.quantity, 0), 0);
   const checkoutHref = restaurant ? `/${restaurant.citySlug}/checkout` : "/";
 
-  return <AppDrawer open={open} onOpenChange={onOpenChange} className="h-[90dvh] max-h-[90dvh]">
+  const editProduct: CustomizationProduct | null = editingItem && !editingItem.dealId ? {
+    id: editingItem.menuItemId, name: editingItem.name, description: "", price: editingItem.unitPrice,
+    imageUrl: editingItem.imageUrl ?? "", restaurantName: editingItem.restaurantName, restaurantId: editingItem.restaurantId,
+    restaurantSlug: editingItem.restaurantSlug, citySlug: editingItem.citySlug,
+  } : null;
+
+  return <><AppDrawer open={open} onOpenChange={onOpenChange} className="h-[90dvh] max-h-[90dvh]">
     <div className="flex h-full min-h-0 flex-col bg-background">
       <header className="flex items-center justify-between border-b px-4 py-3">
         <div className="min-w-0"><h2 className="font-semibold">Your order</h2><p className="text-xs text-muted-foreground">{restaurant?.restaurantName ?? "Your bucket"} · {itemCount} {itemCount === 1 ? "item" : "items"}</p></div>
@@ -53,7 +66,7 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
                     <span className="min-w-7 text-center text-sm font-medium tabular-nums">{item.quantity}</span>
                     <Button type="button" variant="ghost" size="icon" className="size-8 rounded-full" aria-label={`Add one ${item.name}`} onClick={() => updateQuantity(item.cartItemId, item.quantity + 1)}><Plus className="size-3.5" /></Button>
                   </div>
-                  <Button type="button" variant="ghost" size="icon" className="size-8 text-muted-foreground hover:text-destructive" aria-label={`Remove ${item.name} from order`} onClick={() => removeItem(item.cartItemId)}><Trash2 className="size-4" /></Button>
+                  <div className="flex items-center gap-1">{!item.dealId ? <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setEditingItem(item)}>Edit</Button> : null}<Button type="button" variant="ghost" size="icon" className="size-8 text-muted-foreground hover:text-destructive" aria-label={`Remove ${item.name} from order`} onClick={() => removeItem(item.cartItemId)}><Trash2 className="size-4" /></Button></div>
                 </div>
               </div>
             </li>)}
@@ -69,5 +82,5 @@ export function CheckoutDrawer({ open, onOpenChange }: CheckoutDrawerProps) {
         </footer>
       </>}
     </div>
-  </AppDrawer>;
+  </AppDrawer>{editProduct && editingItem ? <ItemCustomizationDrawer product={editProduct} editingCartItem={editingItem} open onOpenChange={(nextOpen) => { if (!nextOpen) setEditingItem(null); }} /> : null}</>;
 }

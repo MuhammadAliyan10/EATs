@@ -1,12 +1,15 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { z } from "zod";
+import { drinkAddonKey, drinkAddonSubtotal, MAX_DRINK_ADDON_QUANTITY, MAX_DRINK_PRODUCTS_PER_ITEM, MAX_DRINK_VARIANT_LINES_PER_ITEM, MAX_TOTAL_DRINK_ADDON_QUANTITY, type DrinkAddonSelection } from "@/lib/store/drink-addons";
 
 export interface CartAddOn {
   id: string;
   name: string;
   price: number;
 }
+
+export type CartDrinkAddon = DrinkAddonSelection;
 
 export interface DealSelection {
   slotIndex: number;
@@ -34,6 +37,7 @@ export interface CartItem extends CartRestaurant {
   variantName?: string;
   variantId?: string;
   addOns?: CartAddOn[];
+  drinkAddons?: CartDrinkAddon[];
   quantity: number;
   unitPrice: number;
   subtotal: number;
@@ -60,6 +64,7 @@ interface CartState {
   restaurant: CartRestaurant | null;
   items: CartItem[];
   addItem: (item: CartItemInput) => CartAddResult;
+  updateItem: (cartItemId: string, item: CartItemInput) => CartAddResult;
   replaceCartForRestaurant: (item: CartItemInput) => CartAddResult;
   removeItem: (cartItemId: string) => void;
   updateQuantity: (cartItemId: string, quantity: number) => void;
@@ -75,6 +80,11 @@ interface CartState {
 }
 
 const cartAddOnSchema = z.object({ id: z.string().uuid(), name: z.string().min(1), price: z.number().finite().nonnegative() });
+const cartDrinkAddonSchema = z.object({
+  menuItemId: z.string().uuid(), variantId: z.string().uuid().nullable(), name: z.string().trim().min(1).max(150),
+  variantName: z.string().max(50).nullable(), unitPrice: z.number().int().nonnegative().max(1_000_000),
+  quantity: z.number().int().min(1).max(MAX_DRINK_ADDON_QUANTITY), imageUrl: z.string().nullable(),
+}).strict();
 const dealSelectionSchema = z.object({
   slotIndex: z.number().int().nonnegative(),
   slotId: z.string().optional(),
@@ -85,9 +95,7 @@ const dealSelectionSchema = z.object({
   variantName: z.string().optional(),
   quantity: z.number().int().positive(),
 });
-const cartItemInputSchema = z.object({
-  cartItemId: z.never().optional(),
-  subtotal: z.never().optional(),
+const cartItemFields = {
   menuItemId: z.string().min(1),
   dealId: z.string().uuid().optional(),
   restaurantId: z.string().trim().min(1),
@@ -98,12 +106,25 @@ const cartItemInputSchema = z.object({
   variantName: z.string().optional(),
   variantId: z.string().uuid().optional(),
   addOns: z.array(cartAddOnSchema).optional(),
+  drinkAddons: z.array(cartDrinkAddonSchema).max(MAX_DRINK_VARIANT_LINES_PER_ITEM).optional(),
   quantity: z.number().int().positive(),
   unitPrice: z.number().finite().nonnegative(),
   imageUrl: z.string().nullable().optional(),
   specialInstructions: z.string().optional(),
   dealSelections: z.array(dealSelectionSchema).optional(),
-});
+};
+function validateDrinkAddons(item: { drinkAddons?: CartDrinkAddon[] }, ctx: z.RefinementCtx) {
+  const lines = item.drinkAddons ?? [];
+  const keys = new Set(lines.map((line) => drinkAddonKey(line.menuItemId, line.variantId)));
+  if (keys.size !== lines.length) ctx.addIssue({ code: "custom", path: ["drinkAddons"], message: "Drink variant selections must be unique." });
+  if (new Set(lines.map((line) => line.menuItemId)).size > MAX_DRINK_PRODUCTS_PER_ITEM) ctx.addIssue({ code: "custom", path: ["drinkAddons"], message: "Choose up to five drinks per menu item." });
+  if (lines.reduce((sum, line) => sum + line.quantity, 0) > MAX_TOTAL_DRINK_ADDON_QUANTITY) ctx.addIssue({ code: "custom", path: ["drinkAddons"], message: "Choose up to twenty drinks per menu item." });
+}
+const cartItemInputSchema = z.object({
+  ...cartItemFields,
+  cartItemId: z.never().optional(),
+  subtotal: z.never().optional(),
+}).superRefine(validateDrinkAddons);
 
 const cartRestaurantSchema = z.object({
   restaurantId: z.string().trim().min(1),
@@ -111,10 +132,11 @@ const cartRestaurantSchema = z.object({
   restaurantSlug: z.string().trim().min(1),
   citySlug: z.string().trim().min(1),
 });
-const cartItemSchema = cartItemInputSchema.extend({
+const cartItemSchema = z.object({
+  ...cartItemFields,
   cartItemId: z.string().min(1),
   subtotal: z.number().finite().nonnegative(),
-});
+}).superRefine(validateDrinkAddons);
 const persistedCartSchema = z.object({
   restaurant: cartRestaurantSchema.nullable(),
   items: z.array(cartItemSchema),
@@ -127,6 +149,7 @@ function buildCartItemId(item: CartItemInput): string {
     item.dealId ?? "menu-item",
     item.variantId ?? "base",
     JSON.stringify((item.addOns ?? []).map(({ id }) => id).sort()),
+    JSON.stringify((item.drinkAddons ?? []).map(({ menuItemId, variantId, quantity }) => ({ menuItemId, variantId, quantity })).sort((a, b) => `${a.menuItemId}:${a.variantId ?? ""}`.localeCompare(`${b.menuItemId}:${b.variantId ?? ""}`))),
     item.specialInstructions ?? "",
     JSON.stringify(item.dealSelections ?? []),
   ].join("-");
@@ -146,7 +169,7 @@ function createCartItem(input: CartItemInput): CartItem {
   return {
     ...input,
     cartItemId,
-    subtotal: input.unitPrice * input.quantity,
+    subtotal: input.unitPrice * input.quantity + drinkAddonSubtotal(input.drinkAddons),
   };
 }
 
@@ -202,12 +225,25 @@ export const useCartStore = create<CartState>()(
         if (!Number.isSafeInteger(nextQuantity) || !Number.isFinite(cartItem.unitPrice * nextQuantity)) return invalidItem();
         const items = existing
           ? state.items.map((item) => item.cartItemId === cartItem.cartItemId
-            ? { ...item, quantity: nextQuantity, subtotal: item.unitPrice * nextQuantity }
+          ? { ...item, quantity: nextQuantity, subtotal: item.unitPrice * nextQuantity + drinkAddonSubtotal(item.drinkAddons) }
             : item)
           : [...state.items, cartItem];
 
         set({ restaurant: requestedRestaurant, items });
         return { status: sameRestaurant ? "same_restaurant" : "added", cartItemId: cartItem.cartItemId };
+      },
+
+      updateItem: (cartItemId, rawInput) => {
+        const input = validateInput(rawInput);
+        if (!input) return invalidItem();
+        const state = get();
+        const existing = state.items.find((item) => item.cartItemId === cartItemId);
+        if (!existing || existing.restaurantId !== input.restaurantId || state.restaurant?.restaurantId !== input.restaurantId) return invalidItem();
+        const replacement = createCartItem(input);
+        const collides = state.items.some((item) => item.cartItemId !== cartItemId && item.cartItemId === replacement.cartItemId);
+        const updated = collides ? { ...replacement, cartItemId: `${replacement.cartItemId}-edit-${Date.now()}` } : replacement;
+        set({ items: state.items.map((item) => item.cartItemId === cartItemId ? updated : item) });
+        return { status: "same_restaurant", cartItemId: updated.cartItemId };
       },
 
       replaceCartForRestaurant: (rawInput) => {
@@ -230,7 +266,7 @@ export const useCartStore = create<CartState>()(
         const items = quantity <= 0
           ? state.items.filter((item) => item.cartItemId !== cartItemId)
           : state.items.map((item) => item.cartItemId === cartItemId
-            ? { ...item, quantity, subtotal: item.unitPrice * quantity }
+            ? { ...item, quantity, subtotal: item.unitPrice * quantity + drinkAddonSubtotal(item.drinkAddons) }
             : item);
         return items.length > 0 ? { items } : { items: [], restaurant: null };
       }),
@@ -241,13 +277,13 @@ export const useCartStore = create<CartState>()(
       getTotals: () => {
         const items = get().items;
         return {
-          itemCount: items.reduce((total, item) => total + item.quantity, 0),
+          itemCount: items.reduce((total, item) => total + item.quantity + (item.drinkAddons ?? []).reduce((count, line) => count + line.quantity, 0), 0),
           totalPrice: items.reduce((total, item) => total + item.subtotal, 0),
         };
       },
 
       getCartTotal: () => get().items.reduce((total, item) => total + item.subtotal, 0),
-      getTotalItems: () => get().items.reduce((total, item) => total + item.quantity, 0),
+      getTotalItems: () => get().items.reduce((total, item) => total + item.quantity + (item.drinkAddons ?? []).reduce((count, line) => count + line.quantity, 0), 0),
       getGroupedCart: () => {
         const items = get().items;
         if (!items.length || !get().restaurant) return {};

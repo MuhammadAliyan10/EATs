@@ -99,8 +99,9 @@ export interface CityMenuRecommendation {
   rating: number | null;
   reviewCount: number;
   isDrink: boolean;
+  hasVariants?: boolean;
   categoryName: string;
-  variants?: { id: string; name: string; price: number }[];
+  variants?: { id: string; name: string; price: number; isAvailable?: boolean; sortOrder?: number }[];
 }
 
 export interface CityMenuReview {

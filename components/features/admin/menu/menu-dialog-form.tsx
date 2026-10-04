@@ -7,7 +7,7 @@ import Image from "next/image";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Plus, Trash2, Loader2, Flame, Leaf, Sparkles, TrendingUp, IceCream, CupSoda } from "lucide-react";
 import { toast } from "sonner";
-import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
+import { MAX_MENU_ITEM_VARIANTS, menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { upsertMenuItem } from "@/server/actions/menu";
 import { getPresignedUploadUrl } from "@/server/actions/upload";
 import { FileUpload } from "@/components/ui/file-upload";
@@ -374,7 +374,7 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                           <h4 className="font-semibold text-sm">Variants</h4>
                           <p className="text-xs text-muted-foreground">Sizes, types, etc.</p>
                         </div>
-                        <Button type="button" variant="outline" size="sm" onClick={() => appendVariant({ name: "", price: 0, isAvailable: true })}>
+                        <Button type="button" variant="outline" size="sm" disabled={variantFields.length >= MAX_MENU_ITEM_VARIANTS} onClick={() => appendVariant({ name: "", price: 0, isAvailable: true })}>
                           <Plus className="w-3 h-3 mr-1" /> Add
                         </Button>
                       </div>

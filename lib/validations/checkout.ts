@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { analyticsSourceSchema } from "@/lib/analytics/events";
+import { drinkAddonKey, MAX_DRINK_ADDON_QUANTITY, MAX_DRINK_PRODUCTS_PER_ITEM, MAX_DRINK_VARIANT_LINES_PER_ITEM, MAX_TOTAL_DRINK_ADDON_QUANTITY } from "@/lib/store/drink-addons";
 
 const uuidSchema = z.string().uuid();
 const quantitySchema = z.number().int().min(1).max(99);
@@ -22,8 +23,18 @@ const checkoutLineItemSchema = z.discriminatedUnion("kind", [
     quantity: quantitySchema,
     variantId: uuidSchema.optional(),
     addOnIds: z.array(uuidSchema).max(50),
+    drinkAddons: z.array(z.object({
+      menuItemId: uuidSchema,
+      variantId: uuidSchema.optional(),
+      quantity: z.number().int().min(1).max(MAX_DRINK_ADDON_QUANTITY),
+    }).strict()).max(MAX_DRINK_VARIANT_LINES_PER_ITEM).default([]),
     specialInstructions: z.string().trim().max(500).optional(),
-  }).strict(),
+  }).strict().superRefine((line, ctx) => {
+    const keys = new Set(line.drinkAddons.map((addon) => drinkAddonKey(addon.menuItemId, addon.variantId ?? null)));
+    if (keys.size !== line.drinkAddons.length) ctx.addIssue({ code: "custom", path: ["drinkAddons"], message: "Duplicate drink variant selections are not allowed." });
+    if (new Set(line.drinkAddons.map((addon) => addon.menuItemId)).size > MAX_DRINK_PRODUCTS_PER_ITEM) ctx.addIssue({ code: "custom", path: ["drinkAddons"], message: "Choose up to five drinks per menu item." });
+    if (line.drinkAddons.reduce((sum, addon) => sum + addon.quantity, 0) > MAX_TOTAL_DRINK_ADDON_QUANTITY) ctx.addIssue({ code: "custom", path: ["drinkAddons"], message: "Choose up to twenty drinks per menu item." });
+  }),
   z.object({
     kind: z.literal("deal"),
     dealId: uuidSchema,
@@ -78,7 +89,7 @@ export const publicCheckoutRequestSchema = z.object({
     ctx.addIssue({ code: "custom", path: ["qrToken"], message: "Table QR context can only be used for dine-in." });
   }
   const referencedRecords = request.items.reduce((total, line) => total + (line.kind === "menu_item"
-    ? 1 + line.addOnIds.length
+    ? 1 + line.addOnIds.length + line.drinkAddons.length
     : line.selections.filter((selection) => selection.menuItemId).length), 0);
   if (referencedRecords > 250) {
     ctx.addIssue({ code: "custom", path: ["items"], message: "The cart contains too many selections." });
