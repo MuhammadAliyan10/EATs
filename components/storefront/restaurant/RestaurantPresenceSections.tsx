@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Bike, Clock3, CreditCard, MapPin, Phone, Store, Utensils, Star, Check } from "lucide-react";
+import { Clock3, CreditCard, Phone, Star, Check } from "lucide-react";
+import { IconBrandFacebook, IconBrandInstagram, IconBrandTiktok, IconBrandWhatsapp } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -12,10 +13,11 @@ import type { StorefrontCapabilities } from "@/lib/storefront/storefront-capabil
 import type { RestaurantPresenceData } from "@/lib/storefront/restaurant-presence";
 import type { StorefrontMenuNavigationItem } from "@/lib/storefront/menu-navigation-types";
 import { RestaurantMenuGallery } from "@/components/storefront/restaurant/RestaurantMenuGallery";
+import { trackAnalyticsEvent } from "@/lib/analytics/client";
 
 type PublicRestaurant = Pick<StorefrontCapabilities,
   | "restaurantId" | "restaurantName" | "restaurantSlug" | "citySlug" | "location" | "latitude" | "longitude"
-  | "description" | "phoneNumber" | "acceptedPayments" | "ownerAdminName" | "ownerAdminPhone" | "businessHours"
+  | "description" | "phoneNumber" | "socialLinks" | "acceptedPayments" | "ownerAdminName" | "ownerAdminPhone" | "businessHours"
   | "supportsDelivery" | "supportsPickup" | "supportsDineIn" | "supportsQrOrdering" | "themeColor" | "menuImages"
 >;
 
@@ -37,14 +39,26 @@ function telHref(phone: string | null) {
   return value ? `tel:${value.replace(/[^\d+]/g, "")}` : null;
 }
 
-function ServiceModes({ restaurant, compact = false }: { restaurant: PublicRestaurant; compact?: boolean }) {
-  const modes = [
-    restaurant.supportsDineIn ? { label: "Dine-in", Icon: Utensils } : null,
-    restaurant.supportsPickup ? { label: "Pickup", Icon: Store } : null,
-    restaurant.supportsDelivery ? { label: "Delivery", Icon: Bike } : null,
-  ].filter((mode): mode is { label: string; Icon: typeof Bike } => mode !== null);
-  if (modes.length === 0) return null;
-  return <div className="flex flex-wrap gap-2" aria-label="Available service modes">{modes.map(({ label, Icon }) => <Badge key={label} variant="outline" className={compact ? "gap-1.5 rounded-md px-2 py-1 text-xs font-medium" : "gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium"}><Icon className="size-3.5" aria-hidden="true" />{label}</Badge>)}</div>;
+function safeExternalUrl(value: string | undefined, provider: string): string | null {
+  if (!value?.trim()) return null;
+  const rawValue = value.trim();
+  if (provider === "whatsapp" && /^[+\d\s().-]+$/.test(rawValue)) {
+    const digits = rawValue.replace(/\D/g, "");
+    return digits.length >= 8 ? `https://wa.me/${digits}` : null;
+  }
+  const username = rawValue.match(/^@([\w.]{2,})$/);
+  if (username) {
+    const host = provider === "instagram" ? "instagram.com" : provider === "facebook" ? "facebook.com" : provider === "tiktok" ? "tiktok.com" : null;
+    if (host) return `https://${host}/${encodeURIComponent(username[1])}`;
+  }
+  const normalized = /^https?:\/\//i.test(rawValue) ? rawValue : `https://${rawValue.replace(/^\/\//, "")}`;
+  try {
+    const url = new URL(normalized);
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname || url.username || url.password) return null;
+    return url.protocol === "https:" ? url.toString() : `https://${url.host}${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
 }
 
 function HoursSection({ hours }: { hours: PublicRestaurant["businessHours"] }) {
@@ -94,14 +108,22 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
   }));
   const ownerPhone = telHref(restaurant.ownerAdminPhone);
   const phone = telHref(restaurant.phoneNumber);
-  const location = restaurant.location?.trim();
   const description = restaurant.description?.trim();
   const reviews = data.recentReviews.filter((review) => review.comment?.trim());
+  const socials = [
+    { key: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp, colorClass: "text-[#25D366] hover:text-[#25D366]/80 bg-[#25D366]/10" },
+    { key: "instagram", label: "Instagram", icon: IconBrandInstagram, colorClass: "text-[#E1306C] hover:text-[#E1306C]/80 bg-[#E1306C]/10" },
+    { key: "facebook", label: "Facebook", icon: IconBrandFacebook, colorClass: "text-[#1877F2] hover:text-[#1877F2]/80 bg-[#1877F2]/10" },
+    { key: "tiktok", label: "TikTok", icon: IconBrandTiktok, colorClass: "text-zinc-900 dark:text-white hover:opacity-80 bg-zinc-100 dark:bg-zinc-800" },
+  ].flatMap(({ key, label, icon: Icon, colorClass }) => {
+    const href = safeExternalUrl(restaurant.socialLinks[key], key);
+    return href ? [{ key, label, href, Icon, colorClass }] : [];
+  });
 
   return <>
     {featuredItems.length > 0 ? <section aria-labelledby="restaurant-featured-heading" className="space-y-3">
       <div className="flex items-end justify-between gap-3"><div><h2 id="restaurant-featured-heading" className="text-lg font-semibold tracking-tight">Featured</h2><p className="mt-0.5 text-sm text-muted-foreground">Recommended by the restaurant</p></div></div>
-      <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{featuredItems.map((item) => <div className="w-[min(68vw,260px)] shrink-0 snap-start" key={item.id}><StorefrontProductCard item={item} restaurant={{ restaurantId: restaurant.restaurantId, restaurantName: restaurant.restaurantName, restaurantSlug: restaurant.restaurantSlug, citySlug: restaurant.citySlug }} categoryName={data.featuredItems.find((candidate) => candidate.id === item.id)?.categoryName ?? "Featured"} showRestaurantName={false} canOrder={canOrder} variant="rail" actionThemeColor={restaurant.themeColor} directionsHref={mapsUrl(restaurant)} /></div>)}</div>
+      <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{featuredItems.map((item) => <div className="w-[min(68vw,260px)] shrink-0 snap-start" key={item.id}><StorefrontProductCard item={item} restaurant={{ restaurantId: restaurant.restaurantId, restaurantName: restaurant.restaurantName, restaurantSlug: restaurant.restaurantSlug, citySlug: restaurant.citySlug }} categoryName={data.featuredItems.find((candidate) => candidate.id === item.id)?.categoryName ?? "Featured"} showRestaurantName={false} canOrder={canOrder} dineInOnly={restaurant.supportsDineIn && !restaurant.supportsDelivery && !restaurant.supportsPickup} variant="rail" actionThemeColor={restaurant.themeColor} directionsHref={mapsUrl(restaurant)} /></div>)}</div>
     </section> : null}
 
     {data.offers.length > 0 ? <section aria-labelledby="restaurant-offers-heading" className="space-y-3">
@@ -124,6 +146,10 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
       <p className="line-clamp-3 whitespace-pre-line break-words text-sm leading-snug text-muted-foreground">{description}</p>
       {description.length > 220 ? <Drawer><DrawerTrigger asChild><Button variant="link" className="h-8 px-0 text-sm font-medium">Read more</Button></DrawerTrigger><DrawerContent className="max-h-[80svh] rounded-t-2xl px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]"><DrawerHeader className="px-0 text-left"><DrawerTitle>About {restaurant.restaurantName}</DrawerTitle><DrawerDescription>More about the restaurant</DrawerDescription></DrawerHeader><p className="overflow-y-auto whitespace-pre-line break-words pb-4 text-sm leading-snug text-muted-foreground">{description}</p></DrawerContent></Drawer> : null}
     </section> : null}
+
+    {socials.length ? <nav aria-label="Restaurant social links" className="flex flex-wrap gap-2 pt-1">
+      {socials.map(({ key, label, href, Icon, colorClass }) => <Button key={key} asChild variant="ghost" size="icon" className={`size-11 rounded-full transition-colors ${colorClass}`}><a href={href} onClick={() => trackAnalyticsEvent({ type: "social_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, network: key as "whatsapp" | "instagram" | "facebook" | "tiktok" })} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} on ${label}`} title={label}><Icon className="size-5" aria-hidden="true" /></a></Button>)}
+    </nav> : null}
 
     <section aria-labelledby="restaurant-information-heading" className="space-y-4 pt-2">
       <div><h2 id="restaurant-information-heading" className="text-lg font-semibold tracking-tight">Restaurant information</h2></div>
@@ -160,4 +186,3 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
     </section> : null}
   </>;
 }
-

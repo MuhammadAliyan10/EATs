@@ -286,7 +286,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
         </div>
       ) : items.length > 0 ? (
         <div className="grid grid-cols-2 items-start gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4" aria-busy={query.isFetching}>
-          {items.map((item) => <StorefrontProductCard key={item.id} item={item} restaurant={{ restaurantId: item.restaurantId, restaurantName: item.restaurantName, restaurantSlug: item.restaurantSlug, citySlug: item.citySlug }} categoryName={item.categoryName} variant="catalog" canOrder={item.canOrder} />)}
+          {items.map((item) => <StorefrontProductCard key={item.id} item={item} restaurant={{ restaurantId: item.restaurantId, restaurantName: item.restaurantName, restaurantSlug: item.restaurantSlug, citySlug: item.citySlug }} categoryName={item.categoryName} variant="catalog" canOrder={item.canOrder} dineInOnly={item.dineInOnly} />)}
         </div>
       ) : (
         <div className="rounded-2xl border border-dashed border-border px-5 py-12 text-center" role="status">

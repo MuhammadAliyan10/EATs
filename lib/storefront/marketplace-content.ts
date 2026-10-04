@@ -197,10 +197,11 @@ async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePay
       variants: availableVariants.map((variant) => ({ id: variant.id, name: variant.name, price: Number(variant.price) })),
       addOns: (addOnsByItem.get(row.id) ?? []).map((addOn) => ({ id: addOn.id, name: addOn.name, price: Number(addOn.price) })),
     };
-    const canOrder = state.isOpen && Boolean(features.success && features.data.onlineStore && (features.data.delivery || features.data.pickup || features.data.dineIn));
+    const canOrder = state.isOpen && !state.isPaused && Boolean(features.success && features.data.onlineStore && (features.data.delivery || features.data.pickup));
     itemEntities.set(`${row.campaignId}:${row.id}`, { type: "item", id: row.id, product: {
       item, restaurant: { restaurantId: row.restaurantId, restaurantName: row.restaurantName, restaurantSlug: row.restaurantSlug, citySlug: row.citySlug },
       categoryName: row.categoryName, orderCount: 0, distanceKm: null, canOrder,
+      dineInOnly: Boolean(features.success && features.data.dineIn && !features.data.delivery && !features.data.pickup),
     } });
   }
 

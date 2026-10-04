@@ -49,6 +49,7 @@ export interface CityMenuProductSummary {
   isOpen: boolean;
   isPaused: boolean;
   canOrder: boolean;
+  dineInOnly: boolean;
   isAvailable: boolean;
 }
 

@@ -305,8 +305,9 @@ async function queryCityCatalog(filters: CityMenuFilters): Promise<CityMenuPageR
     const state = availability.get(row.restaurantId) ?? { isOpen: false, isPaused: false };
     const canDeliver = row.features.delivery;
     const canPickup = row.features.pickup;
-    const canDineIn = row.features.dineIn;
-    const canOrder = state.isOpen && row.features.onlineStore && (canDeliver || canPickup || canDineIn);
+    // City catalog cards have no verified table context, so dine-in alone must
+    // never enable the normal add-to-cart flow.
+    const canOrder = state.isOpen && !state.isPaused && row.features.onlineStore && (canDeliver || canPickup);
     const openVariants = Number(row.variantCount) > 0;
     const displayPrice = openVariants ? (row.minimumVariantPrice === null ? null : Number(row.minimumVariantPrice)) : Number(row.basePrice);
     return {
@@ -338,6 +339,7 @@ async function queryCityCatalog(filters: CityMenuFilters): Promise<CityMenuPageR
       isOpen: state.isOpen,
       isPaused: state.isPaused,
       canOrder,
+      dineInOnly: row.features.dineIn && !row.features.delivery && !row.features.pickup,
       isAvailable: displayPrice !== null,
     };
   });

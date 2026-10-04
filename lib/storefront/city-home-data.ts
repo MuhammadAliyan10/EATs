@@ -60,6 +60,7 @@ export interface CityHomeProduct {
   orderCount: number;
   distanceKm: number | null;
   canOrder: boolean;
+  dineInOnly: boolean;
 }
 
 export interface CityHomeData {
@@ -285,6 +286,7 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       orderCount,
       distanceKm: null,
       canOrder: Boolean(restaurantFeatures?.onlineStore && (restaurantFeatures.delivery || restaurantFeatures.pickup) && status.isOpen),
+      dineInOnly: Boolean(restaurantFeatures?.dineIn && !restaurantFeatures.delivery && !restaurantFeatures.pickup),
     };
   };
 

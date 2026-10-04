@@ -4,7 +4,6 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowLeft, Bike, Check, Clock3, MapPin, Phone, Share2, ShoppingBag, Store, Utensils } from "lucide-react";
-import { IconBrandFacebook, IconBrandInstagram, IconBrandTiktok, IconBrandWhatsapp } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { StorefrontCapabilities } from "@/lib/storefront/storefront-capabilities";
@@ -13,35 +12,13 @@ import { trackAnalyticsEvent } from "@/lib/analytics/client";
 type RestaurantIdentityProps = {
   restaurant: Pick<StorefrontCapabilities,
     | "restaurantId" | "citySlug" | "restaurantName" | "logoUrl" | "themeColor" | "bannerUrl" | "headline" | "location"
-    | "latitude" | "longitude" | "phoneNumber" | "socialLinks" | "discoveryTags"
+    | "latitude" | "longitude" | "phoneNumber" | "discoveryTags"
     | "supportsDelivery" | "supportsPickup" | "supportsDineIn" | "isOpen" | "isPaused"
     | "supportsQrOrdering"
   >;
   tableName: string | null;
   cityHref: string;
 };
-
-function safeExternalUrl(value: string | undefined, provider: string): string | null {
-  if (!value?.trim()) return null;
-  const rawValue = value.trim();
-  if (provider === "whatsapp" && /^[+\d\s().-]+$/.test(rawValue)) {
-    const digits = rawValue.replace(/\D/g, "");
-    return digits.length >= 8 ? `https://wa.me/${digits}` : null;
-  }
-  const username = rawValue.match(/^@([\w.]{2,})$/);
-  if (username) {
-    const host = provider === "instagram" ? "instagram.com" : provider === "facebook" ? "facebook.com" : provider === "tiktok" ? "tiktok.com" : null;
-    if (host) return `https://${host}/${encodeURIComponent(username[1])}`;
-  }
-  const normalized = /^https?:\/\//i.test(rawValue) ? rawValue : `https://${rawValue.replace(/^\/\//, "")}`;
-  try {
-    const url = new URL(normalized);
-    if ((url.protocol !== "https:" && url.protocol !== "http:") || !url.hostname || url.username || url.password) return null;
-    return url.protocol === "https:" ? url.toString() : `https://${url.host}${url.pathname}${url.search}${url.hash}`;
-  } catch {
-    return null;
-  }
-}
 
 function mapHref(restaurant: RestaurantIdentityProps["restaurant"]) {
   const latitude = Number(restaurant.latitude);
@@ -71,15 +48,6 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   const brandColor = /^#[\da-f]{6}$/i.test(restaurant.themeColor) ? restaurant.themeColor : "#FF5733";
   const map = mapHref(restaurant);
   const status = statusStyle(restaurant.isOpen, restaurant.isPaused);
-  const socials = [
-    { key: "whatsapp", label: "WhatsApp", icon: IconBrandWhatsapp, colorClass: "text-[#25D366] hover:text-[#25D366]/80 bg-[#25D366]/10" },
-    { key: "instagram", label: "Instagram", icon: IconBrandInstagram, colorClass: "text-[#E1306C] hover:text-[#E1306C]/80 bg-[#E1306C]/10" },
-    { key: "facebook", label: "Facebook", icon: IconBrandFacebook, colorClass: "text-[#1877F2] hover:text-[#1877F2]/80 bg-[#1877F2]/10" },
-    { key: "tiktok", label: "TikTok", icon: IconBrandTiktok, colorClass: "text-zinc-900 dark:text-white hover:opacity-80 bg-zinc-100 dark:bg-zinc-800" },
-  ].flatMap(({ key, label, icon: Icon, colorClass }) => {
-    const href = safeExternalUrl(restaurant.socialLinks[key], key);
-    return href ? [{ key, label, href, Icon, colorClass }] : [];
-  });
   const serviceModes = [
     restaurant.supportsDineIn ? { name: "Dine-in", Icon: Utensils } : null,
     restaurant.supportsPickup ? { name: "Pickup", Icon: ShoppingBag } : null,
@@ -125,9 +93,14 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
         <div className="relative size-[76px] shrink-0 overflow-hidden rounded-full bg-background shadow-[0_4px_20px_-4px_rgba(0,0,0,0.15)] ring-1 ring-border sm:size-20">
           {logoUrl ? <Image src={logoUrl} alt={`${restaurant.restaurantName} logo`} fill sizes="80px" className="object-contain p-1.5" /> : <div className="flex size-full items-center justify-center bg-muted text-2xl font-semibold" aria-hidden="true">{initial}</div>}
         </div>
-        <div className="min-w-0 flex-1 pb-1">
-          <h1 className="line-clamp-2 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl">{restaurant.restaurantName}</h1>
-          {restaurant.headline?.trim() ? <p className="mt-1 line-clamp-1 text-sm leading-5 text-muted-foreground sm:text-base">{restaurant.headline.trim()}</p> : null}
+        <div className="flex min-w-0 flex-1 items-start justify-between gap-2 pb-1">
+          <div className="min-w-0">
+            <h1 className="line-clamp-2 break-words text-xl font-bold leading-tight tracking-tight sm:text-2xl">{restaurant.restaurantName}</h1>
+            {restaurant.headline?.trim() ? <p className="mt-1 line-clamp-1 text-sm leading-5 text-muted-foreground sm:text-base">{restaurant.headline.trim()}</p> : null}
+          </div>
+          <Button type="button" variant="ghost" size="icon" onClick={() => void shareRestaurant()} className="size-10 shrink-0 rounded-md" style={{ color: brandColor, backgroundColor: `${brandColor}1A` }} aria-label={shareCopied ? "Restaurant link copied" : `Share ${restaurant.restaurantName}`} title={shareCopied ? "Link copied" : "Share restaurant"}>
+            {shareCopied ? <Check className="size-4" aria-hidden="true" /> : <Share2 className="size-4" aria-hidden="true" />}
+          </Button>
         </div>
         {tableName ? <Badge variant="secondary" className="mb-1 hidden max-w-36 truncate sm:inline-flex">Table {tableName}</Badge> : null}
       </div>
@@ -147,10 +120,7 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
         {location ? <Button asChild className="h-11 flex-1 px-4 font-semibold text-white hover:brightness-95 sm:flex-none" style={{ backgroundColor: brandColor }}><a href={map} onClick={() => trackAnalyticsEvent({ type: "location_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId })} target="_blank" rel="noopener noreferrer"><MapPin className="mr-2 size-4" aria-hidden="true" />Get directions</a></Button> : null}
         {phoneHref ? <Button asChild variant="outline" className="h-11 flex-1 px-4 font-semibold sm:flex-none"><a href={phoneHref} onClick={() => trackAnalyticsEvent({ type: "phone_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId })} aria-label={`Call ${restaurant.restaurantName}`}><Phone className="mr-2 size-4" aria-hidden="true" />Call</a></Button> : null}
       </div>
-      {socials.length ? <nav aria-label="Restaurant social links" className="mt-3 flex flex-wrap gap-2">
-        {socials.map(({ key, label, href, Icon, colorClass }) => <Button key={key} asChild variant="ghost" size="sm" className={`h-8 rounded-sm px-3 transition-colors ${colorClass}`}><a href={href} onClick={() => trackAnalyticsEvent({ type: "social_clicked", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, network: key as "whatsapp" | "instagram" | "facebook" | "tiktok" })} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.restaurantName} on ${label}`}><Icon className="mr-1.5 size-4" aria-hidden="true" />{label}</a></Button>)}
-        <Button type="button" variant="ghost" size="sm" onClick={() => void shareRestaurant()} className="h-8 rounded-sm px-3 hover:opacity-80 transition-colors" style={{ color: brandColor, backgroundColor: `${brandColor}1A` }} aria-label={`Share ${restaurant.restaurantName}`}><span className="mr-1.5 inline-flex size-4 items-center justify-center" aria-hidden="true">{shareCopied ? <Check className="size-4" /> : <Share2 className="size-4" />}</span>{shareCopied ? "Link copied" : "Share"}</Button>
-      </nav> : <div className="mt-3"><Button type="button" variant="ghost" size="sm" onClick={() => void shareRestaurant()} className="h-8 rounded-sm px-3 hover:opacity-80 transition-colors" style={{ color: brandColor, backgroundColor: `${brandColor}1A` }} aria-label={`Share ${restaurant.restaurantName}`}><span className="mr-1.5 inline-flex size-4 items-center justify-center" aria-hidden="true">{shareCopied ? <Check className="size-4" /> : <Share2 className="size-4" />}</span>{shareCopied ? "Link copied" : "Share"}</Button></div>}
+
     </div>
   </header>;
 }

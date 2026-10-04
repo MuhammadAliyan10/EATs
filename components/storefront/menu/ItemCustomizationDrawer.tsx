@@ -42,6 +42,7 @@ export interface CustomizationProduct {
 
 interface ItemCustomizationDrawerProps {
   product: CustomizationProduct;
+  dineInOnly?: boolean;
   trigger?: React.ReactNode;
   allowOrdering?: boolean;
   open?: boolean;
@@ -152,12 +153,14 @@ function ReviewSection({ product, details }: { product: CustomizationProduct; de
 
 function ProductExperienceContent({
   product,
+  dineInOnly,
   allowOrdering,
   unavailableAction,
   onClose,
   onSelectProduct,
 }: {
   product: CustomizationProduct;
+  dineInOnly: boolean;
   allowOrdering: boolean;
   unavailableAction?: { href: string; label: string; themeColor?: string };
   onClose: () => void;
@@ -301,28 +304,29 @@ function ProductExperienceContent({
             <span className="text-lg font-bold">{variant ? formatCurrency(variant.price) : details.variants.length ? formatCurrency(Math.min(...details.variants.map((option) => option.price))) : formatCurrency(details.price)}</span>
           </div>
           {details.description ? <p className="whitespace-pre-wrap text-sm leading-6 text-muted-foreground">{details.description}</p> : null}
+          {dineInOnly ? <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">Only available for dine-in at this restaurant.</p> : null}
         </section>
 
         <Separator />
 
         {variants.length > 0 ? <section className="space-y-3" aria-labelledby="product-variants-heading">
-          <div className="flex items-center justify-between gap-3"><h2 id="product-variants-heading" className="text-base font-bold">Choose an option</h2><Badge>Required</Badge></div>
-          <RadioGroup value={variant?.id ?? ""} onValueChange={setSelectedVariantId} aria-labelledby="product-variants-heading" className="gap-2">
+          <div className="flex items-center justify-between gap-3"><h2 id="product-variants-heading" className="text-base font-bold">{allowOrdering ? "Choose an option" : "Available options"}</h2>{allowOrdering ? <Badge>Required</Badge> : null}</div>
+          {allowOrdering ? <RadioGroup value={variant?.id ?? ""} onValueChange={setSelectedVariantId} aria-labelledby="product-variants-heading" className="gap-2">
             {variants.map((option) => <label key={option.id} htmlFor={`variant-${product.id}-${option.id}`} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 has-[:checked]:border-primary has-[:checked]:bg-primary/5">
               <span className="flex min-w-0 items-center gap-3"><RadioGroupItem id={`variant-${product.id}-${option.id}`} value={option.id} /><span className="truncate text-sm font-medium">{option.name}</span></span>
               <span className="shrink-0 text-sm font-semibold">{formatCurrency(option.price)}</span>
             </label>)}
-          </RadioGroup>
+          </RadioGroup> : dineInOnly ? <ul className="divide-y rounded-xl border px-3">{variants.map((option) => <li key={option.id} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm"><span className="font-medium">{option.name}</span><span className="font-semibold">{formatCurrency(option.price)}</span></li>)}</ul> : null}
         </section> : null}
 
         {addOns.length > 0 ? <section className="space-y-3" aria-labelledby="product-addons-heading">
-          <div className="flex items-center justify-between gap-3"><h2 id="product-addons-heading" className="text-base font-bold">Add extras</h2><Badge variant="secondary">Optional</Badge></div>
-          <div className="divide-y rounded-xl border px-3">
+          <div className="flex items-center justify-between gap-3"><h2 id="product-addons-heading" className="text-base font-bold">{allowOrdering ? "Add extras" : "Available add-ons"}</h2>{allowOrdering ? <Badge variant="secondary">Optional</Badge> : null}</div>
+          {allowOrdering ? <div className="divide-y rounded-xl border px-3">
             {addOns.map((addOn) => <label key={addOn.id} htmlFor={`addon-${product.id}-${addOn.id}`} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 py-2.5">
               <span className="flex min-w-0 items-center gap-3"><Checkbox id={`addon-${product.id}-${addOn.id}`} checked={selectedAddOnIds.includes(addOn.id)} onCheckedChange={(checked) => setSelectedAddOnIds((current) => checked ? [...current, addOn.id] : current.filter((id) => id !== addOn.id))} /><span className="truncate text-sm font-medium">{addOn.name}</span></span>
               <span className="shrink-0 text-sm text-muted-foreground">+ {formatCurrency(addOn.price)}</span>
             </label>)}
-          </div>
+          </div> : dineInOnly ? <ul className="divide-y rounded-xl border px-3">{addOns.map((addOn) => <li key={addOn.id} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm"><span className="font-medium">{addOn.name}</span><span className="text-muted-foreground">+ {formatCurrency(addOn.price)}</span></li>)}</ul> : null}
         </section> : null}
 
         {allowOrdering ? <section className="space-y-2" aria-labelledby="product-instructions-heading">
@@ -331,7 +335,7 @@ function ProductExperienceContent({
           <p className="text-right text-xs text-muted-foreground">{instructions.length}/500</p>
         </section> : null}
 
-        {details.drinks.length > 0 ? <><Separator /><RecommendationRail
+        {allowOrdering && details.drinks.length > 0 ? <><Separator /><RecommendationRail
           title="Add a drink"
           items={details.drinks}
           onSelect={switchTo}
@@ -340,7 +344,7 @@ function ProductExperienceContent({
           onDrinkQuantityChange={(itemId, nextQuantity) => setSelectedDrinks((current) => ({ ...current, [itemId]: { quantity: nextQuantity, variantId: current[itemId]?.variantId ?? null } }))}
           onDrinkVariantChange={(itemId, variantId) => setSelectedDrinks((current) => ({ ...current, [itemId]: { quantity: current[itemId]?.quantity ?? 0, variantId } }))}
         /></> : null}
-        {details.recommendations.length > 0 ? <><Separator /><RecommendationRail title={`More from ${details.restaurantName}`} items={details.recommendations} onSelect={switchTo} /></> : null}
+        {allowOrdering && details.recommendations.length > 0 ? <><Separator /><RecommendationRail title={`More from ${details.restaurantName}`} items={details.recommendations} onSelect={switchTo} /></> : null}
         <Separator />
         <ReviewSection product={product} details={details} />
         <div className="h-2" />
@@ -361,7 +365,7 @@ function ProductExperienceContent({
       </div>
     </footer> : null}
     {!allowOrdering && unavailableAction ? <footer className="sticky bottom-0 z-30 mt-auto shrink-0 border-t bg-background px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-[0_-8px_24px_-18px_rgba(0,0,0,0.35)] sm:px-6">
-      <Button asChild className="h-12 w-full font-semibold text-white hover:brightness-95" style={unavailableAction.themeColor ? { backgroundColor: unavailableAction.themeColor } : undefined}><a href={unavailableAction.href} target="_blank" rel="noopener noreferrer"><MapPin className="mr-2 size-4" aria-hidden="true" />{unavailableAction.label}</a></Button>
+      <Button asChild className="h-12 w-full font-semibold text-white hover:brightness-95" style={unavailableAction.themeColor ? { backgroundColor: unavailableAction.themeColor } : undefined}><a href={unavailableAction.href} target={unavailableAction.href.startsWith("https://") ? "_blank" : undefined} rel={unavailableAction.href.startsWith("https://") ? "noopener noreferrer" : undefined}><MapPin className="mr-2 size-4" aria-hidden="true" />{unavailableAction.label}</a></Button>
     </footer> : null}
 
     <AlertDialog open={replaceCartOpen} onOpenChange={setReplaceCartOpen}>
@@ -379,7 +383,7 @@ function ProductExperienceContent({
   </>;
 }
 
-export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true, open, onOpenChange, unavailableAction }: ItemCustomizationDrawerProps) {
+export function ItemCustomizationDrawer({ product, trigger, dineInOnly = false, allowOrdering = true, open, onOpenChange, unavailableAction }: ItemCustomizationDrawerProps) {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isControlled = open !== undefined;
   const isOpen = open ?? internalIsOpen;
@@ -405,6 +409,7 @@ export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true
       <ProductExperienceContent
         key={`${activeProduct.id}-${session}`}
         product={activeProduct}
+        dineInOnly={dineInOnly}
         allowOrdering={allowOrdering}
         unavailableAction={unavailableAction}
         onClose={() => handleOpenChange(false)}

@@ -86,10 +86,15 @@ export default async function RestaurantMenuPage({
     getPublicMenuNavigation(tenant),
     getPublicRestaurantPresence(tenant),
   ]);
+  // Dine-in can add items to the bucket only after a valid table QR has
+  // established the table context. A regular restaurant/menu visit is browse-only
+  // for dine-in-only restaurants.
   const canOrder = capabilities.storefrontMode === "commerce"
     && capabilities.isOpen
     && !capabilities.isPaused
-    && fulfillmentContext.availableTypes.length > 0;
+    && (fulfillmentContext.availableTypes.includes("delivery")
+      || fulfillmentContext.availableTypes.includes("pickup")
+      || (tableContext !== null && fulfillmentContext.selectedType === "dine_in"));
   const restaurantDetails = {
     ...capabilities,
     description: capabilities.description,
@@ -136,6 +141,7 @@ export default async function RestaurantMenuPage({
             isDigitalMenu: capabilities.storefrontMode === "digital_menu",
             isPaused: capabilities.isPaused,
             isOpen: capabilities.isOpen,
+            dineInOnly: capabilities.supportsDineIn && !capabilities.supportsDelivery && !capabilities.supportsPickup,
           }}
         />
       </div>

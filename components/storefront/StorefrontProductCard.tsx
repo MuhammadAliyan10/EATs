@@ -17,6 +17,7 @@ export type StorefrontProductCardProps = {
   categoryName: string;
   showRestaurantName?: boolean;
   canOrder?: boolean;
+  dineInOnly?: boolean;
   variant?: "menu" | "rail" | "catalog";
   priority?: boolean;
   directionsHref?: string;
@@ -31,6 +32,7 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
     categoryName,
     showRestaurantName = true,
     canOrder = true,
+    dineInOnly = false,
     priority = false,
     directionsHref,
     actionThemeColor,
@@ -54,13 +56,19 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
         ? "bg-orange-50 text-orange-700"
         : "bg-muted text-muted-foreground";
   const ratingText = rating > 0 ? rating.toFixed(1) : "0";
+  const restaurantLocationHref = `/${encodeURIComponent(restaurant.citySlug)}/${encodeURIComponent(restaurant.restaurantSlug)}#restaurant-information-heading`;
   const impressionRef = useAnalyticsImpression<HTMLButtonElement>({ type: "item_impression", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, itemId: item.id });
   return (
     <div className="relative min-w-0">
       <CustomerFavoriteButton kind="item" id={item.id} label={item.name} />
     <ItemCustomizationDrawer
       product={product}
-      unavailableAction={directionsHref ? { href: directionsHref, label: "Get directions", themeColor: actionThemeColor } : undefined}
+      dineInOnly={dineInOnly}
+      unavailableAction={canOrder && directionsHref
+        ? { href: directionsHref, label: "Get directions", themeColor: actionThemeColor }
+        : !canOrder
+          ? { href: directionsHref ?? restaurantLocationHref, label: "Location", themeColor: actionThemeColor }
+          : undefined}
       allowOrdering={canOrder && item.isAvailable}
       onOpenChange={(open) => { if (open) { trackAnalyticsEvent({ type: "item_view", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, itemId: item.id }); recordAnonymousEntityView("item", item.id); recordAnonymousEntityView("restaurant", restaurant.restaurantId); } }}
       trigger={(

@@ -112,7 +112,7 @@ export function HomeDiscoveryRails({ citySlug, products, restaurants, productTit
     {orderedProducts.length ? <DiscoveryRail title={productTitle} subtitle={productSubtitle} seeAllHref={`/${citySlug}/menu`}>
       <div className="flex snap-x snap-proximity gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:px-6 lg:px-0" aria-label={`${productTitle} items; scroll horizontally`} tabIndex={0}>
         {orderedProducts.slice(0, 8).map((product, index) => <div className="w-[57%] shrink-0 snap-start min-[390px]:w-[53%] min-[440px]:w-[46%] sm:w-[34%] md:w-[27%] lg:w-[22%]" key={product.item.id}>
-          <StorefrontProductCard item={product.item} restaurant={product.restaurant} categoryName={product.categoryName} canOrder={product.canOrder} variant="rail" priority={index < 2} />
+          <StorefrontProductCard item={product.item} restaurant={product.restaurant} categoryName={product.categoryName} canOrder={product.canOrder} dineInOnly={product.dineInOnly} variant="rail" priority={index < 2} />
         </div>)}
       </div>
     </DiscoveryRail> : null}

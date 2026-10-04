@@ -29,7 +29,7 @@ function toMenuItem(item: { id: string; name: string; description: string | null
 
 function MenuProductGrid({ items, restaurant, directionsHref }: { items: StorefrontMenuNavigationItem[]; restaurant: StorefrontMenuItemRestaurant; directionsHref?: string }) {
   if (items.length === 0) return <p className="py-6 text-sm text-muted-foreground">No menu items are available in this section yet.</p>;
-  return <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{items.map((item) => <StorefrontProductCard key={item.id} item={item} restaurant={restaurant} categoryName="Menu" showRestaurantName={false} canOrder={restaurant.canOrder} directionsHref={directionsHref} actionThemeColor={restaurant.themeColor} />)}</div>;
+  return <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{items.map((item) => <StorefrontProductCard key={item.id} item={item} restaurant={restaurant} categoryName="Menu" showRestaurantName={false} canOrder={restaurant.canOrder} dineInOnly={restaurant.dineInOnly} directionsHref={directionsHref} actionThemeColor={restaurant.themeColor} />)}</div>;
 }
 
 function CategorySection({ category, restaurant, directionsHref }: { category: StorefrontMenuNavigationCategory; restaurant: StorefrontMenuItemRestaurant; directionsHref?: string }) {

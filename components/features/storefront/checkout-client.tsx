@@ -165,6 +165,11 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
           setLoadedContextKey(routeKey);
           return;
         }
+        if (!result.context.verifiedTable && !result.context.capabilities.delivery && !result.context.capabilities.pickup) {
+          setContextErrorState({ key: routeKey ?? "", message: "This restaurant has no pickup or delivery checkout. Please visit its location to order." });
+          setLoadedContextKey(routeKey);
+          return;
+        }
         setContext(result.context);
         setLoadedContextKey(routeKey);
         const available: CheckoutValues["paymentMethod"][] = [
@@ -335,7 +340,9 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
     <Button asChild className="mt-4"><Link href={`/${citySlug}/menu`}>Return to menu</Link></Button>
   </main>;
 
-  const canDeliver = context.capabilities.delivery && context.latitude !== null && context.longitude !== null;
+  // A map pin is optional for delivery. Customers can still provide an address
+  // and the restaurant can confirm coverage using its base delivery charge.
+  const canDeliver = context.capabilities.delivery;
   const fulfillmentOptions = context.verifiedTable
     ? [{ value: "dine_in", label: `Dine-in · ${context.verifiedTable.name}` }]
     : [

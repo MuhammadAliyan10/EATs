@@ -30,6 +30,7 @@ export interface StorefrontMenuItemRestaurant {
   isDigitalMenu: boolean;
   isPaused: boolean;
   isOpen: boolean;
+  dineInOnly: boolean;
   directionsHref?: string;
   themeColor?: string;
 }
