@@ -20,6 +20,7 @@ export interface CityMenuSmartFilters {
 
 export interface CityMenuFilters {
   citySlug: string;
+  restaurantSlug?: string;
   search: string;
   tags: string[];
   smartFilters: CityMenuSmartFilters;

@@ -6,6 +6,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { updateRestaurantProfile } from "@/server/actions/settings";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { BusinessHoursEditor } from "@/components/features/admin/settings/business-hours-editor";
+import type { BusinessHours } from "@/lib/store-hours";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
@@ -61,9 +64,10 @@ interface Props {
     averageRating: number;
     reviewCount: number;
   };
+  initialHours: BusinessHours;
 }
 
-export function RestaurantProfileForm({ initialData }: Props) {
+export function RestaurantProfileForm({ initialData, initialHours }: Props) {
   const router = useRouter();
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
@@ -164,11 +168,11 @@ export function RestaurantProfileForm({ initialData }: Props) {
         useWebWorker: true,
       };
       const compressedFile = await imageCompression(file, options);
-      
+
       toast.loading("Preparing upload...", { id: `upload-${type}` });
       const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "restaurant");
       uploadedPublicUrl = publicUrl;
-      
+
       toast.loading("Uploading...", { id: `upload-${type}` });
       const uploadRes = await fetch(presignedUrl, {
         method: "PUT",
@@ -191,7 +195,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
       form.reset(newValues);
       router.refresh();
       toast.success(`${label[0]?.toUpperCase()}${label.slice(1)} uploaded successfully.`, { id: `upload-${type}` });
-      
+
       return publicUrl;
     } catch (error) {
       console.error(error);
@@ -246,7 +250,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
     <div className="w-full pb-12">
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col">
-          
+
           {/* Banner Area */}
           <div className="relative h-[250px] w-full overflow-hidden border-0 bg-muted group sm:h-[300px] rounded-xl">
             {isUploadingBanner && (
@@ -254,7 +258,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 <Loader2 className="w-8 h-8 animate-spin text-primary mb-2" />
               </div>
             )}
-            
+
             {bannerUrl ? (
               <Image src={bannerUrl} alt="Cover Photo" fill className="object-cover" />
             ) : (
@@ -263,7 +267,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 <span className="text-sm font-medium">No cover photo</span>
               </div>
             )}
-            
+
             {/* Banner Edit Overlay */}
             <div className="absolute bottom-4 right-4 z-30">
               <input type="file" id="banner-upload" className="hidden" accept="image/*" onChange={async (e) => {
@@ -293,7 +297,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
 
             {/* Restaurant identity sits below the banner, never over its image. */}
             <div className="relative z-20 mb-8 mt-2 flex flex-row items-center gap-4 sm:gap-6">
-              
+
               {/* Logo Avatar */}
               <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-full border-4 border-background bg-muted shadow-md group overflow-hidden shrink-0">
                 {isUploadingLogo && (
@@ -301,7 +305,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                     <Loader2 className="w-6 h-6 animate-spin text-primary" />
                   </div>
                 )}
-                
+
                 {logoUrl ? (
                   <Image src={logoUrl} alt="Profile Picture" fill className="object-cover" />
                 ) : (
@@ -328,15 +332,15 @@ export function RestaurantProfileForm({ initialData }: Props) {
                 <h1 className="mb-1 text-3xl font-black tracking-tight sm:text-5xl">
                   {initialData.name}
                 </h1>
-                
+
                 <FormField control={form.control} name="headline" render={({ field }) => (
                   <FormItem>
                     <FormControl>
-                      <Input 
-                        placeholder="Add a catchy headline or tagline..." 
-                        className="text-lg sm:text-xl font-medium border-0 bg-transparent px-2 -ml-2 h-auto py-1 shadow-none focus-visible:ring-1 focus-visible:bg-black/10 hover:bg-black/10 transition-colors placeholder:text-foreground/50 text-foreground" 
-                        {...field} 
-                        value={field.value || ""} 
+                      <Input
+                        placeholder="Add a catchy headline or tagline..."
+                        className="text-lg sm:text-xl font-medium border-0 bg-transparent px-2 -ml-2 h-auto py-1 shadow-none focus-visible:ring-1 focus-visible:bg-black/10 hover:bg-black/10 transition-colors placeholder:text-foreground/50 text-foreground"
+                        {...field}
+                        value={field.value || ""}
                       />
                     </FormControl>
                     <FormMessage />
@@ -345,22 +349,31 @@ export function RestaurantProfileForm({ initialData }: Props) {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-12 lg:grid-cols-3">
-              
-              {/* Left Column: Main Profile Info */}
-              <div className="lg:col-span-2 space-y-6">
-
+            <Tabs defaultValue="profile" className="w-full">
+              <div className="mb-8 w-full overflow-x-auto border-b border-border">
+                <TabsList className="flex h-12 w-full justify-start gap-6 rounded-none bg-transparent p-0 -mb-px">
+                  <TabsTrigger value="profile" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Profile</TabsTrigger>
+                  <TabsTrigger value="menu" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Menu & discovery</TabsTrigger>
+                  <TabsTrigger value="contact" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Contact</TabsTrigger>
+                  <TabsTrigger value="ordering" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Ordering & payments</TabsTrigger>
+                  <TabsTrigger value="hours" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Business hours</TabsTrigger>
+                  <TabsTrigger value="brand" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Brand</TabsTrigger>
+                  <TabsTrigger value="reputation" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Reputation</TabsTrigger>
+                  <TabsTrigger value="subscription" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Subscription</TabsTrigger>
+                </TabsList>
+              </div>
+              <TabsContent value="profile" className="mt-0 space-y-6 focus-visible:outline-none">
                 {/* Inline Contact & Location details */}
                 <div className="flex flex-col gap-2">
                   <FormField control={form.control} name="location" render={({ field }) => (
                     <FormItem className="flex items-center space-y-0 text-muted-foreground group">
                       <MapPin className="w-4 h-4 mr-2 shrink-0 group-focus-within:text-primary transition-colors" />
                       <FormControl>
-                        <Input 
-                          placeholder="Add location address" 
-                          className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1" 
-                          {...field} 
-                          value={field.value || ""} 
+                        <Input
+                          placeholder="Add location address"
+                          className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1"
+                          {...field}
+                          value={field.value || ""}
                         />
                       </FormControl>
                     </FormItem>
@@ -370,11 +383,11 @@ export function RestaurantProfileForm({ initialData }: Props) {
                     <FormItem className="flex items-center space-y-0 text-muted-foreground group">
                       <Phone className="w-4 h-4 mr-2 shrink-0 group-focus-within:text-primary transition-colors" />
                       <FormControl>
-                        <Input 
-                          placeholder="Add public phone number" 
-                          className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1" 
-                          {...field} 
-                          value={field.value || ""} 
+                        <Input
+                          placeholder="Add public phone number"
+                          className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1"
+                          {...field}
+                          value={field.value || ""}
                         />
                       </FormControl>
                     </FormItem>
@@ -384,11 +397,11 @@ export function RestaurantProfileForm({ initialData }: Props) {
                     <FormItem className="flex items-center space-y-0 text-muted-foreground group">
                       <Mail className="w-4 h-4 mr-2 shrink-0 group-focus-within:text-primary transition-colors" />
                       <FormControl>
-                        <Input 
-                          placeholder="Add public email address" 
-                          className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1" 
-                          {...field} 
-                          value={field.value || ""} 
+                        <Input
+                          placeholder="Add public email address"
+                          className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1"
+                          {...field}
+                          value={field.value || ""}
                         />
                       </FormControl>
                     </FormItem>
@@ -400,11 +413,11 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   <FormField control={form.control} name="description" render={({ field }) => (
                     <FormItem>
                       <FormControl>
-                        <Textarea 
-                          placeholder="Add a bio or description to tell customers about your restaurant..." 
-                          className="min-h-[100px] resize-none border-0 bg-transparent px-2 py-2 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors" 
-                          {...field} 
-                          value={field.value || ""} 
+                        <Textarea
+                          placeholder="Add a bio or description to tell customers about your restaurant..."
+                          className="min-h-[100px] resize-none border-0 bg-transparent px-2 py-2 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors"
+                          {...field}
+                          value={field.value || ""}
                         />
                       </FormControl>
                       <FormMessage />
@@ -412,6 +425,8 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   )} />
                 </div>
 
+              </TabsContent>
+              <TabsContent value="menu" className="mt-0 space-y-6 focus-visible:outline-none">
                 <div className="space-y-5 border-t pt-6">
                   <FormField control={form.control} name="menuImages" render={({ field }) => (
                     <FormItem>
@@ -519,6 +534,8 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   )} />
                 </div>
 
+              </TabsContent>
+              <TabsContent value="contact" className="mt-0 space-y-6 focus-visible:outline-none">
                 <div className="pt-6 border-t mt-4">
                   <h2 className="mb-4 px-2 text-lg font-bold tracking-tight text-foreground sm:text-xl">Social Links</h2>
                   <div className="space-y-4 px-2">
@@ -591,6 +608,8 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   </div>
                 </div>
 
+              </TabsContent>
+              <TabsContent value="ordering" className="mt-0 space-y-6 focus-visible:outline-none">
                 <div className="pt-6 border-t mt-6">
                   <h2 className="mb-4 px-2 text-lg font-bold tracking-tight text-foreground sm:text-xl">Delivery Configuration</h2>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 px-2">
@@ -686,37 +705,10 @@ export function RestaurantProfileForm({ initialData }: Props) {
                     </div>
                   </div>
                 </div>
-
-              </div>
-
-              {/* Right Column: Stats (Facebook "About" style card) */}
-              <div className="lg:col-span-1 space-y-4 pt-2">
-
-                <div className="space-y-3 pb-6 border-b">
-                  <h2 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Store theme</h2>
-                  <p className="text-xs text-muted-foreground">Used for menu buttons, highlights, and item cards on your storefront.</p>
-                  <FormField control={form.control} name="themeColor" render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="text-xs">Accent color</FormLabel>
-                      <FormControl>
-                        <div className="flex items-center gap-3">
-                          <Input type="color" aria-label="Store accent color" className="h-10 w-16 p-1" {...field} />
-                          <Input aria-label="Accent color hex value" className="font-mono uppercase" maxLength={7} {...field} />
-                        </div>
-                      </FormControl>
-                      <FormMessage />
-                      <div className="rounded-md border p-3 flex items-center gap-3">
-                        <span className="h-10 w-10 rounded-md border" style={{ backgroundColor: themeColor }} />
-                        <div className="min-w-0"><p className="font-semibold text-sm">Menu item highlight</p><p className="text-xs text-muted-foreground">Preview of the selected accent.</p></div>
-                      </div>
-                    </FormItem>
-                  )} />
-                </div>
-                
                 {/* Features Toggles (Moved to Top) */}
                 <div className="space-y-6 pb-6 border-b mb-6">
                   <h2 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Features & Availability</h2>
-                  
+
                   <div className="space-y-4">
                     {FEATURE_KEYS.map((featureKey) => {
                       const featureMap: Record<string, string> = {
@@ -727,7 +719,7 @@ export function RestaurantProfileForm({ initialData }: Props) {
                         whatsapp: "WhatsApp Integration",
                         onlineStore: "Online Storefront"
                       };
-                      
+
                       return (
                         <FormField
                           key={featureKey}
@@ -750,10 +742,35 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   </div>
                 </div>
 
-                {/* Public Reputation (Moved to Bottom) */}
+              </TabsContent>
+              <TabsContent value="brand" className="mt-0 space-y-6 focus-visible:outline-none">
+                <div className="space-y-3 pb-6 border-b">
+                  <h2 className="text-lg font-bold tracking-tight text-foreground sm:text-xl">Store theme</h2>
+                  <p className="text-xs text-muted-foreground">Used for menu buttons, highlights, and item cards on your storefront.</p>
+                  <FormField control={form.control} name="themeColor" render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs">Accent color</FormLabel>
+                      <FormControl>
+                        <div className="flex items-center gap-3">
+                          <Input type="color" aria-label="Store accent color" className="h-10 w-16 p-1" {...field} />
+                          <Input aria-label="Accent color hex value" className="font-mono uppercase" maxLength={7} {...field} />
+                        </div>
+                      </FormControl>
+                      <FormMessage />
+                      <div className="rounded-md border p-3 flex items-center gap-3">
+                        <span className="h-10 w-10 rounded-md border" style={{ backgroundColor: themeColor }} />
+                        <div className="min-w-0"><p className="font-semibold text-sm">Menu item highlight</p><p className="text-xs text-muted-foreground">Preview of the selected accent.</p></div>
+                      </div>
+                    </FormItem>
+                  )} />
+                </div>
+
+              </TabsContent>
+              <TabsContent value="reputation" className="mt-0 space-y-6 focus-visible:outline-none">
+                {/* Public Reputation */}
                 <div className="space-y-6">
                   <h2 className="border-b pb-3 text-lg font-bold tracking-tight text-foreground sm:text-xl">Public Reputation</h2>
-                  
+
                   <div className="flex items-center gap-4">
                     <div className="flex items-center justify-center w-12 h-12 rounded-full bg-yellow-500/10">
                       <Star className="w-6 h-6 text-yellow-500 fill-yellow-500" />
@@ -775,6 +792,8 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   </div>
                 </div>
 
+              </TabsContent>
+              <TabsContent value="subscription" className="mt-0 space-y-6 focus-visible:outline-none">
                 <div className="pt-6 border-t mt-6">
                   <h2 className="mb-4 text-lg font-bold tracking-tight text-foreground sm:text-xl">Subscription & Billing</h2>
                   <div className="space-y-3 bg-muted/30 rounded-xl p-4 border text-sm">
@@ -797,8 +816,11 @@ export function RestaurantProfileForm({ initialData }: Props) {
                   </div>
                 </div>
 
-              </div>
-            </div>
+              </TabsContent>
+              <TabsContent value="hours" className="mt-0 max-w-4xl focus-visible:outline-none">
+                <BusinessHoursEditor initialHours={initialHours} />
+              </TabsContent>
+            </Tabs>
 
           </div>
         </form>

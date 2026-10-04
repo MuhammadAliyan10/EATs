@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
-import { getStoreStatus, getAllSettings, getBusinessHours } from "@/server/actions/settings";
+import { getStoreStatus, getAllSettings } from "@/server/actions/settings";
 import { PageHeader } from "@/components/shared/page-header";
 import { StoreStatusToggle } from "@/components/features/admin/dashboard/store-status-toggle";
 import { SettingsForm } from "@/components/features/admin/settings/settings-form";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertCircle, Store, ShieldCheck } from "lucide-react";
-import { BusinessHoursEditor } from "@/components/features/admin/settings/business-hours-editor";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export const metadata: Metadata = {
@@ -18,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   await verifySessionOrRedirect(["admin"]);
-  const [isStoreOpen, settingsRes, businessHours] = await Promise.all([getStoreStatus(), getAllSettings(), getBusinessHours()]);
+  const [isStoreOpen, settingsRes] = await Promise.all([getStoreStatus(), getAllSettings()]);
   const settings = settingsRes.success ? (settingsRes.data || {}) : {};
 
   return (
@@ -80,7 +79,6 @@ export default async function SettingsPage() {
               <AlertDescription>{settingsRes.error} Refresh the page before editing to avoid overwriting existing values.</AlertDescription>
             </Alert>
           )}
-          <BusinessHoursEditor initialHours={businessHours} />
         </TabsContent>
 
         <TabsContent value="system" className="space-y-6 focus-visible:outline-none focus-visible:ring-0">

@@ -6,6 +6,7 @@ import { eq } from "drizzle-orm";
 import { RestaurantProfileForm } from "@/components/features/admin/settings/restaurant-profile-form";
 import { socialLinksSchema } from "@/lib/validations/restaurant-profile";
 import { PageHeader } from "@/components/shared/page-header";
+import { getBusinessHours } from "@/server/actions/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,10 @@ export default async function RestaurantProfilePage() {
     return <div>No restaurant context</div>;
   }
 
-  const restaurant = await getRestaurant(session.restaurantId);
+  const [restaurant, initialHours] = await Promise.all([
+    getRestaurant(session.restaurantId),
+    getBusinessHours(),
+  ]);
 
   if (!restaurant) {
     return <div>Restaurant not found</div>;
@@ -48,7 +52,7 @@ export default async function RestaurantProfilePage() {
         heading="Restaurant Profile"
         description="Manage your restaurant details, branding, delivery settings, and more."
       />
-      <RestaurantProfileForm initialData={initialData} />
+      <RestaurantProfileForm initialData={initialData} initialHours={initialHours} />
     </div>
   );
 }

@@ -1,13 +1,14 @@
 import "server-only";
 
 import { and, asc, eq } from "drizzle-orm";
-import { orderTypeEnum, restaurants, users } from "@/database/schema";
+import { discoveryTags, orderTypeEnum, restaurantDiscoveryTags, restaurants, users } from "@/database/schema";
 import { db } from "@/database/db";
 import type { RestaurantFeatures } from "@/lib/restaurant-features";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { getCachedStoreAvailability } from "@/lib/storefront/store-availability";
 import { paymentOptionsSchema } from "@/lib/validations/restaurant-profile";
+import type { BusinessHours } from "@/lib/store-hours";
 import { z } from "zod";
 
 const socialLinksSchema = z.record(z.string(), z.string());
@@ -38,6 +39,8 @@ export interface StorefrontCapabilities {
   phoneNumber: string | null;
   socialLinks: Record<string, string>;
   acceptedPayments: string[];
+  discoveryTags: string[];
+  businessHours: BusinessHours | null;
   latitude: string;
   longitude: string;
   orderingEnabled: boolean;
@@ -97,7 +100,7 @@ export async function getStorefrontCapabilities(
 
   if (!restaurant) return null;
 
-  const [availability, ownerAdmin] = await Promise.all([
+  const [availability, ownerAdmin, discoveryTagRows] = await Promise.all([
     getCachedStoreAvailability(restaurant.id, restaurant.isActive)(),
     db.select({ name: users.name, phone: users.phone })
       .from(users)
@@ -105,6 +108,12 @@ export async function getStorefrontCapabilities(
       .orderBy(asc(users.createdAt), asc(users.id))
       .limit(1)
       .then((rows) => rows[0] ?? null),
+    db.select({ label: discoveryTags.label })
+      .from(restaurantDiscoveryTags)
+      .innerJoin(discoveryTags, eq(discoveryTags.slug, restaurantDiscoveryTags.tagSlug))
+      .where(and(eq(restaurantDiscoveryTags.restaurantId, restaurant.id), eq(discoveryTags.isActive, true)))
+      .orderBy(asc(discoveryTags.sortOrder), asc(discoveryTags.label))
+      .limit(5),
   ]);
   const features = parseRestaurantFeatures(restaurant.features);
   const parsedSocialLinks = socialLinksSchema.safeParse(restaurant.socialLinks);
@@ -142,6 +151,8 @@ export async function getStorefrontCapabilities(
     phoneNumber: restaurant.phoneNumber,
     socialLinks: parsedSocialLinks.success ? parsedSocialLinks.data : {},
     acceptedPayments,
+    discoveryTags: discoveryTagRows.map(({ label }) => label),
+    businessHours: availability.businessHours ?? null,
     latitude: restaurant.latitude,
     longitude: restaurant.longitude,
     orderingEnabled: features.onlineStore,

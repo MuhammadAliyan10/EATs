@@ -4,11 +4,12 @@ import { and, eq, inArray } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { db } from "@/database/db";
 import { tenantSettings } from "@/database/schema";
-import { businessHoursSchema, isWithinBusinessHours } from "@/lib/store-hours";
+import { businessHoursSchema, isWithinBusinessHours, type BusinessHours } from "@/lib/store-hours";
 
 export interface StoreAvailability {
   isOpen: boolean;
   isPaused: boolean;
+  businessHours?: BusinessHours | null;
 }
 
 const availabilityKeys = ["is_store_open", "store_pause_until", "business_hours"] as const;
@@ -16,14 +17,20 @@ const availabilityKeys = ["is_store_open", "store_pause_until", "business_hours"
 export function resolveStoreAvailability(values: ReadonlyMap<string, string>, isActive: boolean, now = new Date()): StoreAvailability {
   const pauseUntil = values.get("store_pause_until");
   const isPaused = pauseUntil !== undefined && Number.isFinite(Date.parse(pauseUntil)) && Date.parse(pauseUntil) > now.getTime();
-  if (!isActive || values.get("is_store_open") === "false" || isPaused) return { isOpen: false, isPaused };
+  if (!isActive || values.get("is_store_open") === "false" || isPaused) return { isOpen: false, isPaused, businessHours: readBusinessHours(values.get("business_hours")) };
   const hoursValue = values.get("business_hours");
-  if (hoursValue === undefined) return { isOpen: true, isPaused: false };
+  const businessHours = readBusinessHours(hoursValue);
+  if (hoursValue === undefined) return { isOpen: true, isPaused: false, businessHours: null };
+  return { isOpen: businessHours ? isWithinBusinessHours(businessHours, now) : false, isPaused: false, businessHours };
+}
+
+function readBusinessHours(value: string | undefined): BusinessHours | null {
+  if (value === undefined) return null;
   try {
-    const hours = businessHoursSchema.safeParse(JSON.parse(hoursValue));
-    return { isOpen: hours.success && isWithinBusinessHours(hours.data, now), isPaused: false };
+    const parsed = businessHoursSchema.safeParse(JSON.parse(value));
+    return parsed.success ? parsed.data : null;
   } catch {
-    return { isOpen: false, isPaused: false };
+    return null;
   }
 }
 

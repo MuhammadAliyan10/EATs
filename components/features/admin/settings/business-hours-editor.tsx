@@ -92,7 +92,7 @@ export function BusinessHoursEditor({ initialHours }: { initialHours: BusinessHo
         </div>
 
         <div className="flex justify-end border-t pt-4">
-          <Button onClick={save} disabled={pending}><Save className="mr-2 h-4 w-4" />{pending ? "Saving…" : "Save business hours"}</Button>
+          <Button type="button" onClick={save} disabled={pending}><Save className="mr-2 h-4 w-4" />{pending ? "Saving…" : "Save business hours"}</Button>
         </div>
       </CardContent>
     </Card>

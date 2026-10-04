@@ -1,55 +1,71 @@
 import "server-only";
 
 import { unstable_cache } from "next/cache";
-import { and, asc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/database/db";
-import { categories, itemVariants, menuItems, reviews } from "@/database/schema";
+import { itemVariants, reviews } from "@/database/schema";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import type { StorefrontMenuNavigationCategory } from "@/lib/storefront/menu-navigation-types";
 
 function getCachedPublicMenuNavigation(restaurantId: string) {
   return unstable_cache(
     async (): Promise<StorefrontMenuNavigationCategory[]> => {
-      const activeCategories = await db
-        .select({ id: categories.id, name: categories.name })
-        .from(categories)
-        .where(and(
-          eq(categories.restaurantId, restaurantId),
-          eq(categories.isActive, true),
-          eq(categories.isArchived, false),
-        ))
-        .orderBy(asc(categories.sortOrder), asc(categories.name), asc(categories.id));
-
-      if (activeCategories.length === 0) return [];
-
-      const availableItems = await db
-        .select({
-          id: menuItems.id,
-          categoryId: menuItems.categoryId,
-          name: menuItems.name,
-          description: menuItems.description,
-          imageUrl: menuItems.imageUrl,
-          basePrice: menuItems.basePrice,
-        })
-        .from(menuItems)
-        .where(and(
-          eq(menuItems.restaurantId, restaurantId),
-          eq(menuItems.isAvailable, true),
-          eq(menuItems.isArchived, false),
-          inArray(menuItems.categoryId, activeCategories.map((category) => category.id)),
-        ))
-        .orderBy(asc(menuItems.name), asc(menuItems.id));
+      const initialItemLimit = 4;
+      const result = await db.execute(sql`
+        WITH active_categories AS (
+          SELECT c.id, c.name, c.sort_order
+          FROM categories c
+          WHERE c.restaurant_id = ${restaurantId}
+            AND c.is_active = true
+            AND c.is_archived = false
+          ORDER BY c.sort_order ASC, c.name ASC, c.id ASC
+          LIMIT 32
+        ), ranked_items AS (
+          SELECT
+            mi.id,
+            mi.category_id AS "categoryId",
+            mi.name,
+            mi.description,
+            mi.image_url AS "imageUrl",
+            mi.base_price AS "basePrice",
+            c.name AS "categoryName",
+            c.sort_order AS "categorySortOrder",
+            row_number() OVER (PARTITION BY mi.category_id ORDER BY mi.name ASC, mi.id ASC)::int AS "itemRank",
+            count(*) OVER (PARTITION BY mi.category_id)::int AS "itemCount"
+          FROM menu_items mi
+          INNER JOIN active_categories c ON c.id = mi.category_id
+          WHERE mi.restaurant_id = ${restaurantId}
+            AND mi.is_available = true
+            AND mi.is_archived = false
+        )
+        SELECT * FROM ranked_items
+        WHERE "itemRank" <= ${initialItemLimit}
+        ORDER BY "categorySortOrder" ASC, "categoryName" ASC, "itemRank" ASC
+      `);
+      const rowSchema = z.object({
+        id: z.string().uuid(), categoryId: z.string().uuid(), name: z.string(), description: z.string().nullable(),
+        imageUrl: z.string().nullable(), basePrice: z.coerce.number().int().nonnegative(), categoryName: z.string(),
+        categorySortOrder: z.coerce.number().int(), itemRank: z.coerce.number().int().positive(), itemCount: z.coerce.number().int().nonnegative(),
+      });
+      const parsedRows = z.array(rowSchema).safeParse(result.rows);
+      if (!parsedRows.success) {
+        console.error("Invalid public restaurant menu rows:", parsedRows.error.issues[0]?.message);
+        return [];
+      }
+      const availableItems = parsedRows.data;
+      if (availableItems.length === 0) return [];
 
       const itemIds = availableItems.map((item) => item.id);
       const [variantStats, ratingRows] = itemIds.length > 0
         ? await Promise.all([
             db.select({
               menuItemId: itemVariants.menuItemId,
-              configuredCount: sql<number>`count(*) filter (where ${itemVariants.isArchived} = false)::int`,
+              configuredCount: sql<number>`count(*)::int`,
               availableCount: sql<number>`count(*) filter (where ${itemVariants.isAvailable} = true and ${itemVariants.isArchived} = false)::int`,
               minimumPrice: sql<number | null>`min(${itemVariants.price}) filter (where ${itemVariants.isAvailable} = true and ${itemVariants.isArchived} = false)`,
             }).from(itemVariants)
-              .where(inArray(itemVariants.menuItemId, itemIds))
+              .where(and(inArray(itemVariants.menuItemId, itemIds), eq(itemVariants.isArchived, false)))
               .groupBy(itemVariants.menuItemId),
             db.select({
               menuItemId: reviews.menuItemId,
@@ -77,6 +93,7 @@ function getCachedPublicMenuNavigation(restaurantId: string) {
       }]));
 
       const itemsByCategory = new Map<string, StorefrontMenuNavigationCategory["items"]>();
+      const categoryMeta = new Map<string, { name: string; count: number }>();
       for (const item of availableItems) {
         const categoryItems = itemsByCategory.get(item.categoryId) ?? [];
         const itemVariantStats = variantsByItem.get(item.id);
@@ -95,14 +112,17 @@ function getCachedPublicMenuNavigation(restaurantId: string) {
           reviewCount: ratingsByItem.get(item.id)?.reviewCount ?? 0,
         });
         itemsByCategory.set(item.categoryId, categoryItems);
+        categoryMeta.set(item.categoryId, { name: item.categoryName, count: item.itemCount });
       }
 
-      return activeCategories.flatMap((category) => {
-        const items = itemsByCategory.get(category.id);
-        return items?.length ? [{
-          id: category.id,
-          name: category.name,
-          items: [...items].sort((first, second) =>
+      return [...itemsByCategory].flatMap(([categoryId, categoryItems]) => {
+        const meta = categoryMeta.get(categoryId);
+        return meta && categoryItems.length ? [{
+          id: categoryId,
+          name: meta.name,
+          itemCount: meta.count,
+          hasMore: meta.count > categoryItems.length,
+          items: [...categoryItems].sort((first, second) =>
             (second.rating ?? -1) - (first.rating ?? -1)
             || second.reviewCount - first.reviewCount
             || first.name.localeCompare(second.name),

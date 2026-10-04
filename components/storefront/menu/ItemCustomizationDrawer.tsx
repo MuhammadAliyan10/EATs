@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Minus, Plus, Star, Utensils } from "lucide-react";
+import { ArrowLeft, MapPin, Minus, Plus, Star, Utensils } from "lucide-react";
 import { useState } from "react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +46,7 @@ interface ItemCustomizationDrawerProps {
   allowOrdering?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  unavailableAction?: { href: string; label: string; themeColor?: string };
 }
 
 function detailInput(product: CustomizationProduct) {
@@ -152,11 +153,13 @@ function ReviewSection({ product, details }: { product: CustomizationProduct; de
 function ProductExperienceContent({
   product,
   allowOrdering,
+  unavailableAction,
   onClose,
   onSelectProduct,
 }: {
   product: CustomizationProduct;
   allowOrdering: boolean;
+  unavailableAction?: { href: string; label: string; themeColor?: string };
   onClose: () => void;
   onSelectProduct: (product: CustomizationProduct) => void;
 }) {
@@ -357,6 +360,9 @@ function ProductExperienceContent({
         </Button>
       </div>
     </footer> : null}
+    {!allowOrdering && unavailableAction ? <footer className="sticky bottom-0 z-30 mt-auto shrink-0 border-t bg-background px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-[0_-8px_24px_-18px_rgba(0,0,0,0.35)] sm:px-6">
+      <Button asChild className="h-12 w-full font-semibold text-white hover:brightness-95" style={unavailableAction.themeColor ? { backgroundColor: unavailableAction.themeColor } : undefined}><a href={unavailableAction.href} target="_blank" rel="noopener noreferrer"><MapPin className="mr-2 size-4" aria-hidden="true" />{unavailableAction.label}</a></Button>
+    </footer> : null}
 
     <AlertDialog open={replaceCartOpen} onOpenChange={setReplaceCartOpen}>
       <AlertDialogContent>
@@ -373,7 +379,7 @@ function ProductExperienceContent({
   </>;
 }
 
-export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true, open, onOpenChange }: ItemCustomizationDrawerProps) {
+export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true, open, onOpenChange, unavailableAction }: ItemCustomizationDrawerProps) {
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const isControlled = open !== undefined;
   const isOpen = open ?? internalIsOpen;
@@ -400,6 +406,7 @@ export function ItemCustomizationDrawer({ product, trigger, allowOrdering = true
         key={`${activeProduct.id}-${session}`}
         product={activeProduct}
         allowOrdering={allowOrdering}
+        unavailableAction={unavailableAction}
         onClose={() => handleOpenChange(false)}
         onSelectProduct={setActiveProduct}
       />

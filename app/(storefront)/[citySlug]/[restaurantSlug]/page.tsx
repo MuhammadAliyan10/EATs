@@ -1,4 +1,6 @@
 import { notFound } from "next/navigation";
+import type { Metadata } from "next";
+import Script from "next/script";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { getStorefrontCapabilities } from "@/lib/storefront/storefront-capabilities";
 import { resolveFulfillmentContext } from "@/lib/storefront/fulfillment-context";
@@ -7,6 +9,46 @@ import { RestaurantIdentity } from "@/components/storefront/restaurant/Restauran
 import { MenuNavigation } from "@/components/storefront/restaurant/MenuNavigation";
 import { getPublicMenuNavigation } from "@/lib/storefront/public-menu-navigation";
 import { FloatingBucket } from "@/components/storefront/bucket/FloatingBucket";
+import { RestaurantPresenceSections, RestaurantStickyAction } from "@/components/storefront/restaurant/RestaurantPresenceSections";
+import { getPublicRestaurantPresence } from "@/lib/storefront/restaurant-presence";
+
+type RestaurantRouteProps = {
+  params: Promise<{ citySlug: string; restaurantSlug: string }>;
+};
+
+function restaurantDirectionsHref(restaurant: {
+  latitude: string | null;
+  longitude: string | null;
+  restaurantName: string;
+  location: string | null;
+}): string | undefined {
+  const latitude = Number(restaurant.latitude);
+  const longitude = Number(restaurant.longitude);
+  const hasCoordinates = Boolean(restaurant.latitude?.trim() && restaurant.longitude?.trim())
+    && Number.isFinite(latitude) && latitude >= -90 && latitude <= 90
+    && Number.isFinite(longitude) && longitude >= -180 && longitude <= 180;
+  const query = hasCoordinates ? `${latitude},${longitude}` : [restaurant.restaurantName, restaurant.location].filter(Boolean).join(" ");
+  return query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : undefined;
+}
+
+export async function generateMetadata({ params }: RestaurantRouteProps): Promise<Metadata> {
+  const { citySlug, restaurantSlug } = await params;
+  const tenant = await resolvePublicRestaurantTenant(citySlug, restaurantSlug);
+  if (!tenant) return { title: "Restaurant not found" };
+  const capabilities = await getStorefrontCapabilities(tenant);
+  if (!capabilities) return { title: "Restaurant not found" };
+  const title = `${tenant.restaurantName} in ${tenant.citySlug}`;
+  const description = (capabilities.headline?.trim() || capabilities.description?.trim() || `Explore ${tenant.restaurantName}'s menu, location and contact details in ${tenant.citySlug}.`).slice(0, 160);
+  const canonical = `/${encodeURIComponent(citySlug)}/${encodeURIComponent(restaurantSlug)}`;
+  const image = capabilities.bannerUrl || capabilities.logoUrl || "/og-image.jpg";
+  return {
+    title,
+    description,
+    alternates: { canonical },
+    openGraph: { type: "website", title, description, url: canonical, siteName: "Eats", images: [{ url: image, alt: `${tenant.restaurantName}` }] },
+    twitter: { card: "summary_large_image", title, description, images: [image] },
+  };
+}
 
 export default async function RestaurantMenuPage({
   params,
@@ -40,35 +82,65 @@ export default async function RestaurantMenuPage({
     !fulfillmentContext.isValid ||
     fulfillmentContext.selectedType !== "dine_in"
   )) notFound();
-  const menuCategories = await getPublicMenuNavigation(tenant);
+  const [menuCategories, presence] = await Promise.all([
+    getPublicMenuNavigation(tenant),
+    getPublicRestaurantPresence(tenant),
+  ]);
+  const canOrder = capabilities.storefrontMode === "commerce"
+    && capabilities.isOpen
+    && !capabilities.isPaused
+    && fulfillmentContext.availableTypes.length > 0;
+  const restaurantDetails = {
+    ...capabilities,
+    description: capabilities.description,
+  };
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "Restaurant",
+    name: capabilities.restaurantName,
+    url: `https://eatspk.com/${encodeURIComponent(citySlug)}/${encodeURIComponent(restaurantSlug)}`,
+    ...(capabilities.headline || capabilities.description ? { description: capabilities.headline?.trim() || capabilities.description?.trim() } : {}),
+    ...(capabilities.logoUrl || capabilities.bannerUrl ? { image: [capabilities.bannerUrl, capabilities.logoUrl].filter(Boolean) } : {}),
+    ...(capabilities.phoneNumber ? { telephone: capabilities.phoneNumber } : {}),
+    ...(capabilities.location ? { address: { "@type": "PostalAddress", streetAddress: capabilities.location, addressLocality: citySlug, addressCountry: "PK" } } : {}),
+    ...(capabilities.discoveryTags.length ? { servesCuisine: capabilities.discoveryTags.slice(0, 5) } : {}),
+    ...(presence.reviewSummary.count > 0 ? { aggregateRating: { "@type": "AggregateRating", ratingValue: presence.reviewSummary.rating, reviewCount: presence.reviewSummary.count } } : {}),
+    ...(capabilities.businessHours?.enabled ? { openingHoursSpecification: Object.entries(capabilities.businessHours.days).flatMap(([day, hours]) => hours.enabled ? [{
+      "@type": "OpeningHoursSpecification",
+      dayOfWeek: `https://schema.org/${({ sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" } as const)[day as "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat"]}`,
+      opens: hours.opensAt,
+      closes: hours.closesAt,
+    }] : []) } : {}),
+  };
 
   return (
     <div className="min-h-[calc(100svh-3.5rem)] bg-muted/40 text-foreground">
+      <Script id="restaurant-structured-data" type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replace(/</g, "\\u003c") }} />
       <RestaurantIdentity
         restaurant={capabilities}
         tableName={tableContext?.tableName ?? null}
         cityHref={`/${citySlug}`}
       />
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-[calc(env(safe-area-inset-bottom)+6rem)] pt-2 sm:gap-8 sm:px-6 lg:px-8">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 pb-[calc(env(safe-area-inset-bottom)+6.5rem)] pt-5 sm:gap-8 sm:px-6 lg:px-8">
+        <RestaurantPresenceSections restaurant={restaurantDetails} data={presence} canOrder={canOrder} />
         <MenuNavigation
           categories={menuCategories}
+          directionsHref={restaurantDirectionsHref(capabilities)}
           themeColor={capabilities.themeColor}
           restaurant={{
             restaurantId: capabilities.restaurantId,
             restaurantName: capabilities.restaurantName,
             restaurantSlug: capabilities.restaurantSlug,
             citySlug: capabilities.citySlug,
-            canOrder: capabilities.storefrontMode === "commerce"
-              && capabilities.isOpen
-              && !capabilities.isPaused
-              && fulfillmentContext.availableTypes.length > 0,
+            canOrder,
             isDigitalMenu: capabilities.storefrontMode === "digital_menu",
             isPaused: capabilities.isPaused,
             isOpen: capabilities.isOpen,
           }}
         />
       </div>
-      {capabilities.storefrontMode === "commerce" ? <FloatingBucket /> : null}
+      <RestaurantStickyAction restaurant={restaurantDetails} canOrder={canOrder} />
+      {capabilities.storefrontMode === "commerce" ? <FloatingBucket liftOnRestaurantRoute /> : null}
     </div>
   );
 }

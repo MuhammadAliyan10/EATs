@@ -37,6 +37,7 @@ const smartFiltersSchema = z.object({
 
 const filtersSchema = z.object({
   citySlug: z.string().trim().min(1).max(100),
+  restaurantSlug: z.string().trim().min(1).max(150).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
   search: z.string().trim().max(100).default(""),
   tags: z.array(z.string().trim().min(1).max(60)).max(8).default([]),
   smartFilters: smartFiltersSchema.default({
@@ -54,6 +55,7 @@ const filtersSchema = z.object({
     ? input.smartFilters
     : { ...input.smartFilters, location: { nearMe: false } },
   citySlug: input.citySlug.toLowerCase(),
+  ...(input.restaurantSlug ? { restaurantSlug: input.restaurantSlug.toLowerCase() } : {}),
   search: input.search.trim().slice(0, 100),
   tags: [...new Set(input.tags.map((tag) => tag.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")).filter(Boolean))],
   limit: Math.min(input.limit, CITY_MENU_MAX_PAGE_SIZE),
@@ -187,6 +189,7 @@ async function queryCityCatalog(filters: CityMenuFilters): Promise<CityMenuPageR
     eq(categories.isArchived, false),
     eq(categories.restaurantId, menuItems.restaurantId),
   ];
+  if (filters.restaurantSlug) conditions.push(eq(restaurants.slug, filters.restaurantSlug));
   const productFilters = filters.smartFilters.product;
   if (productFilters.spicy) conditions.push(or(sql`${menuItems.tags} @> '{"isSpicy":true}'::jsonb`, itemHasDiscoveryTag("spicy"))!);
   if (productFilters.sweet) conditions.push(or(sql`${menuItems.tags} @> '{"isSweet":true}'::jsonb`, itemHasDiscoveryTag("sweet"))!);

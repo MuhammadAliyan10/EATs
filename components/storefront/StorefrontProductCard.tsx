@@ -19,6 +19,8 @@ export type StorefrontProductCardProps = {
   canOrder?: boolean;
   variant?: "menu" | "rail" | "catalog";
   priority?: boolean;
+  directionsHref?: string;
+  actionThemeColor?: string;
 };
 
 /** Shared customer-facing product card for restaurant menus and future discovery grids. */
@@ -30,6 +32,8 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
     showRestaurantName = true,
     canOrder = true,
     priority = false,
+    directionsHref,
+    actionThemeColor,
   } = props;
   const product: CustomizationProduct = {
     id: item.id,
@@ -56,6 +60,7 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
       <CustomerFavoriteButton kind="item" id={item.id} label={item.name} />
     <ItemCustomizationDrawer
       product={product}
+      unavailableAction={directionsHref ? { href: directionsHref, label: "Get directions", themeColor: actionThemeColor } : undefined}
       allowOrdering={canOrder && item.isAvailable}
       onOpenChange={(open) => { if (open) { trackAnalyticsEvent({ type: "item_view", citySlug: restaurant.citySlug, restaurantId: restaurant.restaurantId, itemId: item.id }); recordAnonymousEntityView("item", item.id); recordAnonymousEntityView("restaurant", restaurant.restaurantId); } }}
       trigger={(

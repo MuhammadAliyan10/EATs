@@ -1,163 +1,87 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Search, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useDebounce } from "use-debounce";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { Search, Utensils } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { StorefrontProductCard } from "@/components/storefront/StorefrontProductCard";
-import { cn } from "@/lib/utils";
-import type { StorefrontMenuItemRestaurant, StorefrontMenuNavigationCategory } from "@/lib/storefront/menu-navigation-types";
+import type { StorefrontMenuNavigationCategory, StorefrontMenuNavigationItem, StorefrontMenuItemRestaurant } from "@/lib/storefront/menu-navigation-types";
+import { getCityMenuPage } from "@/server/actions/city-menu";
+import { CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
 
-type MenuNavigationProps = {
+type Props = {
   categories: StorefrontMenuNavigationCategory[];
   restaurant: StorefrontMenuItemRestaurant;
   themeColor: string;
+  directionsHref?: string;
 };
 
-const MENU_NAVIGATION_OFFSET_PX = 116;
-const PREVIEW_ITEM_COUNT = 4;
-
-function normalizeSearchText(value: string): string {
-  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+function categoryTag(name: string) {
+  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 }
 
-export function MenuNavigation({ categories, restaurant, themeColor }: MenuNavigationProps) {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeCategoryId, setActiveCategoryId] = useState<string | null>(categories[0]?.id ?? null);
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(() => new Set());
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const categorySectionsRef = useRef(new Map<string, HTMLElement>());
-  const categoryButtonsRef = useRef(new Map<string, HTMLButtonElement>());
-  const normalizedQuery = normalizeSearchText(searchQuery);
-  const isSearching = normalizedQuery.length > 0;
-  const categoryBadgeColor = /^#[0-9a-fA-F]{6}$/.test(themeColor) ? themeColor : "#FF5733";
+function toMenuItem(item: { id: string; name: string; description: string | null; imageUrl: string | null; basePrice: number; displayPrice: number | null; displayPriceFrom: boolean; rating: number | null; reviewCount: number; isAvailable: boolean }): StorefrontMenuNavigationItem {
+  return { ...item, variants: undefined, addOns: undefined };
+}
 
-  const filteredCategories = useMemo(() => {
-    if (!isSearching) return categories;
-    return categories.flatMap((category) => {
-      const categoryMatches = normalizeSearchText(category.name).includes(normalizedQuery);
-      const matchingItems = categoryMatches ? category.items : category.items.filter((item) =>
-        normalizeSearchText(item.name).includes(normalizedQuery)
-        || normalizeSearchText(item.description ?? "").includes(normalizedQuery),
-      );
-      return matchingItems.length ? [{ ...category, items: matchingItems }] : [];
-    });
-  }, [categories, isSearching, normalizedQuery]);
+function MenuProductGrid({ items, restaurant, directionsHref }: { items: StorefrontMenuNavigationItem[]; restaurant: StorefrontMenuItemRestaurant; directionsHref?: string }) {
+  if (items.length === 0) return <p className="py-6 text-sm text-muted-foreground">No menu items are available in this section yet.</p>;
+  return <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{items.map((item) => <StorefrontProductCard key={item.id} item={item} restaurant={restaurant} categoryName="Menu" showRestaurantName={false} canOrder={restaurant.canOrder} directionsHref={directionsHref} actionThemeColor={restaurant.themeColor} />)}</div>;
+}
 
-  const matchingItemCount = useMemo(
-    () => filteredCategories.reduce((count, category) => count + category.items.length, 0),
-    [filteredCategories],
-  );
+function CategorySection({ category, restaurant, directionsHref }: { category: StorefrontMenuNavigationCategory; restaurant: StorefrontMenuItemRestaurant; directionsHref?: string }) {
+  const query = useInfiniteQuery({
+    queryKey: ["restaurant-menu-category-v1", restaurant.citySlug, restaurant.restaurantSlug, category.id],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => getCityMenuPage({ citySlug: restaurant.citySlug, restaurantSlug: restaurant.restaurantSlug, tags: [categoryTag(category.name)], search: "", sort: "recommended", cursor: pageParam, limit: CITY_MENU_PAGE_SIZE }),
+    getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.nextCursor : undefined,
+    enabled: false,
+    staleTime: 30_000,
+  });
+  const items = useMemo(() => {
+    const all = [...category.items, ...(query.data?.pages.flatMap((page) => page.items.map(toMenuItem)) ?? [])];
+    return [...new Map(all.map((item) => [item.id, item])).values()];
+  }, [category.items, query.data]);
 
-  useEffect(() => {
-    if (isSearching || categories.length === 0 || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => {
-      const activeEntry = entries.filter((entry) => entry.isIntersecting)
-        .sort((first, second) => first.boundingClientRect.top - second.boundingClientRect.top)[0];
-      const categoryId = activeEntry?.target.getAttribute("data-menu-category-id");
-      if (categoryId) setActiveCategoryId(categoryId);
-    }, { rootMargin: `-${MENU_NAVIGATION_OFFSET_PX}px 0px -60% 0px`, threshold: 0 });
-    for (const category of categories) {
-      const section = categorySectionsRef.current.get(category.id);
-      if (section) observer.observe(section);
+  return <section id={`menu-category-${category.id}`} aria-labelledby={`menu-category-heading-${category.id}`} className="scroll-mt-24 space-y-3">
+    <div className="flex items-baseline justify-between gap-3"><h3 id={`menu-category-heading-${category.id}`} className="text-lg font-semibold tracking-tight">{category.name}</h3><span className="text-xs text-muted-foreground">{category.itemCount}</span></div>
+    <MenuProductGrid items={items} restaurant={restaurant} directionsHref={directionsHref} />
+    {(category.hasMore || query.hasNextPage) ? <div className="flex justify-center"><Button type="button" variant="outline" size="sm" disabled={query.isFetchingNextPage} onClick={() => { if (query.hasNextPage) void query.fetchNextPage(); else void query.fetchNextPage(); }}>{query.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
+    {query.isFetchNextPageError ? <Button type="button" variant="link" onClick={() => void query.fetchNextPage()}>Could not load more items. Retry</Button> : null}
+  </section>;
+}
+
+export function MenuNavigation({ categories, restaurant, themeColor, directionsHref }: Props) {
+  const [search, setSearch] = useState("");
+  const [debouncedSearch] = useDebounce(search.trim(), 300);
+  const searchQuery = useQuery({
+    queryKey: ["restaurant-menu-search-v1", restaurant.citySlug, restaurant.restaurantSlug, debouncedSearch],
+    queryFn: () => getCityMenuPage({ citySlug: restaurant.citySlug, restaurantSlug: restaurant.restaurantSlug, tags: [], search: debouncedSearch, sort: "recommended", cursor: null, limit: CITY_MENU_PAGE_SIZE }),
+    enabled: debouncedSearch.length >= 2,
+    staleTime: 30_000,
+  });
+  const groupedResults = useMemo(() => {
+    const grouped = new Map<string, StorefrontMenuNavigationItem[]>();
+    for (const item of searchQuery.data?.items ?? []) {
+      grouped.set(item.categoryName, [...(grouped.get(item.categoryName) ?? []), toMenuItem(item)]);
     }
-    return () => observer.disconnect();
-  }, [categories, isSearching]);
+    return [...grouped];
+  }, [searchQuery.data]);
+  const activeColor = /^#[\da-f]{6}$/i.test(themeColor) ? themeColor : "#FF5733";
 
-  useEffect(() => {
-    if (isSearching || !activeCategoryId) return;
-    categoryButtonsRef.current.get(activeCategoryId)?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-      block: "nearest",
-      inline: "nearest",
-    });
-  }, [activeCategoryId, isSearching]);
-
-  function goToCategory(categoryId: string) {
-    const section = categorySectionsRef.current.get(categoryId);
-    if (!section) return;
-    setActiveCategoryId(categoryId);
-    section.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-      block: "start",
-    });
-  }
-
-  function clearSearch() {
-    setSearchQuery("");
-    searchInputRef.current?.focus();
-  }
-
-  function toggleCategory(categoryId: string) {
-    setExpandedCategories((current) => {
-      const next = new Set(current);
-      if (next.has(categoryId)) next.delete(categoryId);
-      else next.add(categoryId);
-      return next;
-    });
-  }
-
-  function renderGrid(category: StorefrontMenuNavigationCategory, items: StorefrontMenuNavigationCategory["items"]) {
-    return <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-      {items.map((item) => <StorefrontProductCard
-        key={item.id}
-        item={item}
-        restaurant={restaurant}
-        categoryName={category.name}
-        showRestaurantName={false}
-        canOrder={restaurant.canOrder && !restaurant.isDigitalMenu}
-      />)}
-    </div>;
-  }
-
-  return (
-    <section aria-labelledby="storefront-menu-heading" className="space-y-4">
-      <h2 id="storefront-menu-heading" className="text-xl font-bold tracking-tight sm:text-2xl">Menu</h2>
-      {categories.length === 0 ? <p role="status" className="py-6 text-sm text-muted-foreground">This menu doesn’t have any available items right now.</p> : <>
-        <div className="sticky top-0 z-30 -mx-4 border-y border-border bg-background/95 px-4 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/90 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
-          <div className="relative mx-auto max-w-6xl">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <label htmlFor="storefront-menu-search" className="sr-only">Search menu</label>
-            <Input ref={searchInputRef} id="storefront-menu-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.currentTarget.value)} placeholder="Search menu" autoComplete="off" className="h-11 rounded-lg bg-background pl-10 pr-11 text-sm" />
-            {searchQuery ? <Button type="button" variant="ghost" size="icon" onClick={clearSearch} aria-label="Clear menu search" className="absolute right-1 top-1/2 size-9 -translate-y-1/2 rounded-md text-muted-foreground"><X className="size-4" aria-hidden="true" /></Button> : null}
-          </div>
-          {!isSearching ? <nav aria-label="Menu categories" className="mx-auto mt-2 max-w-6xl">
-            <div className="flex snap-x snap-mandatory gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {categories.map((category) => {
-                const isActive = activeCategoryId === category.id;
-                return <Button key={category.id} ref={(element) => {
-                  if (element) categoryButtonsRef.current.set(category.id, element);
-                  else categoryButtonsRef.current.delete(category.id);
-                }} type="button" variant="ghost" aria-current={isActive ? "location" : undefined} aria-label={`Go to ${category.name}`} onClick={() => goToCategory(category.id)} className={cn(
-                  "h-10 max-w-[12rem] shrink-0 snap-start rounded-lg px-3 text-sm font-medium text-foreground hover:bg-muted",
-                  isActive && "bg-foreground text-background hover:bg-foreground hover:text-background",
-                )} style={isActive ? { backgroundColor: categoryBadgeColor, color: "#fff" } : undefined}><span className="truncate">{category.name}</span></Button>;
-              })}
-            </div>
-          </nav> : null}
-        </div>
-
-        {isSearching ? <div className="space-y-4 pt-1">
-          <div className="flex items-baseline justify-between gap-3"><h3 className="text-xl font-bold tracking-tight sm:text-2xl">Search results</h3><p className="text-xs text-muted-foreground" aria-live="polite">{matchingItemCount} {matchingItemCount === 1 ? "item" : "items"}</p></div>
-          {matchingItemCount === 0 ? <div className="flex flex-col items-center gap-2 py-10 text-center" role="status"><Search className="size-5 text-muted-foreground" aria-hidden="true" /><p className="font-medium">No menu items found</p><p className="text-sm text-muted-foreground">Try another search or clear it to browse the menu.</p><Button type="button" variant="outline" onClick={clearSearch} className="mt-2 h-10 rounded-lg px-4">Clear search</Button></div> : <div className="space-y-5">{filteredCategories.map((category) => <section key={category.id} aria-label={category.name} className="space-y-3"><h4 className="text-sm font-semibold text-muted-foreground">{category.name}</h4>{renderGrid(category, category.items)}</section>)}</div>}
-        </div> : <div className="space-y-7">
-          {categories.map((category) => {
-            const expanded = expandedCategories.has(category.id);
-            const visibleItems = expanded ? category.items : category.items.slice(0, PREVIEW_ITEM_COUNT);
-            const remaining = category.items.length - PREVIEW_ITEM_COUNT;
-            return <section key={category.id} id={`menu-category-${category.id}`} data-menu-category-id={category.id} aria-labelledby={`menu-category-heading-${category.id}`} ref={(element) => {
-              if (element) categorySectionsRef.current.set(category.id, element);
-              else categorySectionsRef.current.delete(category.id);
-            }} style={{ scrollMarginTop: `calc(${MENU_NAVIGATION_OFFSET_PX}px + env(safe-area-inset-top))`, contentVisibility: "auto", containIntrinsicSize: "auto 420px" }} className="space-y-3">
-              <h3 id={`menu-category-heading-${category.id}`} className="break-words text-xl font-bold tracking-tight sm:text-2xl">{category.name}</h3>
-              {renderGrid(category, visibleItems)}
-              {remaining > 0 ? <Button type="button" variant="ghost" onClick={() => toggleCategory(category.id)} className="h-10 rounded-lg px-0 text-sm font-medium text-foreground hover:bg-transparent hover:underline">
-                {expanded ? "Show fewer" : `View all ${category.items.length} ${category.name}`}
-              </Button> : null}
-            </section>;
-          })}
-        </div>}
-      </>}
-    </section>
-  );
+  return <section aria-labelledby="restaurant-menu-heading" className="space-y-5">
+    <div className="space-y-3"><div><h2 id="restaurant-menu-heading" className="text-xl font-bold tracking-tight">Menu</h2><p className="mt-1 text-sm text-muted-foreground">Browse dishes and find something you’ll love.</p></div>
+      <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search menu" aria-label="Search restaurant menu" className="h-11 pl-9" /></div>
+    </div>
+    {debouncedSearch.length >= 2 ? <div aria-live="polite" className="space-y-6">
+      {searchQuery.isPending ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="aspect-[16/13] rounded-md" />)}</div> : searchQuery.isError ? <div className="rounded-lg border p-4 text-sm"><p>Search is temporarily unavailable.</p><Button type="button" variant="link" className="h-auto px-0" onClick={() => void searchQuery.refetch()}>Try again</Button></div> : groupedResults.length > 0 ? groupedResults.map(([name, items]) => <section key={name} className="space-y-3"><h3 className="text-lg font-semibold">{name}</h3><MenuProductGrid items={items} restaurant={restaurant} directionsHref={directionsHref} /></section>) : <p className="rounded-lg border bg-card p-5 text-sm text-muted-foreground">No items match “{debouncedSearch}”. Try another dish or category.</p>}
+      {searchQuery.data?.hasMore ? <p className="text-center text-xs text-muted-foreground">Showing the first {searchQuery.data.items.length} matches. Refine your search to narrow the results.</p> : null}
+    </div> : <>
+      {categories.length > 0 ? <nav aria-label="Menu categories" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">{categories.map((category) => <a key={category.id} href={`#menu-category-${category.id}`} className="inline-flex min-h-10 shrink-0 items-center rounded-full border px-4 text-sm font-medium text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" style={{ borderColor: `${activeColor}55` }}>{category.name}</a>)}</nav> : null}
+      {categories.length > 0 ? categories.map((category) => <CategorySection key={category.id} category={category} restaurant={restaurant} directionsHref={directionsHref} />) : <div className="flex flex-col items-center gap-2 rounded-lg border bg-card px-4 py-10 text-center"><Utensils className="size-7 text-muted-foreground" aria-hidden="true" /><p className="font-medium">Menu coming soon</p><p className="text-sm text-muted-foreground">This restaurant is still setting up its menu.</p></div>}
+    </>}
+  </section>;
 }

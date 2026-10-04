@@ -16,6 +16,8 @@ export interface StorefrontMenuNavigationItem {
 export interface StorefrontMenuNavigationCategory {
   id: string;
   name: string;
+  itemCount: number;
+  hasMore: boolean;
   items: StorefrontMenuNavigationItem[];
 }
 
@@ -28,4 +30,6 @@ export interface StorefrontMenuItemRestaurant {
   isDigitalMenu: boolean;
   isPaused: boolean;
   isOpen: boolean;
+  directionsHref?: string;
+  themeColor?: string;
 }

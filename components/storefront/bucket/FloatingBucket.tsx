@@ -20,7 +20,7 @@ import { isRestaurantStorefrontPath } from "@/lib/storefront/is-restaurant-store
 
 const subscribeToNothing = () => () => {};
 
-export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppressOnRestaurantRoute?: boolean }) {
+export function FloatingBucket({ suppressOnRestaurantRoute = false, liftOnRestaurantRoute = false }: { suppressOnRestaurantRoute?: boolean; liftOnRestaurantRoute?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const mounted = useSyncExternalStore(subscribeToNothing, () => true, () => false);
@@ -73,7 +73,7 @@ export function FloatingBucket({ suppressOnRestaurantRoute = false }: { suppress
     <Sheet open={isCartOpen} onOpenChange={setCartOpen}>
       <SheetTrigger asChild>
         {itemCount > 0 && !hasOpenOverlay ? (
-          <button className={`fixed ${isRestaurantRoute ? "bottom-4" : "bottom-[88px]"} right-4 z-[60] bg-primary text-white w-14 h-14 rounded-full shadow-[0_4px_20px_rgb(0,0,0,0.2)] hover:scale-105 active:scale-95 transition-all flex items-center justify-center`} aria-label={`Open cart with ${itemCount} ${itemCount === 1 ? "item" : "items"}`}>
+          <button className={`fixed ${isRestaurantRoute ? liftOnRestaurantRoute ? "bottom-[calc(5.5rem+env(safe-area-inset-bottom))]" : "bottom-4" : "bottom-[88px]"} right-4 z-[60] bg-primary text-white w-14 h-14 rounded-full shadow-[0_4px_20px_rgb(0,0,0,0.2)] hover:scale-105 active:scale-95 transition-all flex items-center justify-center`} aria-label={`Open cart with ${itemCount} ${itemCount === 1 ? "item" : "items"}`}>
             <IconBucket size={24} strokeWidth={2.2} className="text-white" />
             <span className="absolute -top-1 -right-1 bg-white text-primary text-[10px] font-black min-w-[20px] h-[20px] flex items-center justify-center rounded-full shadow-sm border border-primary">
               {itemCount}
