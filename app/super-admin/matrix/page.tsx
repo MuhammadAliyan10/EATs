@@ -11,6 +11,7 @@ export default async function MatrixAnalyticsPage({ searchParams }: { searchPara
   const params = await searchParams;
   const requestedRange = Number(params.range);
   const range = RANGE_VALUES.find((value) => value === requestedRange) ?? 30;
-  const tab = TAB_VALUES.find((value) => value === params.tab) ?? "overview";
+  const requestedTab = params.tab === "restaurant" ? "restaurants" : params.tab;
+  const tab = TAB_VALUES.find((value) => value === requestedTab) ?? "overview";
   return <MatrixClient initialRange={range} initialCity={params.city ?? "all"} initialTab={tab} />;
 }

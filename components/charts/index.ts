@@ -10,6 +10,7 @@ export { FunnelChart } from "./funnel-chart";
 export { Grid } from "./grid";
 export { Line } from "./line";
 export { LineChart } from "./line-chart";
+export { ReferenceArea } from "./reference-area";
 export { Ring } from "./ring";
 export { RingCenter } from "./ring-center";
 export { RingChart } from "./ring-chart";
