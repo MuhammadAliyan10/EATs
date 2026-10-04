@@ -1,8 +1,8 @@
 "use client";
 
+import { curveMonotoneX } from "@visx/curve";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { EatsTrendChart } from "@/components/charts/eats-visualizations";
-import { eatsChartColors } from "@/components/charts/eats-chart-colors";
+import { Area, AreaChart, ChartTooltip, Grid, XAxis, YAxis } from "@/components/charts";
 import type { WeeklyRevenuePoint } from "@/types/analytics";
 import { formatCurrency } from "@/lib/utils";
 
@@ -13,6 +13,11 @@ export function RevenueChart({ data }: RevenueChartProps) {
   const bestDay = data.reduce<WeeklyRevenuePoint | null>((best, point) => !best || point.revenue > best.revenue ? point : best, null);
   const totalOrders = data.reduce((sum, point) => sum + point.orders, 0);
   const activeDays = data.filter((point) => point.revenue > 0).length;
+  const today = new Date();
+  const chartData = data.map((point, index) => ({
+    ...point,
+    chartDate: new Date(today.getFullYear(), today.getMonth(), today.getDate() - (data.length - 1 - index), 12),
+  }));
 
   return (
     <Card className="h-full overflow-hidden border-0 shadow-sm ring-1 ring-border/70">
@@ -23,13 +28,17 @@ export function RevenueChart({ data }: RevenueChartProps) {
         </div>
       </CardHeader>
       <CardContent className="pt-2">
-        {totalOrders === 0 ? <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">No orders this week yet. They will show here as orders arrive.</div> : (
-          <EatsTrendChart data={data} xKey="date" area emptyMessage="No order value recorded this week." series={[{ key: "revenue", label: "Order value", color: eatsChartColors.revenue, format: formatCurrency }]} />
+        {totalOrders === 0 ? <div className="flex h-[280px] items-center justify-center text-sm text-muted-foreground">No orders this week yet. They will show here as orders arrive.</div> : (
+          <div className="h-[280px] w-full">
+            <AreaChart data={chartData} xDataKey="chartDate" aspectRatio="4 / 1" margin={{ top: 24, right: 34, bottom: 34, left: 54 }}>
+              <Grid horizontal />
+              <Area dataKey="revenue" curve={curveMonotoneX} fill="var(--chart-line-primary)" fillOpacity={0.3} stroke="var(--chart-line-primary)" strokeWidth={2} />
+              <YAxis numTicks={4} formatValue={(value) => formatCurrency(Math.round(value))} />
+              <XAxis numTicks={7} />
+              <ChartTooltip rows={(point) => [{ color: "var(--chart-line-primary)", label: "Order value", value: formatCurrency(Number(point.revenue ?? 0)) }, { color: "var(--chart-line-secondary)", label: "Orders", value: Number(point.orders ?? 0).toLocaleString() }]} />
+            </AreaChart>
+          </div>
         )}
-        {totalOrders > 0 && <div className="mt-3 rounded-xl bg-cyan-50/70 px-3 pt-3 dark:bg-cyan-950/20">
-          <p className="px-1 text-xs font-medium text-cyan-900 dark:text-cyan-100">Orders each day</p>
-          <EatsTrendChart data={data} xKey="date" series={[{ key: "orders", label: "Orders", color: eatsChartColors.orders }]} emptyMessage="No orders recorded this week." />
-        </div>}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
           <span>{totalOrders.toLocaleString()} orders across {activeDays} {activeDays === 1 ? "day" : "days"}</span>
           {bestDay && bestDay.revenue > 0 && <span>Best day: <strong className="font-semibold text-foreground">{bestDay.date}</strong> · {formatCurrency(bestDay.revenue)}</span>}

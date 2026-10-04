@@ -19,9 +19,9 @@ export function EatsTrendChart<T extends object>({ data, xKey, series, area = fa
     <XAxis numTicks={6} />
     <ChartTooltip rows={(point) => series.map((item) => ({ color: item.color, label: item.label, value: (item.format ?? count)(Number(point[item.key] ?? 0)) }))} />
   </>;
-  return <div className="h-[280px] w-full">{area
-    ? <AreaChart data={chartData} xDataKey={xKey} aspectRatio="2 / 1" margin={{ top: 18, right: 24, bottom: 32, left: 42 }}>{chartContent}</AreaChart>
-    : <LineChart data={chartData} xDataKey={xKey} aspectRatio="2 / 1" margin={{ top: 18, right: 24, bottom: 32, left: 42 }}>{chartContent}</LineChart>}
+  return <div className="h-[280px] w-full min-w-0 overflow-hidden">{area
+    ? <AreaChart data={chartData} xDataKey={xKey} aspectRatio="2 / 1" style={{ height: "100%", aspectRatio: "auto" }} margin={{ top: 18, right: 24, bottom: 32, left: 42 }}>{chartContent}</AreaChart>
+    : <LineChart data={chartData} xDataKey={xKey} aspectRatio="2 / 1" style={{ height: "100%", aspectRatio: "auto" }} margin={{ top: 18, right: 24, bottom: 32, left: 42 }}>{chartContent}</LineChart>}
   </div>;
 }
 
