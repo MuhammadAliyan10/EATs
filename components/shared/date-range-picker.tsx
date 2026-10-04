@@ -22,6 +22,7 @@ export function DateRangePicker({
   label = "Choose date range",
   className,
   maxDays,
+  allowFuture = false,
 }: {
   from: string;
   to: string;
@@ -30,6 +31,7 @@ export function DateRangePicker({
   label?: string;
   className?: string;
   maxDays?: number;
+  allowFuture?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [pendingSelection, setPendingSelection] = useState<{ base: string; range: DateRange | undefined } | null>(null);
@@ -85,7 +87,7 @@ export function DateRangePicker({
               setPendingSelection({ base: valueKey, range: nextRange });
             }
           }}
-          disabled={{ after: new Date() }}
+          disabled={allowFuture ? undefined : { after: new Date() }}
           autoFocus
         />
       </PopoverContent>

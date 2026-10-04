@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, count, desc, eq, ilike, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { db } from "@/database/db";
@@ -110,9 +110,13 @@ async function validateEntities(data: z.infer<typeof inputSchema>) {
 
 export async function getMarketplaceCMS(input: { search?: string; type?: string; city?: string; status?: string; page?: number; pageSize?: number } = {}) {
   await requireSuperAdmin();
-  const filters = z.object({ search: z.string().trim().max(100).default(""), type: z.enum(["all", "hero", "banner", "collection", "announcement"]).default("all"), city: z.string().max(100).default("all"), status: z.enum(["all", "draft", "scheduled", "published", "archived"]).default("all"), page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(50).default(30) }).parse(input);
+  const filters = z.object({ search: z.string().trim().max(100).default(""), type: z.enum(["all", "hero", "banner", "collection", "announcement"]).default("all"), city: z.string().max(100).default("all"), status: z.enum(["all", "draft", "scheduled", "published", "expired", "archived"]).default("all"), page: z.coerce.number().int().min(1).default(1), pageSize: z.coerce.number().int().min(1).max(50).default(30) }).parse(input);
+  const now = new Date();
   const term = filters.search ? `%${filters.search.replaceAll("%", "\\%").replaceAll("_", "\\_")}%` : null;
-  const where = and(filters.type === "all" ? undefined : eq(marketplaceContent.type, filters.type), filters.city === "all" ? undefined : filters.city === "global" ? isNull(marketplaceContent.citySlug) : eq(marketplaceContent.citySlug, filters.city), filters.status === "all" ? undefined : eq(marketplaceContent.status, filters.status), term ? or(ilike(marketplaceContent.internalName, term), ilike(marketplaceContent.title, term)) : undefined);
+  const statusWhere = filters.status === "all" ? undefined
+    : filters.status === "expired" ? and(inArray(marketplaceContent.status, ["published", "scheduled"]), lte(marketplaceContent.endsAt, now))
+      : eq(marketplaceContent.status, filters.status);
+  const where = and(filters.type === "all" ? undefined : eq(marketplaceContent.type, filters.type), filters.city === "all" ? undefined : filters.city === "global" ? isNull(marketplaceContent.citySlug) : eq(marketplaceContent.citySlug, filters.city), statusWhere, term ? or(ilike(marketplaceContent.internalName, term), ilike(marketplaceContent.title, term)) : undefined);
   const [rows, cityRows, stats, overviewRows, totalRows] = await Promise.all([
     db.select().from(marketplaceContent).where(where).orderBy(desc(marketplaceContent.updatedAt), asc(marketplaceContent.sectionOrder)).limit(filters.pageSize).offset((filters.page - 1) * filters.pageSize),
     db.select({ slug: cities.slug, name: cities.name, isActive: cities.isActive }).from(cities).orderBy(asc(cities.name)).limit(200),
@@ -150,13 +154,13 @@ export async function getMarketplaceCMS(input: { search?: string; type?: string;
     }
     if (issue) refIssues.set(entry.contentId, [...(refIssues.get(entry.contentId) ?? []), issue]);
   }
-  const now = Date.now();
-  const live = overviewRows.filter((row) => ["published", "scheduled"].includes(row.status) && (!row.startsAt || row.startsAt.getTime() <= now) && (!row.endsAt || row.endsAt.getTime() > now));
-  const upcoming = overviewRows.filter((row) => row.status === "scheduled" && row.startsAt && row.startsAt.getTime() > now);
-  const expired = overviewRows.filter((row) => row.endsAt && row.endsAt.getTime() <= now);
+  const nowMs = now.getTime();
+  const live = overviewRows.filter((row) => ["published", "scheduled"].includes(row.status) && (!row.startsAt || row.startsAt.getTime() <= nowMs) && (!row.endsAt || row.endsAt.getTime() > nowMs));
+  const upcoming = overviewRows.filter((row) => row.status === "scheduled" && row.startsAt && row.startsAt.getTime() > nowMs);
+  const expired = overviewRows.filter((row) => ["published", "scheduled"].includes(row.status) && row.endsAt && row.endsAt.getTime() <= nowMs);
   const issues = overviewRows.filter((row) => (row.type === "hero" && !row.imageUrl) || (row.citySlug && !cityRows.some((city) => city.slug === row.citySlug && city.isActive)));
   const total = Number(totalRows[0]?.total ?? 0);
-  return { items: rows.map((row) => ({ ...row, entries: groupedEntries.get(row.id) ?? [], issues: [...(row.type === "hero" && !row.imageUrl ? ["Hero image is missing"] : []), ...(row.citySlug && !cityRows.some((city) => city.slug === row.citySlug && city.isActive) ? ["Target city is inactive or missing"] : []), ...(refIssues.get(row.id) ?? [])] })), cities: cityRows, page: filters.page, pageSize: filters.pageSize, total, pageCount: Math.ceil(total / filters.pageSize), counts: { published: Number(stats.find((row) => row.status === "published")?.total ?? 0), draft: Number(stats.find((row) => row.status === "draft")?.total ?? 0), scheduled: Number(stats.find((row) => row.status === "scheduled")?.total ?? 0), expired: expired.length, issues: issues.length, live: live.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, endsAt: row.endsAt })), upcoming: upcoming.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, startsAt: row.startsAt })) } };
+  return { items: rows.map((row) => ({ ...row, displayStatus: ["published", "scheduled"].includes(row.status) && row.endsAt && row.endsAt.getTime() <= nowMs ? "expired" : row.status === "scheduled" && row.startsAt && row.startsAt.getTime() <= nowMs ? "published" : row.status, entries: groupedEntries.get(row.id) ?? [], issues: [...(row.type === "hero" && !row.imageUrl ? ["Hero image is missing"] : []), ...(row.citySlug && !cityRows.some((city) => city.slug === row.citySlug && city.isActive) ? ["Target city is inactive or missing"] : []), ...(refIssues.get(row.id) ?? [])] })), cities: cityRows, page: filters.page, pageSize: filters.pageSize, total, pageCount: Math.ceil(total / filters.pageSize), counts: { published: Number(stats.find((row) => row.status === "published")?.total ?? 0), draft: Number(stats.find((row) => row.status === "draft")?.total ?? 0), scheduled: Number(stats.find((row) => row.status === "scheduled")?.total ?? 0), expired: expired.length, issues: issues.length, live: live.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, endsAt: row.endsAt })), upcoming: upcoming.map((row) => ({ id: row.id, type: row.type, title: row.title, citySlug: row.citySlug, startsAt: row.startsAt })) } };
 }
 
 export async function searchMarketplaceEntities(input: { type: "restaurants" | "items" | "deals"; query?: string; citySlug?: string; ids?: string[] }) {
@@ -176,12 +180,19 @@ export async function searchMarketplaceEntities(input: { type: "restaurants" | "
 
 export async function saveMarketplaceContent(input: unknown) {
   const actor = await requireSuperAdmin();
-  const data = inputSchema.parse(input);
+  const parsed = inputSchema.safeParse(input);
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Review the content fields and try again.");
+  const data = parsed.data;
+  const now = new Date();
+  if ((data.status === "published" || data.status === "scheduled") && data.endsAt && Date.parse(data.endsAt) <= now.getTime()) {
+    throw new Error("This campaign has expired. Choose an end date in the future or save it as a draft.");
+  }
   if (data.type === "hero" && (!isSafeMarketplaceImage(data.imageUrl) || !isSafeMarketplaceImage(data.mobileImageUrl))) throw new Error("Images must use the verified Eats Marketplace R2 upload path.");
   if (data.ctaType !== "none" && !data.ctaLabel) throw new Error("Add a label for the selected customer action.");
   const targetRestaurantCitySlug = await validateEntities(data);
-  const now = new Date();
-  const status = data.status === "published" && data.startsAt && Date.parse(data.startsAt) > now.getTime() ? "scheduled" : data.status;
+  const status = data.status === "published" || data.status === "scheduled"
+    ? data.startsAt && Date.parse(data.startsAt) > now.getTime() ? "scheduled" : "published"
+    : data.status;
   const values = {
     type: data.type, collectionType: data.type === "collection" ? data.collectionType ?? null : null,
     internalName: data.internalName, title: data.title, subtitle: data.subtitle || null, message: data.message || null,
