@@ -91,7 +91,8 @@ export function isPostOverlayComponent(child: ReactElement): boolean {
 
 /** Renders above grid/axes but below series; excluded from grow-clip reveal. */
 export function isUnderlayComponent(child: ReactElement): boolean {
-  const childType = child.type as { displayName?: string; name?: string };
+  const childType = child.type as { displayName?: string; name?: string; __isUnderlay?: boolean };
+  if (childType.__isUnderlay) return true;
   const componentName =
     typeof child.type === "function"
       ? childType.displayName || childType.name || ""

@@ -68,7 +68,7 @@ function eventFilters(start: Date, end: Date, filters: ReturnType<typeof validat
 }
 
 const trendBucket = (range: FinanceRange, spanDays: number) => {
-  if (range === "today") return "hour";
+  if (spanDays <= 1) return "hour";
   if (range === "this_year" || range === "last_month") return "month";
   if (range === "90d" || spanDays > 90) return "week";
   return "day";
