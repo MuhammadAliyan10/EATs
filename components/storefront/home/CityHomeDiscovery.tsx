@@ -1,5 +1,6 @@
+import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Store } from "lucide-react";
 import type { CityHomeCategory, CityHomeData } from "@/lib/storefront/city-home-data";
 import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import { HomeWelcomeHeader } from "@/components/storefront/home/HomeWelcomeHeader";
@@ -40,6 +41,25 @@ export function QuickCategoryRail({ categories, citySlug }: { categories: CityHo
   </nav>;
 }
 
+function HomeRestaurantLogoRail({ restaurants, citySlug }: { restaurants: CityHomeData["restaurants"]; citySlug: string }) {
+  if (!restaurants.length) return null;
+
+  return <DiscoveryRail title="Restaurants" seeAllHref={`/${citySlug}/restaurants`}>
+    <div className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0" aria-label="Restaurants; scroll horizontally" tabIndex={0}>
+      <ul className="flex w-max snap-x snap-proximity gap-2.5 pb-1">
+        {restaurants.map((restaurant) => <li key={restaurant.id} className="w-[88px] shrink-0 snap-start min-[390px]:w-[96px] sm:w-[108px]">
+          <Link href={`/${restaurant.citySlug || citySlug}/menu?restaurant=${encodeURIComponent(restaurant.slug)}`} aria-label={`Browse ${restaurant.name} menu`} className="group flex min-h-[104px] flex-col items-center justify-center gap-2 rounded-xl bg-muted/60 px-2 py-2.5 text-center transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+            <span className="relative flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-background sm:size-14">
+              {restaurant.logoUrl ? <Image src={restaurant.logoUrl} alt="" fill sizes="56px" loading="lazy" unoptimized className="object-contain p-1" /> : <span className="text-base font-semibold text-muted-foreground" aria-hidden="true">{restaurant.name.trim().slice(0, 1).toUpperCase() || <Store className="size-5" />}</span>}
+            </span>
+            <span className="block w-full truncate text-center text-[11px] font-medium leading-4 text-foreground group-hover:text-primary" title={restaurant.name}>{restaurant.name}</span>
+          </Link>
+        </li>)}
+      </ul>
+    </div>
+  </DiscoveryRail>;
+}
+
 export function CityHomeDiscovery({ data, citySlug, deals, marketplace, failed }: {
   data: CityHomeData;
   citySlug: string;
@@ -59,10 +79,11 @@ export function CityHomeDiscovery({ data, citySlug, deals, marketplace, failed }
     <MarketplaceHero sections={marketplace} />
     <HomeWelcomeHeader citySlug={citySlug} luckyProducts={luckyProducts} />
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 sm:gap-8 sm:px-6 sm:pb-12 lg:gap-9 lg:px-8">
+      <HomeRestaurantLogoRail restaurants={data.restaurants} citySlug={citySlug} />
       <QuickCategoryRail categories={data.categories} citySlug={citySlug} />
       <HomeDiscoveryRails citySlug={citySlug} products={primaryProducts} restaurants={data.restaurants} productTitle={primaryTitle} productSubtitle={primarySubtitle} />
       <MarketplacePromotions sections={marketplace} />
-      {deals.length ? <DiscoveryRail title="Deals worth checking" subtitle="Current offers you can order" seeAllHref={`/${citySlug}/deals`}><HomeDealsRail deals={deals.slice(0, 6)} /></DiscoveryRail> : null}
+      {deals.length ? <DiscoveryRail title="Deals worth checking" subtitle="Current offers you can order" seeAllHref={`/${citySlug}/deals`}><HomeDealsRail deals={deals.slice(0, 6)} inset="parent" /></DiscoveryRail> : null}
       {!data.popular.length && !data.featured.length && !data.restaurants.length ? <section className="rounded-xl border border-dashed bg-card px-5 py-10 text-center" role="status">
         <h2 className="text-lg font-bold">No restaurants in {citySlug.replace(/eats$/i, "").replaceAll("-", " ")} yet</h2>
         <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">We’re getting your local food options ready. Please check back soon.</p>

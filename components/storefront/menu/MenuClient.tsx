@@ -32,6 +32,7 @@ function readUrlState(citySlug: string): FilterState {
   const services = params.getAll("service");
   return {
     citySlug,
+    restaurantSlug: params.get("restaurant")?.trim().toLowerCase() || undefined,
     search: params.get("q") ?? "",
     tags: params.getAll("tag").slice(0, 8),
     smartFilters: {
@@ -59,6 +60,8 @@ function readUrlState(citySlug: string): FilterState {
 function writeUrlState(filters: FilterState, mode: "push" | "replace") {
   const url = new URL(window.location.href);
   const params = url.searchParams;
+  if (filters.restaurantSlug) params.set("restaurant", filters.restaurantSlug);
+  else params.delete("restaurant");
   if (filters.search.trim()) params.set("q", filters.search.trim());
   else params.delete("q");
   params.delete("tag");
@@ -112,6 +115,7 @@ function smartFilterCount(filters: CityMenuSmartFilters, sort: FilterState["sort
 export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartOptions }: MenuClientProps) {
   const [filters, setFilters] = useState<FilterState>(() => ({
     citySlug,
+    restaurantSlug: initialFilters.restaurantSlug,
     search: initialFilters.search,
     tags: initialFilters.tags,
     smartFilters: initialFilters.smartFilters,
@@ -130,7 +134,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
   };
   const activeState: FilterState = { ...filters, search: querySearch, smartFilters: activeSmartFilters };
   const queryKey = [
-    "city-menu-v2", citySlug, querySearch, [...filters.tags].sort().join(","), filters.sort,
+    "city-menu-v2", citySlug, filters.restaurantSlug ?? "", querySearch, [...filters.tags].sort().join(","), filters.sort,
     activeSmartFilters.product.spicy, activeSmartFilters.product.sweet, activeSmartFilters.product.vegetarian,
     activeSmartFilters.product.drinks, activeSmartFilters.product.featured, activeSmartFilters.product.popular,
     activeSmartFilters.product.isNew, activeSmartFilters.fulfillment.delivery, activeSmartFilters.fulfillment.pickup,
@@ -139,6 +143,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
     activeSmartFilters.location.nearMe ? activeSmartFilters.location.longitude ?? null : null,
   ] as const;
   const initialKeyMatches = querySearch === initialFilters.search
+    && filters.restaurantSlug === initialFilters.restaurantSlug
     && filters.tags.slice().sort().join(",") === initialFilters.tags.slice().sort().join(",")
     && filters.sort === initialFilters.sort
     && JSON.stringify(filters.smartFilters) === JSON.stringify(initialFilters.smartFilters);
@@ -163,6 +168,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
       })));
       writeUrlState({
         citySlug,
+        restaurantSlug: initialFilters.restaurantSlug,
         search: initialFilters.search,
         tags: initialFilters.tags,
         smartFilters: { ...initialFilters.smartFilters, location: { nearMe: false } },
@@ -220,7 +226,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
 
   const clearAll = () => {
     setSearch("");
-    patchFilters({ search: "", tags: [], smartFilters: {
+    patchFilters({ restaurantSlug: undefined, search: "", tags: [], smartFilters: {
       product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },
       fulfillment: { delivery: false, pickup: false, dineIn: false },
       availability: { openNow: false },
@@ -241,7 +247,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
 
   const isDebouncing = search !== debouncedSearch;
   const activeCount = smartFilterCount(filters.smartFilters, filters.sort);
-  const anyFilterActive = filters.tags.length > 0 || activeCount > 0;
+  const anyFilterActive = Boolean(filters.restaurantSlug) || filters.tags.length > 0 || activeCount > 0;
   const oneCharacterSearch = search.trim().length === 1;
   const showInitialSkeleton = isDebouncing || (query.isPending && items.length === 0);
 
@@ -250,7 +256,7 @@ export function MenuClient({ citySlug, initialFilters, initialPage, tags, smartO
       <div className="mb-4 flex items-end justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Menu</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Explore food from restaurants in your city.</p>
+          <p className="mt-1 text-sm text-muted-foreground">{filters.restaurantSlug ? `Showing menu items from ${filters.restaurantSlug.replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase())}.` : "Explore food from restaurants in your city."}</p>
         </div>
         <SmartSearchPanel citySlug={citySlug} activeFilters={filters.smartFilters} activeSort={filters.sort} options={smartOptions} activeCount={activeCount} onApply={applySmartFilters} />
       </div>

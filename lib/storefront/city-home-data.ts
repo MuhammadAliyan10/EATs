@@ -36,6 +36,7 @@ export interface CityHomeRestaurant {
   name: string;
   slug: string;
   citySlug: string;
+  logoUrl: string | null;
   imageUrl: string | null;
   location: string | null;
   latitude: number | null;
@@ -331,6 +332,7 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       name: row.name,
       slug: row.slug,
       citySlug: row.citySlug,
+      logoUrl: row.logoUrl?.trim() || null,
       imageUrl: row.bannerUrl?.trim() || row.logoUrl,
       location: row.location,
       latitude: row.latitude !== null && Number.isFinite(Number(row.latitude)) ? Number(row.latitude) : null,
@@ -395,7 +397,7 @@ async function getRankedItems(citySlug: string, cutoff: Date, limit: number) {
 export async function getCityHomeData(citySlug: string, coordinates: Coordinates): Promise<CityHomeData> {
   const getCachedBase = unstable_cache(
     () => getCityHomeBase(citySlug),
-    ["city-home-discovery-v2", citySlug],
+    ["city-home-discovery-v3", citySlug],
     { revalidate: 45, tags: [`city-home-${citySlug}`, "restaurants"] },
   );
   const data = await getCachedBase();

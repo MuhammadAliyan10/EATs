@@ -39,10 +39,12 @@ export default async function MenuPage({
 }) {
   const [{ citySlug }, query] = await Promise.all([params, searchParams]);
   const search = first(query.q) ?? "";
+  const restaurantSlug = first(query.restaurant)?.trim().toLowerCase();
   const tags = (Array.isArray(query.tag) ? query.tag : query.tag ? [query.tag] : []).slice(0, 8);
   const sort: CityMenuSort = first(query.sort) === "top-rated" ? "top-rated" : "recommended";
   const initialFilters = {
     citySlug,
+    ...(restaurantSlug ? { restaurantSlug } : {}),
     search,
     tags,
     smartFilters: {

@@ -173,6 +173,7 @@ async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePay
     const features = restaurantFeaturesSchema.safeParse(row.features);
     restaurantEntities.set(`${row.campaignId}:${row.id}`, { type: "restaurant", id: row.id, restaurant: {
       id: row.id, name: row.name, slug: row.slug, citySlug: row.citySlug,
+      logoUrl: row.logoUrl?.trim() || null,
       imageUrl: row.imageUrl?.trim() || row.logoUrl, location: row.location,
       latitude: row.latitude === null || !Number.isFinite(Number(row.latitude)) ? null : Number(row.latitude), longitude: row.longitude === null || !Number.isFinite(Number(row.longitude)) ? null : Number(row.longitude),
       rating: row.rating && row.rating > 0 ? Number(row.rating) : null, reviewCount: row.reviewCount ?? 0,

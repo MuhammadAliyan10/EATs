@@ -101,17 +101,27 @@ export function LandingMarketingSections({ cities, latestData }: { cities: Suppo
         </div>
       </section>
 
-      <section aria-labelledby="final-landing-cta" className="relative isolate overflow-hidden bg-primary py-16 text-primary-foreground sm:py-20 md:py-24">
-        <div aria-hidden="true" className="pointer-events-none absolute -left-28 -top-40 size-[26rem] rounded-full border-[3.5rem] border-primary-foreground/[0.08] sm:size-[34rem]" />
-        <div aria-hidden="true" className="pointer-events-none absolute -bottom-48 -right-24 size-[32rem] rounded-full bg-primary-foreground/[0.08] blur-3xl" />
-        <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.12]" style={{ backgroundImage: "radial-gradient(circle, var(--primary-foreground) 1px, transparent 1.6px)", backgroundSize: "22px 22px", maskImage: "linear-gradient(110deg, transparent 15%, black 100%)" }} />
-        <div className="relative mx-auto flex max-w-7xl flex-col items-center px-4 text-center sm:px-6 lg:px-8">
-          <p className="mb-3 inline-flex items-center rounded-full border border-primary-foreground/25 bg-primary-foreground/10 px-3 py-1 text-[11px] font-bold uppercase tracking-[.18em] text-primary-foreground/90">Your next local favorite is close</p>
-          <h2 id="final-landing-cta" className="max-w-3xl text-4xl font-black leading-[1.02] tracking-[-.055em] sm:text-5xl md:text-6xl">Ready to find your next meal?</h2>
-          <p className="mt-4 max-w-xl text-base leading-7 text-primary-foreground/80 sm:text-lg">Explore the restaurants, menus, and local offers serving your city.</p>
-          <div className="mt-8 flex w-full flex-col justify-center gap-3 sm:w-auto sm:flex-row">
-            <Button asChild className="h-12 bg-background px-6 font-bold text-primary shadow-lg shadow-black/10 hover:bg-background/90 hover:text-primary"><Link href="#find-food">Choose your city <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link></Button>
-            <Button asChild variant="outline" className="h-12 border-primary-foreground/40 bg-transparent px-6 font-semibold text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground"><Link href="/partner">Own a restaurant? Join Eats</Link></Button>
+      <section aria-labelledby="final-landing-cta" className="relative isolate overflow-hidden bg-primary text-primary-foreground">
+        <div aria-hidden="true" className="pointer-events-none absolute -left-32 -top-44 size-[30rem] rounded-full border-[4rem] border-black/[0.06] sm:size-[38rem]" />
+        <div aria-hidden="true" className="pointer-events-none absolute -bottom-48 -right-24 size-[32rem] rounded-full bg-white/[0.12] blur-3xl" />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.1]" style={{ backgroundImage: "radial-gradient(circle, var(--primary-foreground) 1px, transparent 1.6px)", backgroundSize: "22px 22px", maskImage: "linear-gradient(110deg, transparent 15%, black 100%)" }} />
+        <div className="relative mx-auto grid w-full max-w-7xl gap-8 px-5 py-12 sm:px-8 sm:py-16 md:grid-cols-[minmax(0,1.25fr)_minmax(17rem,.75fr)] md:items-center md:gap-12 md:py-20 lg:px-8 lg:py-24">
+          <div className="max-w-3xl">
+            <p className="mb-4 inline-flex items-center rounded-full border border-black/15 bg-black/[0.06] px-3.5 py-1.5 text-[10px] font-extrabold uppercase tracking-[.2em] text-foreground sm:text-[11px]">Your next local favorite is close</p>
+            <h2 id="final-landing-cta" className="max-w-[12ch] text-[clamp(2.75rem,8vw,5rem)] font-black leading-[.96] tracking-[-.06em] text-foreground">Ready to find your next meal?</h2>
+            <p className="mt-4 max-w-xl text-base leading-7 text-foreground/75 sm:mt-5 sm:text-lg sm:leading-8">Explore the restaurants, menus, and local offers serving your city.</p>
+          </div>
+          <div className="rounded-2xl border border-black/10 bg-[#fff8f2] p-4 text-foreground shadow-[0_18px_50px_-24px_rgba(44,20,12,.4)] sm:p-5">
+            <p className="mb-3 px-1 text-xs font-bold uppercase tracking-[.16em] text-muted-foreground">Start exploring</p>
+            <div className="flex flex-col gap-2.5">
+              <Button asChild className="h-12 w-full rounded-xl bg-[#24150f] px-5 font-bold text-white shadow-sm hover:bg-[#382118] hover:text-white">
+                <Link href="#find-food">Choose your city <ArrowRight className="ml-2 size-4" aria-hidden="true" /></Link>
+              </Button>
+              <Button asChild variant="outline" className="h-12 w-full rounded-xl border-[#e8d9ce] bg-white px-5 font-semibold text-foreground hover:bg-[#fff0e7] hover:text-foreground">
+                <Link href="/partner">Own a restaurant? Join Eats</Link>
+              </Button>
+            </div>
+            <p className="mt-3 px-1 text-xs leading-5 text-muted-foreground">Discover the places and flavors around your neighborhood.</p>
           </div>
         </div>
       </section>
