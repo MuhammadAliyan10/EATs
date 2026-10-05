@@ -93,8 +93,8 @@ export default function PakistanCoverageMap({ cities }: { cities: CoverageCity[]
 
   return (
     <div>
-      <div className="mx-auto h-[80vh] min-h-[32rem] max-h-[56rem] w-full">
-        <ChoroplethChart data={data} center={[69.3, 30.5]} aspectRatio="auto" className="h-full w-full" scaleMultiplier={20} fitScaleToHeight translateXOffsetRatio={-0.025} animationDuration={180}>
+      <div className="mx-auto h-[70vh] min-h-[28rem] max-h-[50rem] w-full">
+        <ChoroplethChart data={data} center={[69.3, 30.5]} aspectRatio="auto" className="h-full w-full" scaleMultiplier={26} fitScaleToHeight fitScaleToHeightRatio={0.36} translateXOffsetRatio={-0.025} animationDuration={180}>
           <ChoroplethFeatureComponent
             getFeatureColor={getFeatureColor}
             getFeatureHoverColor={getFeatureHoverColor}

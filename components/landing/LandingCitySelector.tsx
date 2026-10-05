@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown, LoaderCircle, MapPin, Navigation, Search } from "lucide-react";
+import { ArrowRight, LoaderCircle, MapPin, Navigation, Search } from "lucide-react";
 import { toast } from "sonner";
 import { findCityByLocation } from "@/server/actions/storefront";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -26,6 +26,16 @@ import {
 interface SupportedCity {
   slug: string;
   name: string;
+}
+
+const LANDING_CITY_CONTEXT_KEY = "eats-landing-location-v1";
+
+function rememberLandingCity(citySlug: string, coordinates?: { latitude: number; longitude: number }) {
+  try {
+    sessionStorage.setItem(LANDING_CITY_CONTEXT_KEY, JSON.stringify({ citySlug, ...coordinates }));
+  } catch {
+    // Session storage is an enhancement; city selection should still navigate if unavailable.
+  }
 }
 
 function CityOptions({
@@ -99,6 +109,7 @@ export function LandingCitySelector({ cities }: { cities: SupportedCity[] }) {
   const [isLocating, setIsLocating] = useState(false);
 
   const selectCity = (city: SupportedCity) => {
+    rememberLandingCity(city.slug);
     setIsOpen(false);
     router.push(`/${encodeURIComponent(city.slug)}`);
   };
@@ -115,6 +126,7 @@ export function LandingCitySelector({ cities }: { cities: SupportedCity[] }) {
         try {
           const result = await findCityByLocation(coords.latitude, coords.longitude);
           if (result.success && result.citySlug) {
+            rememberLandingCity(result.citySlug, { latitude: coords.latitude, longitude: coords.longitude });
             setIsOpen(false);
             router.push(`/${encodeURIComponent(result.citySlug)}?lat=${coords.latitude}&lng=${coords.longitude}`);
           } else {
@@ -151,23 +163,31 @@ export function LandingCitySelector({ cities }: { cities: SupportedCity[] }) {
   );
 
   return (
-    <div id="find-food" className="space-y-3 scroll-mt-24">
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => setIsOpen(true)}
-          aria-haspopup={isMobile ? "dialog" : "dialog"}
-          className="h-12 w-full justify-start gap-3 border-border bg-background px-4 text-left text-base font-medium text-foreground sm:flex-1"
-        >
-          <MapPin className="size-5 shrink-0 text-primary" aria-hidden="true" />
-          <span className="flex-1">Choose your city</span>
-          <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </Button>
-        <Button type="button" onClick={() => setIsOpen(true)} disabled={cities.length === 0} className="h-12 w-full px-6 text-base font-semibold !text-white sm:w-auto sm:min-w-40">
-          Explore Eats
-        </Button>
-      </div>
+    <div id="find-food" className="w-full scroll-mt-24">
+
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => setIsOpen(true)}
+        disabled={cities.length === 0}
+        aria-haspopup="dialog"
+        className="group h-auto min-h-[4.5rem] w-full justify-between gap-3 rounded-lg border border-primary/15 bg-background px-3 py-2.5 text-left text-foreground shadow-[0_10px_28px_rgba(0,0,0,.18)] transition duration-200 hover:-translate-y-0.5 hover:bg-background focus-visible:ring-2 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-primary sm:min-h-[5rem] sm:gap-4 sm:px-4 sm:py-3"
+      >
+        <span className="flex min-w-0 items-center gap-3 sm:gap-4">
+          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-primary sm:size-11">
+            <MapPin className="size-5 sm:size-[1.35rem]" aria-hidden="true" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-[10px] font-extrabold uppercase tracking-[.16em] text-muted-foreground sm:text-xs">Start with your city</span>
+            <span className="mt-0.5 block truncate text-sm font-bold sm:text-base">Where are you craving?</span>
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2 rounded-md bg-primary px-3.5 py-3 !text-white shadow-sm shadow-primary/25 transition group-hover:brightness-95 sm:gap-2.5 sm:px-5">
+          <Search className="size-4 text-white" aria-hidden="true" />
+          <span className="text-sm font-bold text-white">Explore</span>
+          <ArrowRight className="size-4 text-white transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+        </span>
+      </Button>
 
       <Drawer open={isOpen && isMobile} onOpenChange={setIsOpen}>
         <DrawerContent className="max-h-[85dvh] rounded-t-2xl px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">

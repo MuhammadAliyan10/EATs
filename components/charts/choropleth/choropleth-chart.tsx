@@ -50,6 +50,8 @@ export interface ChoroplethChartProps {
   scaleMultiplier?: number;
   /** Fit the projected region within the chart height. */
   fitScaleToHeight?: boolean;
+  /** Adjust projected region size when height fitting is enabled; smaller values render a larger region. */
+  fitScaleToHeightRatio?: number;
   /** Shift the centered projection horizontally by a fraction of chart width. */
   translateXOffsetRatio?: number;
   /** Center coordinates [longitude, latitude]. Default: [0, 20] */
@@ -357,6 +359,7 @@ function ChoroplethChartInner({
   scale: scaleProp,
   scaleMultiplier,
   fitScaleToHeight,
+  fitScaleToHeightRatio,
   translateXOffsetRatio,
   center,
   translate: translateProp,
@@ -376,6 +379,7 @@ function ChoroplethChartInner({
   scale?: number;
   scaleMultiplier: number;
   fitScaleToHeight: boolean;
+  fitScaleToHeightRatio: number;
   translateXOffsetRatio: number;
   center: [number, number];
   translate?: [number, number];
@@ -394,7 +398,7 @@ function ChoroplethChartInner({
   const innerHeight = height - margin.top - margin.bottom;
 
   const widthScale = (innerWidth / 630) * 100 * scaleMultiplier;
-  const scale = scaleProp ?? (fitScaleToHeight ? Math.min(widthScale, innerHeight / 0.58) : widthScale);
+  const scale = scaleProp ?? (fitScaleToHeight ? Math.min(widthScale, innerHeight / fitScaleToHeightRatio) : widthScale);
 
   const translate = translateProp ?? [
     innerWidth / 2 + margin.left + innerWidth * translateXOffsetRatio,
@@ -485,6 +489,7 @@ export function ChoroplethChart({
   scale,
   scaleMultiplier = 1,
   fitScaleToHeight = false,
+  fitScaleToHeightRatio = 0.58,
   translateXOffsetRatio = 0,
   center = [0, 20],
   translate,
@@ -514,6 +519,7 @@ export function ChoroplethChart({
               scale={scale}
               scaleMultiplier={scaleMultiplier}
               fitScaleToHeight={fitScaleToHeight}
+              fitScaleToHeightRatio={fitScaleToHeightRatio}
               translateXOffsetRatio={translateXOffsetRatio}
               translate={translate}
               width={width}

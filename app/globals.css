@@ -686,3 +686,9 @@ input[type=number] {
 .super-admin-theme [data-slot="select-trigger"].h-10 {
   height: 2.5rem;
 }
+
+@keyframes float {
+  0% { transform: translateY(0px) rotate(var(--tw-rotate)); }
+  50% { transform: translateY(-20px) rotate(calc(var(--tw-rotate) + 5deg)); }
+  100% { transform: translateY(0px) rotate(var(--tw-rotate)); }
+}

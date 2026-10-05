@@ -34,9 +34,9 @@ export function LandingCoverageSection({ cities }: { cities: CoverageCity[] }) {
   }, [shouldLoadMap]);
 
   return (
-    <section ref={sectionRef} aria-labelledby="supported-cities-title" className="border-y border-border/60 bg-muted/30 py-12 sm:py-16 md:py-20">
+    <section ref={sectionRef} aria-labelledby="supported-cities-title" className="min-h-[100svh] border-y border-border/60 bg-muted/30 py-8 sm:py-10">
       <div className="mx-auto max-w-[90rem] px-4 sm:px-6 lg:px-8">
-        <header className="mx-auto mb-8 max-w-2xl text-center sm:mb-10">
+        <header className="mx-auto mb-4 max-w-2xl text-center sm:mb-6">
           <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-primary">Availability</p>
           <h2 id="supported-cities-title" className="text-3xl font-extrabold tracking-[-0.04em] text-foreground sm:text-4xl">Growing city by city.</h2>
           <p className="mt-3 text-base leading-7 text-muted-foreground">See where Eats is available across Pakistan.</p>
@@ -50,9 +50,9 @@ export function LandingCoverageSection({ cities }: { cities: CoverageCity[] }) {
           </div>
         ) : (
           <>
-            <div className="mx-auto max-w-6xl">
+            <div className="mx-auto max-w-7xl">
               <div className="min-w-0">
-                {shouldLoadMap ? <MapErrorBoundary><PakistanCoverageMap cities={cities} /></MapErrorBoundary> : <div aria-label="Pakistan coverage map loads when visible" className="h-[80vh] min-h-[32rem] max-h-[56rem] w-full animate-pulse bg-muted/20" />}
+                {shouldLoadMap ? <MapErrorBoundary><PakistanCoverageMap cities={cities} /></MapErrorBoundary> : <div aria-label="Pakistan coverage map loads when visible" className="h-[70vh] min-h-[28rem] max-h-[50rem] w-full animate-pulse bg-muted/20" />}
               </div>
 
               <div className="mt-6">
