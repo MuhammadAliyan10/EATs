@@ -21,8 +21,8 @@ import { PageHeader } from "@/components/shared/page-header";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
 import Image from "next/image";
-import { getPresignedUploadUrl } from "@/server/actions/upload";
 import { FileUpload } from "@/components/ui/file-upload";
+import { uploadImageToStorage } from "@/lib/uploads/image-upload";
 import imageCompression from "browser-image-compression";
 
 interface MenuItem { id: string; name: string; basePrice: number; categoryId: string; variants: { name: string; price: number; isAvailable?: boolean | null }[]; }
@@ -496,17 +496,8 @@ export function DealsAdmin({ initialDeals, menuItems, categories }: { initialDea
                               throw new Error("This image cannot be compressed below 1MB. Choose a smaller image.");
                             }
                             
-                            toast.loading("Preparing upload...", { id: "upload-toast" });
-                            const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "deal");
-                            
                             toast.loading("Uploading image...", { id: "upload-toast" });
-                            const uploadRes = await fetch(presignedUrl, {
-                              method: "PUT",
-                              body: compressedFile,
-                              headers: { "Content-Type": compressedFile.type },
-                            });
-
-                            if (!uploadRes.ok) throw new Error("Upload failed");
+                            const publicUrl = await uploadImageToStorage(compressedFile, "deal");
 
                             form.setValue("imageUrl", publicUrl);
                             toast.success("Image uploaded successfully!", { id: "upload-toast" });

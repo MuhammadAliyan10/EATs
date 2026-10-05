@@ -181,9 +181,6 @@ Server Actions are callable application boundaries, not conventional HTTP endpoi
 | `getTablesWithStatus` | `server/actions/tables.ts` | Pending per-action verification |
 | `transferTable` | `server/actions/tables.ts` | Pending per-action verification |
 | `seedTables` | `server/actions/tables.ts` | Pending per-action verification |
-| `getPresignedUploadUrl` | `server/actions/upload.ts` | Pending per-action verification |
-| `getSuperAdminRestaurantImageUploadUrl` | `server/actions/upload.ts` | Pending per-action verification |
-| `getMarketplaceImageUploadUrl` | `server/actions/upload.ts` | Pending per-action verification |
 | `discardUnattachedRestaurantProfileImage` | `server/actions/upload.ts` | Pending per-action verification |
 | `getWaiterFloorData` | `server/actions/waiter.ts` | Pending per-action verification |
 | `getWaiterActiveOrders` | `server/actions/waiter.ts` | Pending per-action verification |

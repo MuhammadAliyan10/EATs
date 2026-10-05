@@ -15,7 +15,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Form, FormControl, FormField, FormItem, FormMessage, FormDescription, FormLabel } from "@/components/ui/form";
 import imageCompression from "browser-image-compression";
-import { discardUnattachedRestaurantProfileImage, getPresignedUploadUrl } from "@/server/actions/upload";
+import { discardUnattachedRestaurantProfileImage } from "@/server/actions/upload";
+import { uploadImageToStorage } from "@/lib/uploads/image-upload";
 import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Wallet, Landmark, ImagePlus, X } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandWhatsapp, IconBrandTiktok } from "@tabler/icons-react";
 import Image from "next/image";
@@ -169,18 +170,10 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
       };
       const compressedFile = await imageCompression(file, options);
 
-      toast.loading("Preparing upload...", { id: `upload-${type}` });
-      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "restaurant");
+      const publicUrl = await uploadImageToStorage(compressedFile, "restaurant");
       uploadedPublicUrl = publicUrl;
 
       toast.loading("Uploading...", { id: `upload-${type}` });
-      const uploadRes = await fetch(presignedUrl, {
-        method: "PUT",
-        body: compressedFile,
-        headers: { "Content-Type": compressedFile.type },
-      });
-
-      if (!uploadRes.ok) throw new Error("Upload failed");
       toast.loading("Saving image to restaurant profile...", { id: `upload-${type}` });
       const values = form.getValues();
       const newValues: RestaurantFormValues = type === "menu"

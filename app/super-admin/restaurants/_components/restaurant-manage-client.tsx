@@ -11,7 +11,7 @@ import type { RestaurantFeatures } from "@/lib/restaurant-features";
 import type { BusinessHours } from "@/lib/store-hours";
 import { updateRestaurantBusinessHours } from "@/server/actions/super-admin/restaurants";
 import { HoursEditor } from "./restaurant-onboarding";
-import { getSuperAdminRestaurantImageUploadUrl } from "@/server/actions/upload";
+import { uploadImageToStorage } from "@/lib/uploads/image-upload";
 import { socialLinksSchema } from "@/lib/validations/restaurant-profile";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
@@ -63,9 +63,7 @@ export function RestaurantManageClient({ data, cities, initialTab }: { data: Dat
     if (!file) return;
     setUploadingImage(true);
     try {
-      const { presignedUrl, publicUrl } = await getSuperAdminRestaurantImageUploadUrl(r.id, file.name, file.type, file.size);
-      const result = await fetch(presignedUrl, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
-      if (!result.ok) throw new Error("Image upload failed. Try again.");
+      const publicUrl = await uploadImageToStorage(file, "super-admin-restaurant", r.id);
       setProfile((current) => ({ ...current, [kind]: publicUrl }));
       toast.success("Image uploaded. Save the profile to apply it.");
     } catch (error) { toast.error(error instanceof Error ? error.message : "Image upload failed"); }

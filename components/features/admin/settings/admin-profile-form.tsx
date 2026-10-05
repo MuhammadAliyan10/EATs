@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import imageCompression from "browser-image-compression";
-import { getPresignedUploadUrl } from "@/server/actions/upload";
+import { uploadImageToStorage } from "@/lib/uploads/image-upload";
 import { Loader2, Camera, Mail, Phone, User, Shield, KeyRound } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -73,17 +73,8 @@ export function AdminProfileForm({ initialData }: Props) {
       };
       const compressedFile = await imageCompression(file, options);
       
-      toast.loading("Preparing upload...", { id: "upload-dp" });
-      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "profile");
-      
       toast.loading("Uploading...", { id: "upload-dp" });
-      const uploadRes = await fetch(presignedUrl, {
-        method: "PUT",
-        body: compressedFile,
-        headers: { "Content-Type": compressedFile.type },
-      });
-
-      if (!uploadRes.ok) throw new Error("Upload failed");
+      const publicUrl = await uploadImageToStorage(compressedFile, "profile");
       toast.success("Profile picture uploaded!", { id: "upload-dp" });
       
       // Auto-save on image upload

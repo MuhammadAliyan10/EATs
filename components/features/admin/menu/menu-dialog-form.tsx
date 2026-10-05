@@ -9,9 +9,9 @@ import { Plus, Trash2, Loader2, Flame, Leaf, Sparkles, TrendingUp, IceCream, Cup
 import { toast } from "sonner";
 import { MAX_MENU_ITEM_VARIANTS, menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { upsertMenuItem } from "@/server/actions/menu";
-import { getPresignedUploadUrl } from "@/server/actions/upload";
 import { FileUpload } from "@/components/ui/file-upload";
 import imageCompression from "browser-image-compression";
+import { uploadImageToStorage } from "@/lib/uploads/image-upload";
 
 import {
   Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle,
@@ -281,19 +281,8 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                                       
                                       toast.loading("Preparing upload...", { id: "upload-toast" });
                                       
-                                      // 2. Get Presigned URL
-                                      const { presignedUrl, publicUrl } = await getPresignedUploadUrl(compressedFile.name, compressedFile.type, compressedFile.size, "menu");
-                                      
-                                      // 3. Upload directly to R2
                                       toast.loading("Uploading image...", { id: "upload-toast" });
-                                      const uploadRes = await fetch(presignedUrl, {
-                                        method: "PUT",
-                                        body: compressedFile,
-                                        headers: { "Content-Type": compressedFile.type },
-                                      });
-
-                                      if (!uploadRes.ok) throw new Error("Upload failed");
-
+                                      const publicUrl = await uploadImageToStorage(compressedFile, "menu");
                                       form.setValue("imageUrl", publicUrl);
                                       toast.success("Image uploaded successfully!", { id: "upload-toast" });
                                     } catch (error) {
