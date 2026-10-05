@@ -121,7 +121,7 @@ export function LandingMarketingSections({ cities, latestData }: { cities: Suppo
 
 export function LandingFooter() {
   return (
-    <footer className="relative isolate overflow-hidden bg-[#171310] text-white">
+    <footer className="relative isolate mt-8 overflow-hidden bg-[#171310] text-white sm:mt-12">
       <div aria-hidden="true" className="pointer-events-none absolute -right-28 -top-48 size-[34rem] rounded-full bg-primary/20 blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.07]" style={{ backgroundImage: "radial-gradient(circle, white 1px, transparent 1.5px)", backgroundSize: "22px 22px", maskImage: "linear-gradient(120deg, transparent 30%, black 100%)" }} />
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

@@ -39,7 +39,16 @@ export default function PakistanCoverageMap({ cities }: { cities: CoverageCity[]
   const [data, setData] = useState<FeatureCollection<Geometry, { id?: string; name?: string }> | null>(null);
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<{ city: CoverageCity; name: string } | null>(null);
+  const [mapScaleMultiplier, setMapScaleMultiplier] = useState(26);
   const index = useMemo(() => createCoverageIndex(cities, regionLabels), [cities]);
+
+  useEffect(() => {
+    const mobileViewport = window.matchMedia("(max-width: 767px)");
+    const updateMapScale = () => setMapScaleMultiplier(mobileViewport.matches ? 18 : 26);
+    updateMapScale();
+    mobileViewport.addEventListener("change", updateMapScale);
+    return () => mobileViewport.removeEventListener("change", updateMapScale);
+  }, []);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -94,7 +103,7 @@ export default function PakistanCoverageMap({ cities }: { cities: CoverageCity[]
   return (
     <div>
       <div className="mx-auto h-[70vh] min-h-[28rem] max-h-[50rem] w-full">
-        <ChoroplethChart data={data} center={[69.3, 30.5]} aspectRatio="auto" className="h-full w-full" scaleMultiplier={26} fitScaleToHeight fitScaleToHeightRatio={0.36} translateXOffsetRatio={-0.025} animationDuration={180}>
+        <ChoroplethChart data={data} center={[69.3, 30.5]} aspectRatio="auto" className="h-full w-full" scaleMultiplier={mapScaleMultiplier} fitScaleToHeight fitScaleToHeightRatio={0.36} translateXOffsetRatio={-0.025} animationDuration={180}>
           <ChoroplethFeatureComponent
             getFeatureColor={getFeatureColor}
             getFeatureHoverColor={getFeatureHoverColor}

@@ -38,7 +38,7 @@ export default async function GlobalLandingPage() {
       <main>
         <section
           aria-labelledby="landing-hero-title"
-          className="relative isolate flex min-h-[calc(100svh-4rem)] w-full items-center overflow-hidden bg-primary text-primary-foreground"
+          className="relative isolate flex min-h-0 w-full items-center overflow-hidden bg-primary text-primary-foreground lg:min-h-[calc(100svh-4rem)]"
         >
           {/* Spray texture and hand-painted marks stay inside the full-bleed canvas. */}
           <div
@@ -64,13 +64,8 @@ export default async function GlobalLandingPage() {
             </g>
           </svg>
 
-          <div className="relative mx-auto grid w-full max-w-[1500px] items-center gap-7 px-5 py-8 sm:px-8 sm:py-10 lg:min-h-[calc(100svh-4rem)] lg:grid-cols-[1.05fr_.95fr] lg:gap-4 lg:px-14 lg:py-10 xl:px-20">
+          <div className="relative mx-auto grid w-full max-w-[1500px] items-center gap-5 px-5 py-12 sm:gap-7 sm:px-8 sm:py-10 lg:min-h-[calc(100svh-4rem)] lg:grid-cols-[1.05fr_.95fr] lg:gap-4 lg:px-14 lg:py-10 xl:px-20">
             <div className="relative z-20 max-w-2xl">
-              <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-primary-foreground/30 bg-primary-foreground/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-[.2em] backdrop-blur-sm sm:mb-7 sm:text-xs">
-                <Sparkles className="size-3.5" aria-hidden="true" />
-                The city is serving
-              </div>
-
               <h1 id="landing-hero-title" className="max-w-[11ch] text-[clamp(3rem,8vw,7.25rem)] font-black leading-[.88] tracking-[-.075em]">
                 Good food
                 <br />
@@ -80,11 +75,11 @@ export default async function GlobalLandingPage() {
                 <span className="font-signature ml-2 inline-block -rotate-6 text-[.64em] font-normal tracking-normal text-primary-foreground/80 sm:ml-4">near you</span>
               </h1>
 
-              <p className="mt-5 max-w-lg text-base leading-7 text-primary-foreground/85 sm:mt-7 sm:text-lg sm:leading-8">
+              <p className="mt-4 max-w-lg text-base leading-7 text-primary-foreground/85 sm:mt-7 sm:text-lg sm:leading-8">
                 Find the local spots, fresh menus, and little deals that make your day.
               </p>
 
-              <div className="mt-6 max-w-xl sm:mt-8">
+              <div className="mt-5 max-w-xl sm:mt-8">
                 <LandingCitySelector cities={cities} />
                 <p className="mt-3 flex items-center gap-1.5 px-1 text-xs font-medium text-primary-foreground/75 sm:text-sm">
                   <MapPin className="size-3.5" aria-hidden="true" />
@@ -92,14 +87,14 @@ export default async function GlobalLandingPage() {
                 </p>
               </div>
 
-              <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold uppercase tracking-[.14em] text-primary-foreground/75 sm:mt-8 sm:text-sm">
+              <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold uppercase tracking-[.14em] text-primary-foreground/75 sm:mt-8 sm:text-sm">
                 <span className="inline-flex items-center gap-2"><Utensils className="size-4" aria-hidden="true" /> Restaurants</span>
                 <span className="inline-flex items-center gap-2"><Coffee className="size-4" aria-hidden="true" /> Menus</span>
                 <span className="inline-flex items-center gap-2"><BadgePercent className="size-4" aria-hidden="true" /> Local deals</span>
               </div>
             </div>
 
-            <div className="relative mx-auto mt-1 h-32 w-full max-w-[22rem] lg:mt-0 lg:h-[min(70vh,650px)] lg:max-w-[650px]">
+            <div className="relative mx-auto mt-0 h-28 w-full max-w-[22rem] sm:h-32 lg:mt-0 lg:h-[min(70vh,650px)] lg:max-w-[650px]">
               <div aria-hidden="true" className="absolute right-12 top-2 size-28 rotate-[-9deg] rounded-full bg-primary-foreground/20 lg:right-[6%] lg:top-[11%] lg:h-[74%] lg:w-[76%] lg:rotate-[7deg] lg:rounded-[48%_52%_41%_59%/47%_42%_58%_53%]" />
               <div className="absolute right-14 top-0 size-28 rotate-[6deg] overflow-hidden rounded-full border-[5px] border-primary-foreground bg-background p-1 shadow-xl lg:right-[8%] lg:top-[9%] lg:h-[77%] lg:w-[77%] lg:rotate-[3deg] lg:rounded-[48%_52%_42%_58%/44%_43%_57%_56%] lg:border-[10px] lg:p-2 xl:border-[14px]">
                 <div className="relative size-full overflow-hidden rounded-[inherit] bg-muted">

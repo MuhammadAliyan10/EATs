@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { CustomerNavMenu } from "@/components/storefront/layout/CustomerNavMenu";
 
 const navItems = [
   { name: "Cities", href: "/#find-food" },
@@ -18,7 +19,7 @@ function isCurrentLandingRoute(pathname: string) {
   return pathname === "/" || pathname === "/partner";
 }
 
-export function Navbar() {
+export function Navbar({ customer }: { customer: { fullName: string } | null }) {
   const pathname = usePathname();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -60,30 +61,36 @@ export function Navbar() {
           ))}
         </nav>
 
-        <div className="hidden shrink-0 items-center gap-2 lg:flex">
-          <Button asChild variant="ghost" size="sm">
-            <Link href="/account/login">Sign in</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/account/signup">Create account</Link>
-          </Button>
-          <Button asChild size="sm" className="text-white">
-            <Link href="/#find-food">Find food</Link>
-          </Button>
+        <div className="hidden shrink-0 items-center gap-3 lg:flex">
+          {customer ? (
+            <CustomerNavMenu fullName={customer.fullName} />
+          ) : (
+            <>
+              <Button asChild variant="outline" className="h-11 rounded-full px-6 text-sm font-semibold">
+                <Link href="/account/login">Log in</Link>
+              </Button>
+              <Button asChild className="h-11 rounded-full px-6 text-sm font-bold !text-white shadow-sm">
+                <Link href="/account/signup">Sign up</Link>
+              </Button>
+            </>
+          )}
         </div>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="lg:hidden"
-          aria-label={isMobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
-          aria-expanded={isMobileMenuOpen}
-          aria-controls="landing-mobile-navigation"
-          onClick={() => setIsMobileMenuOpen((open) => !open)}
-        >
-          {isMobileMenuOpen ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2 lg:hidden">
+          {customer ? <CustomerNavMenu fullName={customer.fullName} /> : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-11 rounded-full"
+            aria-label={isMobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={isMobileMenuOpen}
+            aria-controls="landing-mobile-navigation"
+            onClick={() => setIsMobileMenuOpen((open) => !open)}
+          >
+            {isMobileMenuOpen ? <X className="size-5" aria-hidden="true" /> : <Menu className="size-5" aria-hidden="true" />}
+          </Button>
+        </div>
       </div>
 
       {isMobileMenuOpen ? (
@@ -103,17 +110,16 @@ export function Navbar() {
                 {item.name}
               </Link>
             ))}
-            <div className="mt-2 grid grid-cols-2 gap-2 border-t border-border/70 pt-3">
-              <Button asChild variant="outline" className="w-full">
-                <Link href="/account/login" onClick={closeMobileMenu}>Sign in</Link>
-              </Button>
-              <Button asChild variant="outline" className="w-full">
-                <Link href="/account/signup" onClick={closeMobileMenu}>Create account</Link>
-              </Button>
-              <Button asChild className="col-span-2 w-full text-white">
-                <Link href="/#find-food" onClick={closeMobileMenu}>Find food</Link>
-              </Button>
-            </div>
+            {!customer ? (
+              <div className="mt-2 grid grid-cols-2 gap-3 border-t border-border/70 pt-4">
+                <Button asChild variant="outline" className="h-11 w-full rounded-full font-semibold">
+                  <Link href="/account/login" onClick={closeMobileMenu}>Log in</Link>
+                </Button>
+                <Button asChild className="h-11 w-full rounded-full font-bold !text-white">
+                  <Link href="/account/signup" onClick={closeMobileMenu}>Sign up</Link>
+                </Button>
+              </div>
+            ) : null}
           </div>
         </nav>
       ) : null}
