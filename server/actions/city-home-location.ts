@@ -28,14 +28,24 @@ export async function getCityHomeLocationOrder(input: unknown): Promise<{ produc
   const customer = await getCustomerSession();
   const productIds = products.map((product) => product.item.id);
   const restaurantIds = data.restaurants.map((restaurant) => restaurant.id);
-  const [itemTags, placeTags, explicitRows, preferenceRows, savedItems, savedRestaurants] = await Promise.all([
+  const personalizationRows = await Promise.all([
     productIds.length ? db.select({ id: menuItemDiscoveryTags.menuItemId, tag: menuItemDiscoveryTags.tagSlug }).from(menuItemDiscoveryTags).where(inArray(menuItemDiscoveryTags.menuItemId, productIds)) : Promise.resolve([]),
     restaurantIds.length ? db.select({ id: restaurantDiscoveryTags.restaurantId, tag: restaurantDiscoveryTags.tagSlug }).from(restaurantDiscoveryTags).where(inArray(restaurantDiscoveryTags.restaurantId, restaurantIds)) : Promise.resolve([]),
     customer ? db.select({ tag: customerExplicitInterests.tagSlug }).from(customerExplicitInterests).where(eq(customerExplicitInterests.customerAccountId, customer.id)) : Promise.resolve([]),
     customer ? db.select({ tag: customerPreferenceSignals.tagSlug, horizon: customerPreferenceSignals.horizon, weight: customerPreferenceSignals.weight, lastSignalAt: customerPreferenceSignals.lastSignalAt }).from(customerPreferenceSignals).where(and(eq(customerPreferenceSignals.customerAccountId, customer.id), inArray(customerPreferenceSignals.horizon, ["recent", "long_term"]))) : Promise.resolve([]),
     customer && productIds.length ? db.select({ id: customerFavoriteItems.menuItemId }).from(customerFavoriteItems).where(and(eq(customerFavoriteItems.customerAccountId, customer.id), inArray(customerFavoriteItems.menuItemId, productIds))) : Promise.resolve([]),
     customer && restaurantIds.length ? db.select({ id: customerFavoriteRestaurants.restaurantId }).from(customerFavoriteRestaurants).where(and(eq(customerFavoriteRestaurants.customerAccountId, customer.id), inArray(customerFavoriteRestaurants.restaurantId, restaurantIds))) : Promise.resolve([]),
-  ]);
+  ]).catch((error: unknown) => {
+    console.warn("[city-home-location-order] Personalization lookup failed; preserving default city order.", error);
+    return null;
+  });
+  if (!personalizationRows) {
+    return {
+      productIds: products.slice(0, 8).map((product) => product.item.id),
+      restaurantIds: data.restaurants.slice(0, 8).map((restaurant) => restaurant.id),
+    };
+  }
+  const [itemTags, placeTags, explicitRows, preferenceRows, savedItems, savedRestaurants] = personalizationRows;
   const savedItemIds = new Set(savedItems.map(({ id }) => id));
   const savedRestaurantIds = new Set(savedRestaurants.map(({ id }) => id));
   const itemTagsById = new Map<string, string[]>();

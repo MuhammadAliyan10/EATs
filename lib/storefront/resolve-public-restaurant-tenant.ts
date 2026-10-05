@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
@@ -12,10 +13,10 @@ export interface ResolvedPublicRestaurantTenant {
 }
 
 /** Resolve the public route pair to an active restaurant's trusted database ID. */
-export async function resolvePublicRestaurantTenant(
+const resolveCachedPublicRestaurantTenant = cache(async (
   citySlug: string,
   restaurantSlug: string,
-): Promise<ResolvedPublicRestaurantTenant | null> {
+): Promise<ResolvedPublicRestaurantTenant | null> => {
   if (!citySlug.trim() || !restaurantSlug.trim()) return null;
 
   const [restaurant] = await db
@@ -34,4 +35,11 @@ export async function resolvePublicRestaurantTenant(
     .limit(1);
 
   return restaurant ?? null;
+});
+
+export function resolvePublicRestaurantTenant(
+  citySlug: string,
+  restaurantSlug: string,
+): Promise<ResolvedPublicRestaurantTenant | null> {
+  return resolveCachedPublicRestaurantTenant(citySlug, restaurantSlug);
 }

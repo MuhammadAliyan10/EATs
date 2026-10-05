@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { and, asc, eq } from "drizzle-orm";
 import { discoveryTags, orderTypeEnum, restaurantDiscoveryTags, restaurants, users } from "@/database/schema";
 import { db } from "@/database/db";
@@ -69,9 +70,11 @@ function parseRestaurantFeatures(value: unknown): RestaurantFeatures {
 }
 
 /** Build customer-facing capabilities only from a verified public route tenant. */
-export async function getStorefrontCapabilities(
-  tenant: ResolvedPublicRestaurantTenant,
-): Promise<StorefrontCapabilities | null> {
+const getCachedStorefrontCapabilities = cache(async (
+  restaurantId: string,
+  restaurantSlug: string,
+  citySlug: string,
+): Promise<StorefrontCapabilities | null> => {
   const [restaurant] = await db.select({
     id: restaurants.id,
     name: restaurants.name,
@@ -92,15 +95,15 @@ export async function getStorefrontCapabilities(
     longitude: restaurants.longitude,
     features: restaurants.features,
   }).from(restaurants).where(and(
-    eq(restaurants.id, tenant.restaurantId),
-    eq(restaurants.slug, tenant.restaurantSlug),
-    eq(restaurants.citySlug, tenant.citySlug),
+    eq(restaurants.id, restaurantId),
+    eq(restaurants.slug, restaurantSlug),
+    eq(restaurants.citySlug, citySlug),
     eq(restaurants.isActive, true),
   )).limit(1);
 
   if (!restaurant) return null;
 
-  const [availability, ownerAdmin, discoveryTagRows] = await Promise.all([
+  const [availabilityResult, ownerAdminResult, discoveryTagRowsResult] = await Promise.allSettled([
     getCachedStoreAvailability(restaurant.id, restaurant.isActive)(),
     db.select({ name: users.name, phone: users.phone })
       .from(users)
@@ -115,6 +118,16 @@ export async function getStorefrontCapabilities(
       .orderBy(asc(discoveryTags.sortOrder), asc(discoveryTags.label))
       .limit(5),
   ]);
+  if (availabilityResult.status === "rejected") throw availabilityResult.reason;
+  const availability = availabilityResult.value;
+  const ownerAdmin = ownerAdminResult.status === "fulfilled" ? ownerAdminResult.value : null;
+  const discoveryTagRows = discoveryTagRowsResult.status === "fulfilled" ? discoveryTagRowsResult.value : [];
+  if (ownerAdminResult.status === "rejected") {
+    console.warn("[storefront-capabilities] Owner contact lookup failed; rendering without contact details.", ownerAdminResult.reason);
+  }
+  if (discoveryTagRowsResult.status === "rejected") {
+    console.warn("[storefront-capabilities] Discovery tag lookup failed; rendering without tags.", discoveryTagRowsResult.reason);
+  }
   const features = parseRestaurantFeatures(restaurant.features);
   const parsedSocialLinks = socialLinksSchema.safeParse(restaurant.socialLinks);
   const parsedPaymentOptions = paymentOptionsSchema.safeParse(restaurant.paymentOptions);
@@ -166,4 +179,11 @@ export async function getStorefrontCapabilities(
     isOpen: availability.isOpen,
     isPaused: availability.isPaused,
   };
+});
+
+/** Share route data between generateMetadata and the page render for this request. */
+export function getStorefrontCapabilities(
+  tenant: ResolvedPublicRestaurantTenant,
+): Promise<StorefrontCapabilities | null> {
+  return getCachedStorefrontCapabilities(tenant.restaurantId, tenant.restaurantSlug, tenant.citySlug);
 }
