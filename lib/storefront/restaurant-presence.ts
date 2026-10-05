@@ -1,8 +1,8 @@
 import "server-only";
 
 import { unstable_cache } from "next/cache";
-import { and, asc, desc, eq, gt, inArray, isNull, lte, or, sql } from "drizzle-orm";
-import { customerAccounts, deals, itemVariants, menuItems, restaurantReviews, categories, reviews } from "@/database/schema";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { customerAccounts, itemVariants, menuItems, restaurantReviews, categories, reviews } from "@/database/schema";
 import { db } from "@/database/db";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 
@@ -22,17 +22,15 @@ export interface RestaurantPresenceItem {
 
 export interface RestaurantPresenceData {
   featuredItems: RestaurantPresenceItem[];
-  offers: { id: string; name: string; description: string | null; imageUrl: string | null; dealType: string; eventLabel: string | null; originalPrice: number; dealPrice: number }[];
   reviewSummary: { rating: number; count: number };
-  recentReviews: { rating: number; comment: string | null; createdAt: string }[];
+  recentReviews: { rating: number; comment: string | null; reviewerName: string; createdAt: string }[];
 }
 
-const emptyData: RestaurantPresenceData = { featuredItems: [], offers: [], reviewSummary: { rating: 0, count: 0 }, recentReviews: [] };
+const emptyData: RestaurantPresenceData = { featuredItems: [], reviewSummary: { rating: 0, count: 0 }, recentReviews: [] };
 
 function getCachedRestaurantPresence(restaurantId: string) {
   return unstable_cache(async (): Promise<RestaurantPresenceData> => {
-    const now = new Date();
-    const [featuredRows, offerRows, reviewSummaryRows, reviewRows] = await Promise.all([
+    const [featuredRows, reviewSummaryRows, reviewRows] = await Promise.all([
       db.select({
         id: menuItems.id,
         name: menuItems.name,
@@ -47,26 +45,12 @@ function getCachedRestaurantPresence(restaurantId: string) {
           eq(categories.isActive, true), eq(categories.isArchived, false),
         ))
         .orderBy(asc(menuItems.name), asc(menuItems.id)).limit(6),
-      db.select({
-        id: deals.id,
-        name: deals.name,
-        description: deals.description,
-        imageUrl: deals.imageUrl,
-        dealType: deals.dealType,
-        eventLabel: deals.eventLabel,
-        originalPrice: deals.originalPrice,
-        dealPrice: deals.dealPrice,
-      }).from(deals).where(and(
-        eq(deals.restaurantId, restaurantId), eq(deals.isActive, true), eq(deals.isArchived, false),
-        or(isNull(deals.validFrom), lte(deals.validFrom, now)),
-        or(isNull(deals.validUntil), gt(deals.validUntil, now)),
-      )).orderBy(asc(deals.validUntil), desc(deals.updatedAt), asc(deals.id)).limit(3),
       db.select({ rating: sql<number>`coalesce(round(avg(${restaurantReviews.rating})::numeric, 1), 0)::real`, count: sql<number>`count(*)::int` })
         .from(restaurantReviews).where(eq(restaurantReviews.restaurantId, restaurantId)),
-      db.select({ rating: restaurantReviews.rating, comment: restaurantReviews.comment, createdAt: restaurantReviews.createdAt })
+      db.select({ rating: restaurantReviews.rating, comment: restaurantReviews.comment, reviewerName: customerAccounts.fullName, createdAt: restaurantReviews.createdAt })
         .from(restaurantReviews).innerJoin(customerAccounts, eq(customerAccounts.id, restaurantReviews.customerAccountId))
-        .where(and(eq(restaurantReviews.restaurantId, restaurantId), eq(customerAccounts.status, "active")))
-        .orderBy(desc(restaurantReviews.createdAt), desc(restaurantReviews.id)).limit(3),
+        .where(and(eq(restaurantReviews.restaurantId, restaurantId), eq(customerAccounts.status, "active"), sql`nullif(trim(${restaurantReviews.comment}), '') is not null`))
+        .orderBy(desc(restaurantReviews.createdAt), desc(restaurantReviews.id)).limit(5),
     ]);
 
     const featuredIds = featuredRows.map((row) => row.id);
@@ -101,9 +85,8 @@ function getCachedRestaurantPresence(restaurantId: string) {
           rating: rating ? Number(rating.rating) : null, reviewCount: Number(rating?.count ?? 0), categoryName: row.categoryName,
         };
       }),
-      offers: offerRows,
       reviewSummary: { rating: Number(reviewSummaryRows[0]?.rating ?? 0), count: Number(reviewSummaryRows[0]?.count ?? 0) },
-      recentReviews: reviewRows.map((row) => ({ rating: row.rating, comment: row.comment, createdAt: row.createdAt.toISOString() })),
+      recentReviews: reviewRows.map((row) => ({ rating: row.rating, comment: row.comment, reviewerName: row.reviewerName, createdAt: row.createdAt.toISOString() })),
     };
   }, [`public-restaurant-presence-${restaurantId}`], { revalidate: 60, tags: [`public-restaurant-${restaurantId}`, `public-menu-${restaurantId}`, `restaurant-deals-${restaurantId}`] });
 }

@@ -9,13 +9,19 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StorefrontProductCard } from "@/components/storefront/StorefrontProductCard";
+import { DealCard } from "@/components/storefront/deals/DealCard";
+import { DealConfigurationDrawer } from "@/components/storefront/deals/DealConfigurationDrawer";
 import type { StorefrontMenuNavigationCategory, StorefrontMenuNavigationItem, StorefrontMenuItemRestaurant } from "@/lib/storefront/menu-navigation-types";
 import { getCityMenuPage } from "@/server/actions/city-menu";
+import { getCityDealsPage } from "@/server/actions/city-deals";
 import { CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
+import { CITY_DEALS_PAGE_SIZE, type CityDealSummary, type CityDealsPageResult } from "@/lib/storefront/city-deals-types";
 import { RestaurantSectionHeading } from "@/components/storefront/restaurant/RestaurantSectionHeading";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type Props = {
   categories: StorefrontMenuNavigationCategory[];
+  initialDeals: CityDealsPageResult;
   restaurant: StorefrontMenuItemRestaurant;
   themeColor: string;
   directionsHref?: string;
@@ -56,16 +62,45 @@ function CategorySection({ category, restaurant, directionsHref }: { category: S
   </section>;
 }
 
-export function MenuNavigation({ categories, restaurant, themeColor, directionsHref }: Props) {
+export function MenuNavigation({ categories, initialDeals, restaurant, themeColor, directionsHref }: Props) {
   const [search, setSearch] = useState("");
+  const [dealSearch, setDealSearch] = useState("");
   const [activeCategoryId, setActiveCategoryId] = useState(categories[0]?.id ?? "");
   const [debouncedSearch] = useDebounce(search.trim(), 300);
+  const [debouncedDealSearch] = useDebounce(dealSearch.trim(), 300);
+  const [selectedDeal, setSelectedDeal] = useState<CityDealSummary | null>(null);
   const searchQuery = useQuery({
     queryKey: ["restaurant-menu-search-v1", restaurant.citySlug, restaurant.restaurantSlug, debouncedSearch],
     queryFn: () => getCityMenuPage({ citySlug: restaurant.citySlug, restaurantSlug: restaurant.restaurantSlug, tags: [], search: debouncedSearch, sort: "recommended", cursor: null, limit: CITY_MENU_PAGE_SIZE }),
     enabled: debouncedSearch.length >= 2,
     staleTime: 30_000,
   });
+  const dealQuerySearch = debouncedDealSearch.length >= 2 ? debouncedDealSearch : "";
+  const dealQuery = useInfiniteQuery({
+    queryKey: ["restaurant-deals-v1", restaurant.citySlug, restaurant.restaurantSlug, dealQuerySearch],
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => getCityDealsPage({
+      citySlug: restaurant.citySlug,
+      restaurantSlug: restaurant.restaurantSlug,
+      search: dealQuerySearch,
+      types: [],
+      smartFilters: {
+        product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },
+        fulfillment: { delivery: false, pickup: false, dineIn: false },
+        availability: { openNow: false },
+        location: { nearMe: false },
+      },
+      cursor: pageParam,
+      limit: CITY_DEALS_PAGE_SIZE,
+    }),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    initialData: dealQuerySearch ? undefined : { pages: [initialDeals], pageParams: [null] },
+    staleTime: 30_000,
+  });
+  const deals = useMemo(() => {
+    const seen = new Set<string>();
+    return (dealQuery.data?.pages ?? []).flatMap((page) => page.items).filter((deal) => !seen.has(deal.id) && Boolean(seen.add(deal.id)));
+  }, [dealQuery.data]);
   const groupedResults = useMemo(() => {
     const grouped = new Map<string, StorefrontMenuNavigationItem[]>();
     for (const item of searchQuery.data?.items ?? []) {
@@ -91,7 +126,13 @@ export function MenuNavigation({ categories, restaurant, themeColor, directionsH
     return () => observer.disconnect();
   }, [categories]);
 
-  return <section aria-labelledby="restaurant-menu-heading" className="space-y-3">
+  return <Tabs defaultValue="menu" className="w-full">
+    <TabsList aria-label="Restaurant menu and deals" className="h-11 w-full justify-start gap-6">
+      <TabsTrigger value="menu" className="px-1 text-sm font-semibold">Menu</TabsTrigger>
+      <TabsTrigger value="deals" className="px-1 text-sm font-semibold">Deals{deals.length ? <span className="ml-1 text-xs text-muted-foreground">{deals.length}{dealQuery.hasNextPage ? "+" : ""}</span> : null}</TabsTrigger>
+    </TabsList>
+    <TabsContent value="menu" className="mt-4 space-y-3 focus-visible:outline-none">
+    <section aria-labelledby="restaurant-menu-heading" className="space-y-3">
     <RestaurantSectionHeading id="restaurant-menu-heading" title="Menu" description="Browse dishes and find something you’ll love." />
     <div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search menu" aria-label="Search restaurant menu" className="h-11 pl-9" /></div>
     {debouncedSearch.length >= 2 ? <div aria-live="polite" className="space-y-6">
@@ -106,5 +147,18 @@ export function MenuNavigation({ categories, restaurant, themeColor, directionsH
       })}</nav> : null}
       {categories.length > 0 ? categories.map((category) => <CategorySection key={category.id} category={category} restaurant={restaurant} directionsHref={directionsHref} />) : <div className="flex flex-col items-center gap-2 rounded-lg border bg-card px-4 py-10 text-center"><Utensils className="size-7 text-muted-foreground" aria-hidden="true" /><p className="font-medium">Menu coming soon</p><p className="text-sm text-muted-foreground">This restaurant is still setting up its menu.</p></div>}
     </>}
-  </section>;
+    </section>
+    </TabsContent>
+    <TabsContent value="deals" className="mt-4 space-y-3 focus-visible:outline-none">
+      <section aria-labelledby="restaurant-deals-heading" className="space-y-3">
+        <RestaurantSectionHeading id="restaurant-deals-heading" title="Deals" description={`Current offers from ${restaurant.restaurantName}.`} />
+        <label className="relative block"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" /><Input value={dealSearch} onChange={(event) => setDealSearch(event.target.value)} placeholder="Search this restaurant’s deals" aria-label="Search this restaurant’s deals" className="h-11 pl-9" /></label>
+        <p role="status" aria-live="polite" className="text-xs text-muted-foreground">{dealSearch.trim().length === 1 ? "Type one more character to search." : dealSearch.trim() !== debouncedDealSearch.trim() || (dealQuery.isPending && !deals.length) ? "Finding deals…" : `${deals.length}${dealQuery.hasNextPage ? "+" : ""} deals`}</p>
+        {dealQuery.isError && !deals.length ? <div role="alert" className="rounded-lg border p-5 text-sm"><p>Deals couldn’t be loaded.</p><Button type="button" variant="link" className="h-auto px-0" onClick={() => void dealQuery.refetch()}>Try again</Button></div> : deals.length ? <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-3 lg:grid-cols-4" aria-busy={dealQuery.isFetching}>{deals.map((deal) => <DealCard key={deal.id} deal={deal} onOpen={setSelectedDeal} />)}</div> : <p className="rounded-lg border border-dashed bg-card px-4 py-8 text-center text-sm text-muted-foreground">{dealQuerySearch ? `No deals found for “${dealQuerySearch}”.` : "There are no active deals at this restaurant right now."}</p>}
+        {dealQuery.hasNextPage && !dealQuery.isFetchNextPageError ? <div className="flex justify-center"><Button type="button" variant="outline" className="rounded-full" disabled={dealQuery.isFetchingNextPage} onClick={() => void dealQuery.fetchNextPage()}>{dealQuery.isFetchingNextPage ? "Loading…" : "Load more deals"}</Button></div> : null}
+        {dealQuery.isFetchNextPageError ? <div role="alert" className="flex justify-center gap-3 text-sm text-muted-foreground">Couldn’t load more deals.<Button type="button" variant="link" className="h-auto p-0" onClick={() => void dealQuery.fetchNextPage()}>Retry</Button></div> : null}
+      </section>
+    </TabsContent>
+    <DealConfigurationDrawer key={selectedDeal?.id ?? "restaurant-deal-drawer-closed"} citySlug={restaurant.citySlug} dealId={selectedDeal?.id ?? null} restaurantSlug={selectedDeal?.restaurantSlug ?? restaurant.restaurantSlug} restaurantName={selectedDeal?.restaurantName ?? restaurant.restaurantName} onOpenChange={(open) => { if (!open) setSelectedDeal(null); }} />
+  </Tabs>;
 }

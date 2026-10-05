@@ -10,6 +10,7 @@ import {
   menuItems,
   orderItems,
   orders,
+  restaurantReviews,
   restaurants,
   reviews,
   tenantSettings,
@@ -153,6 +154,31 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       .limit(CATEGORY_LIMIT),
     getRankedItems(citySlug, recentCutoff, PRODUCT_LIMIT),
   ]);
+  const reviewedRestaurantIds = restaurantRows.map((restaurant) => restaurant.id);
+  const [itemReviewRatings, restaurantReviewRatings] = reviewedRestaurantIds.length ? await Promise.all([
+    db.select({
+      restaurantId: menuItems.restaurantId,
+      rating: sql<number>`avg(${reviews.rating})::real`,
+      reviewCount: sql<number>`count(*)::int`,
+    }).from(menuItems)
+      .innerJoin(reviews, eq(reviews.menuItemId, menuItems.id))
+      .where(and(inArray(menuItems.restaurantId, reviewedRestaurantIds), eq(reviews.verifiedPurchase, true)))
+      .groupBy(menuItems.restaurantId),
+    db.select({
+      restaurantId: restaurantReviews.restaurantId,
+      rating: sql<number>`avg(${restaurantReviews.rating})::real`,
+      reviewCount: sql<number>`count(*)::int`,
+    }).from(restaurantReviews)
+      .where(inArray(restaurantReviews.restaurantId, reviewedRestaurantIds))
+      .groupBy(restaurantReviews.restaurantId),
+  ]) : [[], []];
+  const restaurantRatingTotals = new Map<string, { total: number; count: number }>();
+  for (const row of [...itemReviewRatings, ...restaurantReviewRatings]) {
+    const count = Number(row.reviewCount ?? 0);
+    const total = Number(row.rating ?? 0) * count;
+    const current = restaurantRatingTotals.get(row.restaurantId) ?? { total: 0, count: 0 };
+    restaurantRatingTotals.set(row.restaurantId, { total: current.total + total, count: current.count + count });
+  }
   const featuredRows = popularRows.length ? [] : await db.select({
       id: menuItems.id,
       name: menuItems.name,
@@ -299,6 +325,7 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
     const status = availability(row.id);
     const parsedFeatures = restaurantFeaturesSchema.safeParse(row.features);
     const features = parsedFeatures.success ? parsedFeatures.data : null;
+    const ratingStats = restaurantRatingTotals.get(row.id);
     return {
       id: row.id,
       name: row.name,
@@ -308,8 +335,8 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       location: row.location,
       latitude: row.latitude !== null && Number.isFinite(Number(row.latitude)) ? Number(row.latitude) : null,
       longitude: row.longitude !== null && Number.isFinite(Number(row.longitude)) ? Number(row.longitude) : null,
-      rating: row.averageRating && row.averageRating > 0 ? row.averageRating : null,
-      reviewCount: row.reviewCount ?? 0,
+      rating: ratingStats && ratingStats.count > 0 ? ratingStats.total / ratingStats.count : null,
+      reviewCount: ratingStats?.count ?? 0,
       deliveryEnabled: features?.delivery ?? false,
       pickupEnabled: features?.pickup ?? false,
       isOpen: status.isOpen,

@@ -8,6 +8,8 @@ import { resolveTableQrContext } from "@/lib/storefront/resolve-table-qr-context
 import { RestaurantIdentity } from "@/components/storefront/restaurant/RestaurantIdentity";
 import { MenuNavigation } from "@/components/storefront/restaurant/MenuNavigation";
 import { getPublicMenuNavigation } from "@/lib/storefront/public-menu-navigation";
+import { getCityDealsPage } from "@/server/actions/city-deals";
+import { CITY_DEALS_PAGE_SIZE } from "@/lib/storefront/city-deals-types";
 import { FloatingBucket } from "@/components/storefront/bucket/FloatingBucket";
 import { RestaurantPresenceSections } from "@/components/storefront/restaurant/RestaurantPresenceSections";
 import { getPublicRestaurantPresence } from "@/lib/storefront/restaurant-presence";
@@ -84,10 +86,24 @@ export default async function RestaurantMenuPage({
     !fulfillmentContext.isValid ||
     fulfillmentContext.selectedType !== "dine_in"
   )) notFound();
-  const [menuCategories, presence, restaurantAnnouncements] = await Promise.all([
+  const [menuCategories, presence, restaurantAnnouncements, restaurantDeals] = await Promise.all([
     getPublicMenuNavigation(tenant),
     getPublicRestaurantPresence(tenant),
     getRestaurantMarketplaceAnnouncements({ id: tenant.restaurantId, citySlug: tenant.citySlug }),
+    getCityDealsPage({
+      citySlug: tenant.citySlug,
+      restaurantSlug: tenant.restaurantSlug,
+      search: "",
+      types: [],
+      smartFilters: {
+        product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },
+        fulfillment: { delivery: false, pickup: false, dineIn: false },
+        availability: { openNow: false },
+        location: { nearMe: false },
+      },
+      cursor: null,
+      limit: CITY_DEALS_PAGE_SIZE,
+    }),
   ]);
   // Dine-in can add items to the bucket only after a valid table QR has
   // established the table context. A regular restaurant/menu visit is browse-only
@@ -134,6 +150,7 @@ export default async function RestaurantMenuPage({
         <RestaurantPresenceSections restaurant={restaurantDetails} data={presence} canOrder={canOrder} />
         <MenuNavigation
           categories={menuCategories}
+          initialDeals={restaurantDeals}
           directionsHref={restaurantDirectionsHref(capabilities)}
           themeColor={capabilities.themeColor}
           restaurant={{

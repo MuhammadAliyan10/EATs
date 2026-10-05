@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { Clock3, CreditCard, Phone, Star, Check } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandTiktok, IconBrandWhatsapp } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
@@ -134,19 +133,11 @@ export function RestaurantPresenceSections({ restaurant, data, canOrder }: { res
       <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">{featuredItems.map((item) => <div className="w-[min(68vw,260px)] shrink-0 snap-start" key={item.id}><StorefrontProductCard item={item} restaurant={{ restaurantId: restaurant.restaurantId, restaurantName: restaurant.restaurantName, restaurantSlug: restaurant.restaurantSlug, citySlug: restaurant.citySlug }} categoryName={data.featuredItems.find((candidate) => candidate.id === item.id)?.categoryName ?? "Featured"} showRestaurantName={false} canOrder={canOrder} dineInOnly={restaurant.supportsDineIn && !restaurant.supportsDelivery && !restaurant.supportsPickup} variant="rail" actionThemeColor={restaurant.themeColor} directionsHref={mapsUrl(restaurant)} /></div>)}</div>
     </section> : null}
 
-    {data.offers.length > 0 ? <section aria-labelledby="restaurant-offers-heading" className="space-y-3">
-      <RestaurantSectionHeading id="restaurant-offers-heading" title="Current offers" description="Available from this restaurant" />
-      <div className="grid gap-3 sm:grid-cols-2">{data.offers.map((offer) => <Link key={offer.id} href={`/${restaurant.citySlug}/deals?q=${encodeURIComponent(offer.name)}`} className="flex min-h-24 items-center justify-between gap-4 rounded-lg border bg-card p-4 outline-none transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="min-w-0"><Badge variant="secondary" className="mb-2 rounded-md">{offer.dealType === "event" ? offer.eventLabel || "Special offer" : "Combo deal"}</Badge><span className="block truncate font-semibold">{offer.name}</span>{offer.description?.trim() ? <span className="mt-0.5 line-clamp-1 block text-sm text-muted-foreground">{offer.description}</span> : null}</span>
-        <span className="shrink-0 text-right"><span className="block font-bold tabular-nums">Rs {offer.dealPrice.toLocaleString()}</span>{offer.originalPrice > offer.dealPrice ? <span className="text-xs text-muted-foreground line-through">Rs {offer.originalPrice.toLocaleString()}</span> : null}</span>
-      </Link>)}</div>
-    </section> : null}
-
     {restaurant.menuImages.length > 0 ? <RestaurantMenuGallery restaurantName={restaurant.restaurantName} images={restaurant.menuImages} /> : null}
 
     <section aria-labelledby="restaurant-reviews-heading" className="space-y-3">
       <RestaurantSectionHeading id="restaurant-reviews-heading" title="Verified reviews" description={data.reviewSummary.count > 0 ? `${data.reviewSummary.rating.toFixed(1)} ★ · ${data.reviewSummary.count} verified ${data.reviewSummary.count === 1 ? "rating" : "ratings"}` : "No verified reviews yet"} />
-      {reviews.length > 0 ? <div className="space-y-2">{reviews.slice(0, 3).map((review, index) => <article key={`${review.createdAt}-${index}`} className="rounded-lg border bg-card px-4 py-3"><div className="flex items-center gap-1.5 text-sm font-semibold"><Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{review.rating}.0<span className="font-normal text-muted-foreground">· Verified diner</span></div><p className="mt-1 line-clamp-3 whitespace-pre-line text-sm leading-5 text-muted-foreground">{review.comment}</p></article>)}</div> : null}
+      {reviews.length > 0 ? <div className="space-y-2">{reviews.slice(0, 5).map((review, index) => <article key={`${review.createdAt}-${index}`} className="rounded-lg border bg-card px-4 py-3"><div className="flex items-center gap-1.5 text-sm font-semibold"><Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{review.rating}.0<span className="font-normal text-muted-foreground">· {review.reviewerName}</span></div><p className="mt-1 line-clamp-3 whitespace-pre-line text-sm leading-5 text-muted-foreground">{review.comment}</p></article>)}</div> : null}
     </section>
 
     {description ? <section aria-labelledby="restaurant-about-heading" className="space-y-3">

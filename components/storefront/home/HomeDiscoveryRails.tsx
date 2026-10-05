@@ -60,14 +60,16 @@ export function HomeRestaurantCard({ restaurant }: { restaurant: CityHomeRestaur
     </Link>
     <div className="space-y-2.5 p-3">
       <div className="min-w-0 space-y-1">
-        <h3 className="truncate text-sm font-bold leading-tight text-foreground"><Link href={restaurantHref} className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{restaurant.name}</Link></h3>
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <h3 className="min-w-0 flex-1 truncate text-sm font-bold leading-tight text-foreground"><Link href={restaurantHref} className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{restaurant.name}</Link></h3>
+          {restaurant.rating !== null && restaurant.reviewCount > 0 ? <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold tabular-nums text-foreground" aria-label={`${restaurant.rating.toFixed(1)} stars from ${restaurant.reviewCount} reviews`}><Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />{restaurant.rating.toFixed(1)} <span className="font-normal text-muted-foreground">({restaurant.reviewCount})</span></span> : null}
+        </div>
         <a href={mapHref} target="_blank" rel="noopener noreferrer" aria-label={`Open ${restaurant.name} location in Google Maps`} className="flex min-h-6 items-center gap-1.5 truncate text-xs text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <MapPin className="size-3.5 shrink-0 text-primary" aria-hidden="true" /><span className="truncate">{restaurant.location || "View location on map"}</span>
         </a>
       </div>
       <div className="flex flex-wrap gap-1.5 border-t border-border/60 pt-2.5">
         <Badge variant="outline" className={restaurant.isPaused ? "border-amber-200 bg-amber-50 text-amber-800" : restaurant.isOpen ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-red-200 bg-red-50 text-red-800"}>{restaurant.isPaused ? "Paused" : restaurant.isOpen ? "Open" : "Closed"}</Badge>
-        {restaurant.rating !== null && restaurant.reviewCount > 0 ? <Badge variant="secondary" className="gap-1 bg-amber-50 text-amber-800" aria-label={`${restaurant.rating.toFixed(1)} stars from ${restaurant.reviewCount} reviews`}><Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />{restaurant.rating.toFixed(1)}</Badge> : null}
         {restaurant.deliveryEnabled ? <Badge variant="secondary" className="gap-1 bg-emerald-50 text-emerald-800"><Bike className="size-3.5" aria-hidden="true" />Delivery</Badge> : null}
         {restaurant.pickupEnabled ? <Badge variant="secondary" className="gap-1 bg-sky-50 text-sky-800"><Clock3 className="size-3.5" aria-hidden="true" />Pickup</Badge> : null}
         {restaurant.distanceKm !== null ? <Badge variant="secondary" className="gap-1 bg-violet-50 text-violet-800"><MapPin className="size-3.5" aria-hidden="true" />{restaurant.distanceKm.toFixed(1)} km</Badge> : null}

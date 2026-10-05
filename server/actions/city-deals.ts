@@ -21,11 +21,12 @@ const smartFiltersSchema = z.object({
 
 const filtersSchema = z.object({
   citySlug: z.string().trim().min(1).max(100), search: z.string().trim().max(100).default(""),
+  restaurantSlug: z.string().trim().min(1).max(150).optional(),
   ids: z.array(z.string().uuid()).max(24).optional(),
   types: z.array(z.enum(["combo", "event"])).max(2).default([]), smartFilters: smartFiltersSchema,
   cursor: z.string().max(300).nullable().default(null), limit: z.number().int().positive().default(CITY_DEALS_PAGE_SIZE),
 }).transform((value): CityDealsFilters => ({
-  ...value, citySlug: value.citySlug.toLowerCase(), search: value.search.trim().slice(0, 100),
+  ...value, citySlug: value.citySlug.toLowerCase(), restaurantSlug: value.restaurantSlug?.trim().toLowerCase(), search: value.search.trim().slice(0, 100),
   types: [...new Set(value.types)], limit: Math.min(value.limit, CITY_DEALS_MAX_PAGE_SIZE),
   smartFilters: value.smartFilters.location.nearMe ? value.smartFilters : { ...value.smartFilters, location: { nearMe: false } },
 }));
@@ -133,6 +134,7 @@ async function queryCityDeals(filters: CityDealsFilters): Promise<CityDealsPageR
     or(isNull(deals.validFrom), lte(deals.validFrom, new Date()))!,
     or(isNull(deals.validUntil), gte(deals.validUntil, new Date()))!,
   ];
+  if (filters.restaurantSlug) conditions.push(eq(restaurants.slug, filters.restaurantSlug));
   if (filters.ids?.length) conditions.push(inArray(deals.id, filters.ids));
   if (filters.types.length) conditions.push(inArray(deals.dealType, filters.types));
   if (filters.search.length >= 2) {

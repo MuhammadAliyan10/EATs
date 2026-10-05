@@ -5,6 +5,7 @@ export const CITY_DEALS_MAX_PAGE_SIZE = 20;
 
 export type CityDealsFilters = {
   citySlug: string;
+  restaurantSlug?: string;
   /** Bounded editorial selection used by the city home; regular deal discovery omits it. */
   ids?: string[];
   search: string;

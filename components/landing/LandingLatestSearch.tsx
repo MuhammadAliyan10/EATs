@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, BadgePercent, MapPin, Navigation, Store, Utensils } from "lucide-react";
+import { ArrowLeft, ArrowRight, BadgePercent, MapPin, Navigation, Star, Store, Utensils } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { CustomerFavoriteButton } from "@/components/features/customer-auth/customer-favorite-button";
@@ -58,13 +58,16 @@ function RestaurantDiscoveryCard({ restaurant }: { restaurant: CityHomeRestauran
           </Badge>
         </div>
         <div className="flex flex-1 flex-col p-3.5 sm:p-4">
-          <h3 className="truncate text-lg font-bold tracking-tight text-foreground">{restaurant.name}</h3>
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <h3 className="min-w-0 flex-1 truncate text-lg font-bold tracking-tight text-foreground">{restaurant.name}</h3>
+            {restaurant.rating !== null && restaurant.reviewCount > 0 ? <span className="inline-flex shrink-0 items-center gap-1 text-sm font-semibold tabular-nums text-foreground" aria-label={`${restaurant.rating.toFixed(1)} stars from ${restaurant.reviewCount} reviews`}><Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{restaurant.rating.toFixed(1)} <span className="text-xs font-normal text-muted-foreground">({restaurant.reviewCount})</span></span> : null}
+          </div>
           <p className="mt-1 flex min-h-5 items-center gap-1.5 truncate text-sm text-muted-foreground">
             <MapPin className="size-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="truncate">{restaurant.location || restaurant.citySlug}</span>
           </p>
           <div className="mt-auto flex items-center justify-between gap-2 pt-4">
-            <span className="text-sm font-semibold text-foreground">{restaurant.rating ? `★ ${restaurant.rating.toFixed(1)}` : "New on Eats"}</span>
+            <span className="text-sm font-semibold text-foreground">{restaurant.reviewCount > 0 ? "Popular on Eats" : "New on Eats"}</span>
             {restaurant.distanceKm !== null ? <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground"><Navigation className="size-3.5" aria-hidden="true" />{restaurant.distanceKm.toFixed(1)} km</span> : <span className="text-xs text-muted-foreground">Explore restaurant <ArrowRight className="ml-1 inline size-3.5" aria-hidden="true" /></span>}
           </div>
         </div>

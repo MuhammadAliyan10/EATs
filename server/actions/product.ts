@@ -1,7 +1,7 @@
 "use server";
 
 import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { db } from "@/database/db";
 import { menuItems, orderItems, orders, restaurantReviews, restaurants, reviews } from "@/database/schema";
@@ -46,7 +46,7 @@ export async function submitReview(menuItemId: unknown, rawData: unknown) {
     const [prior] = await db.select({ id: reviews.id }).from(reviews).where(and(eq(reviews.customerAccountId, customer.id), eq(reviews.menuItemId, parsedId.data), eq(reviews.verifiedPurchase, true))).limit(1);
     if (prior) return { success: false, error: "You have already reviewed this item." };
     await db.insert(reviews).values({ menuItemId: parsedId.data, customerName: customer.fullName, customerAccountId: customer.id, orderItemId: purchased.orderItemId, verifiedPurchase: true, rating: parsed.data.rating, comment: parsed.data.comment });
-    revalidatePath(`/product/${parsedId.data}`); revalidatePath("/account/reviews");
+    revalidatePath(`/product/${parsedId.data}`); revalidatePath("/account/reviews"); updateTag("restaurants");
     return { success: true };
   } catch {
     console.error("[customer-review] Verified item review submission failed.");
@@ -70,6 +70,7 @@ export async function submitRestaurantReview(rawData: unknown) {
     if (!order) return { success: false, error: "Only completed orders can be reviewed." };
     await db.insert(restaurantReviews).values({ restaurantId: parsed.data.restaurantId, customerAccountId: customer.id, orderId: order.id, rating: parsed.data.rating, comment: parsed.data.comment || null });
     revalidatePath("/account/reviews");
+    updateTag("restaurants");
     return { success: true };
   } catch {
     console.error("[customer-review] Verified restaurant review submission failed.");
