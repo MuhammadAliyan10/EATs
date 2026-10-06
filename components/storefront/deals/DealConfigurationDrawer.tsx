@@ -133,7 +133,23 @@ function SlotSection({
           {checked && variantNeeded ? <div className="border-t px-3 py-2.5"><RadioGroup aria-label={`${choice.name} size`} value={selected?.variantId ?? ""} onValueChange={(variantId) => {
             const variant = choice.variants.find((entry) => entry.id === variantId);
             if (variant) onSelect({ itemId: choice.id, itemName: choice.name, variantId: variant.id, variantName: variant.name, requiresVariant: true });
-          }} className="flex flex-wrap gap-2">{choice.variants.map((variant) => <label key={variant.id} htmlFor={`${groupId}-${choice.id}-${variant.id}`} className={`flex cursor-pointer items-center rounded-full border px-1.5 py-1 text-xs leading-none ${selected?.variantId === variant.id ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}><RadioGroupItem id={`${groupId}-${choice.id}-${variant.id}`} value={variant.id} className="sr-only" />{variant.name}</label>)}</RadioGroup></div> : null}
+          }} className="flex flex-wrap justify-start gap-2">
+            {choice.variants.map((variant) => (
+              <label
+                key={variant.id}
+                htmlFor={`${groupId}-${choice.id}-${variant.id}`}
+                className={`inline-flex w-fit cursor-pointer items-center justify-center rounded-full border px-3 py-1 text-center text-xs leading-none ${selected?.variantId === variant.id ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}
+              >
+                <RadioGroupItem
+                  id={`${groupId}-${choice.id}-${variant.id}`}
+                  value={variant.id}
+                  className="sr-only"
+                  style={{ position: "absolute", width: 1, height: 1, padding: 0, margin: -1, overflow: "hidden", clip: "rect(0, 0, 0, 0)", whiteSpace: "nowrap", border: 0 }}
+                />
+                <span className="text-center">{variant.name}</span>
+              </label>
+            ))}
+          </RadioGroup></div> : null}
         </div>;
       })}
     </RadioGroup>

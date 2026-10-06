@@ -55,7 +55,10 @@ export function RestaurantIdentity({ restaurant, tableName, cityHref }: Restaura
   ].filter((mode) => mode !== null);
 
   const shareRestaurant = async () => {
-    const shareData = { title: restaurant.restaurantName, text: restaurant.location ? `${restaurant.restaurantName} · ${restaurant.location}` : restaurant.restaurantName, url: window.location.href };
+    // Always share the public restaurant profile itself. This drops QR table
+    // tokens, search parameters, and fragments so recipients land at the top.
+    const profileUrl = new URL(window.location.pathname, window.location.origin).toString();
+    const shareData = { title: restaurant.restaurantName, text: restaurant.location ? `${restaurant.restaurantName} · ${restaurant.location}` : restaurant.restaurantName, url: profileUrl };
     try {
       if (navigator.share) await navigator.share(shareData);
       else {

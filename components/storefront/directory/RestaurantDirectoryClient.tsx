@@ -55,6 +55,7 @@ function RestaurantCard({ restaurant }: { restaurant: PublicRestaurantListing })
     <CustomerFavoriteButton kind="restaurant" id={restaurant.id} label={restaurant.name} />
     <Link href={`/${restaurant.citySlug}/${restaurant.slug}`} onClick={() => recordAnonymousEntityView("restaurant", restaurant.id)} aria-label={`View ${restaurant.name}`} className="relative block aspect-[16/8] w-full overflow-hidden bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:aspect-[16/7]">
       {restaurant.bannerUrl ? <Image src={restaurant.bannerUrl} alt={`${restaurant.name} restaurant`} fill sizes="(max-width: 767px) 100vw, (max-width: 1279px) 50vw, 33vw" className="object-cover transition-transform duration-300 group-hover:scale-[1.02]" /> : <div className="absolute inset-0 flex items-center justify-center text-muted-foreground"><Utensils className="size-9" aria-hidden="true" /></div>}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-black/25 via-black/10 to-transparent" />
       <Badge variant="outline" className={`absolute left-3 top-3 rounded-full font-semibold ${statusStyle}`}>{status}</Badge>
       {restaurant.logoUrl ? <span className="absolute bottom-3 left-3 size-12 overflow-hidden rounded-full border-2 border-background bg-background shadow-sm"><Image src={restaurant.logoUrl} alt="" fill sizes="48px" className="object-contain p-1" /></span> : null}
     </Link>

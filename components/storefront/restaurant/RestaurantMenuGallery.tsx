@@ -155,7 +155,9 @@ export function RestaurantMenuGallery({ restaurantName, images }: { restaurantNa
               alt=""
               fill
               priority
-              sizes="(max-width: 1100px) 96vw, 1100px"
+              // The modal applies client-side zoom. Use the stored source file
+              // so zooming does not magnify a dialog-sized Next.js thumbnail.
+              unoptimized
               draggable={false}
               style={{ transform: `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${zoom})` }}
               className="pointer-events-none object-contain transition-transform duration-100"

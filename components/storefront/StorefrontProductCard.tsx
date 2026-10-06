@@ -76,7 +76,7 @@ export function StorefrontProductCard(props: StorefrontProductCardProps) {
       trigger={(
         <button ref={impressionRef} type="button" aria-label={`View ${item.name} from ${restaurant.restaurantName}`} className="group block min-w-0 w-full self-start overflow-hidden rounded-xs border border-border/70 bg-card text-left outline-none transition-colors hover:border-border focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
           <span className={`relative block w-full overflow-hidden bg-muted ${isRail ? "aspect-[16/9]" : "aspect-[16/10]"}`}>
-            {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill preload={priority} sizes={isRail ? "(max-width: 639px) 68vw, (max-width: 1023px) 34vw, 23vw" : "(max-width: 639px) 46vw, (max-width: 1023px) 30vw, 23vw"} className="object-cover transition-transform duration-300 group-hover:scale-[1.02]" /> : <span className="flex size-full items-center justify-center text-muted-foreground" aria-hidden="true"><Utensils className="size-8" /></span>}
+            {item.imageUrl ? <Image src={item.imageUrl} alt={item.name} fill preload={priority} sizes={isRail ? "(max-width: 639px) 68vw, (max-width: 1023px) 34vw, 23vw" : "(max-width: 639px) 46vw, (max-width: 1023px) 30vw, 23vw"} className="object-contain p-1.5 sm:p-2" /> : <span className="flex size-full items-center justify-center text-muted-foreground" aria-hidden="true"><Utensils className="size-8" /></span>}
           </span>
           <span className={`flex min-w-0 flex-col ${isRail ? "p-2.5" : "p-2.5 sm:p-3"}`}>
             <span className="truncate text-sm font-semibold leading-[18px] text-foreground" title={item.name}>{item.name}</span>

@@ -71,7 +71,7 @@ export const MenuItemCard = React.memo(function MenuItemCard({
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
             priority={priority}
             loading={priority ? undefined : "lazy"}
-            className="object-cover transition-transform duration-500 group-hover:scale-105"
+            className="object-contain p-1.5"
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center bg-zinc-50">

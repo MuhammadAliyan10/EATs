@@ -164,8 +164,11 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
       toast.loading(`Compressing ${label}...`, { id: `upload-${type}` });
 
       const options = {
-        maxSizeMB: 0.5,
-        maxWidthOrHeight: type === "banner" ? 1920 : type === "menu" ? 1600 : 512,
+        // Menu photos contain small text, so preserve more source detail for
+        // the restaurant profile's zoomable gallery while staying under the
+        // upload endpoint's 1 MiB limit.
+        maxSizeMB: type === "menu" ? 0.9 : 0.5,
+        maxWidthOrHeight: type === "banner" ? 1920 : type === "menu" ? 2560 : 512,
         useWebWorker: true,
       };
       const compressedFile = await imageCompression(file, options);
