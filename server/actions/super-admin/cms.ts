@@ -7,6 +7,7 @@ import { db } from "@/database/db";
 import { activityLog, categories, cities, deals, marketplaceContent, marketplaceContentEntries, menuItems, restaurants } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
+import { deleteMarketplaceAsset } from "@/lib/s3";
 
 const entrySchema = z.object({ type: z.enum(["restaurant", "item", "deal"]), id: z.string().uuid() });
 const inputSchema = z.object({
@@ -56,6 +57,22 @@ function isSafeMarketplaceImage(url: string) {
   if (!url) return true;
   const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/+$/, "");
   return Boolean(base && url.startsWith(`${base}/marketplace/`) && z.string().url().safeParse(url).success);
+}
+
+function getMarketplaceAssetKey(url: string): string | null {
+  const baseValue = process.env.NEXT_PUBLIC_R2_PUBLIC_URL;
+  if (!baseValue || !url) return null;
+  try {
+    const asset = new URL(url);
+    const base = new URL(baseValue);
+    if (asset.origin !== base.origin || asset.search || asset.hash) return null;
+    const prefix = `${base.pathname.replace(/\/+$/, "")}/`;
+    if (!asset.pathname.startsWith(prefix)) return null;
+    const key = decodeURIComponent(asset.pathname.slice(prefix.length));
+    return /^marketplace\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,240}$/.test(key) ? key : null;
+  } catch {
+    return null;
+  }
 }
 
 async function validateEntities(data: z.infer<typeof inputSchema>) {
@@ -183,6 +200,9 @@ export async function saveMarketplaceContent(input: unknown) {
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Review the content fields and try again.");
   const data = parsed.data;
+  const previousImages = data.id
+    ? await db.query.marketplaceContent.findFirst({ where: eq(marketplaceContent.id, data.id), columns: { imageUrl: true, mobileImageUrl: true } })
+    : undefined;
   const now = new Date();
   if ((data.status === "published" || data.status === "scheduled") && data.endsAt && Date.parse(data.endsAt) <= now.getTime()) {
     throw new Error("This campaign has expired. Choose an end date in the future or save it as a draft.");
@@ -231,8 +251,32 @@ export async function saveMarketplaceContent(input: unknown) {
     await tx.insert(activityLog).values({ userId: null, action: `platform.marketplace_content.${!data.id ? "created" : status === "published" ? "published" : status === "archived" ? "archived" : "updated"}`, targetType: "marketplace_content", targetId: id!, metadata: { actorPlatformAdminId: actor.id, type: data.type, citySlug: values.citySlug, targetRestaurantId: values.targetRestaurantId, status } });
     return id!;
   });
+  const retainedImages = new Set([values.imageUrl, values.mobileImageUrl].filter((url): url is string => Boolean(url)));
+  const obsoleteImages = [...new Set([previousImages?.imageUrl, previousImages?.mobileImageUrl].filter((url): url is string => typeof url === "string" && url.length > 0 && !retainedImages.has(url)))];
+  for (const url of obsoleteImages) {
+    const stillReferenced = await db.query.marketplaceContent.findFirst({
+      where: or(eq(marketplaceContent.imageUrl, url), eq(marketplaceContent.mobileImageUrl, url)),
+      columns: { id: true },
+    });
+    const key = getMarketplaceAssetKey(url);
+    if (!stillReferenced && key) await deleteMarketplaceAsset(key);
+  }
   invalidateMarketplace();
   return { success: true as const, id: contentId, status };
+}
+
+export async function discardUnattachedMarketplaceImage(input: unknown) {
+  await requireSuperAdmin();
+  const parsed = z.string().url().safeParse(input);
+  if (!parsed.success) return { success: false as const, error: "Invalid artwork URL." };
+  const key = getMarketplaceAssetKey(parsed.data);
+  if (!key) return { success: false as const, error: "Artwork is not in the marketplace upload storage path." };
+  const referenced = await db.query.marketplaceContent.findFirst({
+    where: or(eq(marketplaceContent.imageUrl, parsed.data), eq(marketplaceContent.mobileImageUrl, parsed.data)),
+    columns: { id: true },
+  });
+  if (!referenced) await deleteMarketplaceAsset(key);
+  return { success: true as const };
 }
 
 /** Archive removes a placement from customers; restore returns it safely to draft. */

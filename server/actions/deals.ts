@@ -5,8 +5,8 @@ import { deals, dealSlots, menuItems, categories, itemVariants } from "@/databas
 import { eq, and, gte, lte, or, isNull, inArray } from "drizzle-orm";
 import { revalidatePath, unstable_cache, updateTag } from "next/cache";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { deleteTenantAsset } from "@/lib/s3";
-import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
+import { isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
+import { deleteTenantAssetIfUnused } from "@/lib/storage/delete-tenant-asset-if-unused";
 import { z } from "zod";
 
 const dealSlotSchema = z.object({
@@ -343,8 +343,7 @@ export async function updateDeal(
       return updatedDeal;
     });
 
-    const obsoleteKey = imageToDelete ? getVerifiedTenantAssetKey(imageToDelete, session.restaurantId) : null;
-    if (obsoleteKey) deleteTenantAsset({ restaurantId: session.restaurantId, key: obsoleteKey }).catch(console.error);
+    if (imageToDelete) await deleteTenantAssetIfUnused(session.restaurantId, imageToDelete);
 
     revalidatePath("/admin/deals");
     updateTag(`public-deals-${session.restaurantId}`);
@@ -366,12 +365,8 @@ export async function deleteDeal(id: string) {
       where: and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId))
     });
 
-    await db.update(deals).set({ isArchived: true, isActive: false }).where(and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId)));
-    
-    if (existing?.imageUrl) {
-      const key = getVerifiedTenantAssetKey(existing.imageUrl, session.restaurantId);
-      if (key) deleteTenantAsset({ restaurantId: session.restaurantId, key }).catch(console.error);
-    }
+    await db.update(deals).set({ isArchived: true, isActive: false, imageUrl: null }).where(and(eq(deals.id, id), eq(deals.restaurantId, session.restaurantId)));
+    if (existing?.imageUrl) await deleteTenantAssetIfUnused(session.restaurantId, existing.imageUrl);
     
     revalidatePath("/admin/deals");
     updateTag(`public-deals-${session.restaurantId}`);

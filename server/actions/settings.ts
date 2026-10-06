@@ -11,8 +11,9 @@ import { getCachedStoreAvailability } from "@/lib/storefront/store-availability"
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { deleteSession } from "@/lib/auth/session";
 import { z } from "zod";
-import { deleteTenantAsset } from "@/lib/s3";
 import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
+import { deleteTenantAssetIfUnused } from "@/lib/storage/delete-tenant-asset-if-unused";
+import { deleteTenantAsset } from "@/lib/s3";
 import { isDiscoveryTag } from "@/lib/discovery/taxonomy";
 
 export async function getStoreStatus() {
@@ -290,10 +291,8 @@ export async function updateRestaurantProfile(input: unknown) {
       ...(data.bannerUrl ? [data.bannerUrl] : []),
     ]);
     const previousAssets = [...existing.menuImages, ...(existing.logoUrl ? [existing.logoUrl] : []), ...(existing.bannerUrl ? [existing.bannerUrl] : [])];
-    const removedKeys = previousAssets.filter((url) => !retainedAssets.has(url))
-      .map((url) => getVerifiedTenantAssetKey(url, session.restaurantId))
-      .filter((key): key is string => key !== null);
-    await Promise.all(removedKeys.map((key) => deleteTenantAsset({ restaurantId: session.restaurantId!, key })));
+    const removedAssets = previousAssets.filter((url) => !retainedAssets.has(url));
+    await Promise.all(removedAssets.map((url) => deleteTenantAssetIfUnused(session.restaurantId!, url)));
 
     updateTag("restaurants");
     updateTag(`restaurant-theme-${session.restaurantId}`);
@@ -317,6 +316,7 @@ export async function updateAdminProfile(data: {
 }) {
   try {
     const session = await requireRole(["admin"]);
+    if (!session.restaurantId) return { success: false, error: "Your account is not linked to a restaurant." };
     const parsed = z.object({
       name: z.string().trim().min(2).max(120),
       phone: z.string().trim().regex(/^\+?[0-9]{10,15}$/),
@@ -328,6 +328,16 @@ export async function updateAdminProfile(data: {
     // session is guaranteed to have id by BaseSession definition
     const userId = session.id;
     if (!userId) throw new Error("No user context");
+
+    const nextPicture = parsed.data.profilePictureUrl ?? null;
+    if (nextPicture) {
+      const key = getVerifiedTenantAssetKey(nextPicture, session.restaurantId);
+      if (!key?.startsWith(`tenants/${session.restaurantId}/profiles/${userId}/`)) {
+        return { success: false, error: "Profile picture must use your secure account image storage path." };
+      }
+    }
+    const [currentUser] = await db.select({ profilePictureUrl: users.profilePictureUrl }).from(users).where(eq(users.id, userId)).limit(1);
+    if (!currentUser) return { success: false, error: "Account not found." };
 
     const [existingPhone] = await db.select({ id: users.id }).from(users).where(and(
       eq(users.phone, parsed.data.phone), sql`${users.id} <> ${userId}`,
@@ -343,6 +353,13 @@ export async function updateAdminProfile(data: {
         updatedAt: new Date(),
       })
       .where(eq(users.id, userId));
+
+    if (currentUser.profilePictureUrl && currentUser.profilePictureUrl !== nextPicture) {
+      const oldKey = getVerifiedTenantAssetKey(currentUser.profilePictureUrl, session.restaurantId);
+      if (oldKey?.startsWith(`tenants/${session.restaurantId}/profiles/${userId}/`)) {
+        await deleteTenantAsset({ restaurantId: session.restaurantId, key: oldKey });
+      }
+    }
 
     revalidatePath("/", "layout");
     return { success: true };

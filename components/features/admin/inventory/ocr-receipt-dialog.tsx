@@ -3,6 +3,7 @@
 import { useState, useTransition, useRef } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { ImageRemovalConfirm } from "@/components/shared/image-removal-confirm";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -234,7 +235,7 @@ export function OcrReceiptDialog({ open, onOpenChange, inventoryItems = [] }: Oc
                     <div className="text-xs text-muted-foreground">Compressed successfully</div>
                   </div>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => setImageBase64(null)} className="rounded-none">Discard</Button>
+                <ImageRemovalConfirm label="selected invoice image" description="This clears the image from the receipt form. It has not been uploaded or saved." onConfirm={() => setImageBase64(null)} trigger={<Button variant="destructive" size="sm" className="rounded-none">Discard image</Button>} />
               </div>
             )}
           </div>

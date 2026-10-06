@@ -29,6 +29,8 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { ImageRemovalConfirm } from "@/components/shared/image-removal-confirm";
+import { discardUnattachedMenuAsset } from "@/server/actions/upload";
 
 type MenuItemDialogData = MenuItemValues & {
   id?: string;
@@ -305,15 +307,16 @@ export function MenuDialogForm({ open, onOpenChange, initialData, categories }: 
                                     onError={e => { (e.target as HTMLImageElement).style.display = "none"; }}
                                   />
                                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                    <Button 
-                                      type="button" 
-                                      variant="destructive" 
-                                      size="sm" 
-                                      onClick={() => form.setValue("imageUrl", "")}
-                                      className="gap-2 shadow-lg"
-                                    >
-                                      <Trash2 className="w-4 h-4" /> Remove Image
-                                    </Button>
+                                    <ImageRemovalConfirm
+                                      label="menu item image"
+                                      description="The image will be removed from this item when you save. The R2 file is deleted if no other record uses it."
+                                      onConfirm={() => {
+                                        const url = watchedImageUrl;
+                                        form.setValue("imageUrl", "", { shouldDirty: true });
+                                        if (url) void discardUnattachedMenuAsset({ url, purpose: "menu" }).then((result) => { if (!result.success) toast.error(result.error); }).catch((error) => toast.error(error instanceof Error ? error.message : "Could not remove the unused image."));
+                                      }}
+                                      trigger={<Button type="button" variant="destructive" size="sm" className="gap-2 shadow-lg"><Trash2 className="w-4 h-4" />Remove Image</Button>}
+                                    />
                                   </div>
                                 </div>
                               )}

@@ -25,3 +25,13 @@ export async function deleteTenantAsset(input: { restaurantId: string; key: stri
   if (!R2_BUCKET_NAME) throw new Error("R2 bucket name is missing.");
   await s3Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET_NAME, Key: key }));
 }
+
+export async function deleteMarketplaceAsset(key: string): Promise<void> {
+  // Marketplace uploads are scoped to a super-admin user directory. Only allow
+  // keys created under that namespace, never arbitrary bucket paths.
+  if (!/^marketplace\/[a-zA-Z0-9_-]{1,128}\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,240}$/.test(key)) {
+    throw new Error("Invalid marketplace asset key.");
+  }
+  if (!R2_BUCKET_NAME) throw new Error("R2 bucket name is missing.");
+  await s3Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET_NAME, Key: key }));
+}

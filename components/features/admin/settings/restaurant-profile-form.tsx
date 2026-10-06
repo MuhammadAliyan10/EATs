@@ -20,6 +20,7 @@ import { uploadImageToStorage } from "@/lib/uploads/image-upload";
 import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Wallet, Landmark, ImagePlus, X } from "lucide-react";
 import { IconBrandFacebook, IconBrandInstagram, IconBrandWhatsapp, IconBrandTiktok } from "@tabler/icons-react";
 import Image from "next/image";
+import { ImageRemovalConfirm } from "@/components/shared/image-removal-confirm";
 import { useRouter } from "next/navigation";
 import { normalizeRestaurantKeyword, restaurantProfileSchema, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
 
@@ -265,7 +266,7 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
             )}
 
             {/* Banner Edit Overlay */}
-            <div className="absolute bottom-4 right-4 z-30">
+            <div className="absolute bottom-4 right-4 z-30 flex items-center gap-2">
               <input type="file" id="banner-upload" className="hidden" accept="image/*" onChange={async (e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
@@ -274,8 +275,9 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
               }} />
               <Button type="button" variant="secondary" size="sm" className="bg-white/90 hover:bg-white text-black shadow-sm font-medium" onClick={() => document.getElementById("banner-upload")?.click()}>
                 <Camera className="w-4 h-4 mr-2" />
-                {bannerUrl ? "Edit Cover Photo" : "Add Cover Photo"}
+              {bannerUrl ? "Edit Cover Photo" : "Add Cover Photo"}
               </Button>
+              {bannerUrl ? <ImageRemovalConfirm label="cover photo" description="The cover photo will be removed when you save your profile. Its R2 file is deleted if no other record uses it." onConfirm={() => form.setValue("bannerUrl", null, { shouldDirty: true })} trigger={<Button type="button" variant="destructive" size="sm"><X className="mr-1 size-4" />Remove</Button>} /> : null}
             </div>
           </div>
 
@@ -321,6 +323,7 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
                     e.target.value = ''; // Reset input
                   }} />
                 </label>
+                {logoUrl ? <div className="absolute bottom-1 right-1 z-10"><ImageRemovalConfirm label="restaurant logo" description="The logo will be removed when you save your profile. Its R2 file is deleted if no other record uses it." onConfirm={() => form.setValue("logoUrl", null, { shouldDirty: true })} trigger={<Button type="button" variant="destructive" size="icon" className="size-7 rounded-full" aria-label="Remove restaurant logo"><X className="size-4" /></Button>} /></div> : null}
               </div>
 
               {/* Title & Headline */}
@@ -451,16 +454,14 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
                             {field.value.map((url, index) => (
                               <div key={`${url}-${index}`} className="group relative size-24 overflow-hidden rounded-md border bg-muted">
                                 <Image src={url} alt={`Restaurant menu page ${index + 1}`} fill sizes="96px" className="object-cover" />
-                                <Button
-                                  type="button"
-                                  variant="destructive"
-                                  size="icon"
-                                  aria-label={`Remove menu image ${index + 1}`}
-                                  className="absolute right-1 top-1 size-7 rounded-full opacity-100 shadow-sm sm:opacity-0 sm:group-hover:opacity-100"
-                                  onClick={() => field.onChange(field.value.filter((_, imageIndex) => imageIndex !== index))}
-                                >
-                                  <X className="size-4" />
-                                </Button>
+                                <div className="absolute right-1 top-1 opacity-100 shadow-sm sm:opacity-0 sm:group-hover:opacity-100">
+                                  <ImageRemovalConfirm
+                                    label={`menu image ${index + 1}`}
+                                    description="This menu image will be removed when you save your profile. Its R2 file is deleted if no other record uses it."
+                                    onConfirm={() => field.onChange(field.value.filter((_, imageIndex) => imageIndex !== index))}
+                                    trigger={<Button type="button" variant="destructive" size="icon" aria-label={`Remove menu image ${index + 1}`} className="size-7 rounded-full"><X className="size-4" /></Button>}
+                                  />
+                                </div>
                               </div>
                             ))}
                             {field.value.length < 3 && (

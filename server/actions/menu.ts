@@ -7,8 +7,8 @@ import { eq, ilike, and, desc, sql, inArray } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { menuItemSchema, type MenuItemValues } from "@/lib/validations/menu";
 import { requireManagerPermission } from "@/lib/auth/session";
-import { deleteTenantAsset } from "@/lib/s3";
-import { getVerifiedTenantAssetKey, isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
+import { isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
+import { deleteTenantAssetIfUnused } from "@/lib/storage/delete-tenant-asset-if-unused";
 import { z } from "zod";
 import { isDiscoveryTag, legacyItemTagsToDiscoveryTags } from "@/lib/discovery/taxonomy";
 
@@ -211,8 +211,7 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
         menuItemId: savedItemId, name: addOn.name, price: addOn.price, isAvailable: addOn.isAvailable,
       })));
     });
-    const obsoleteKey = obsoleteImageUrl ? getVerifiedTenantAssetKey(obsoleteImageUrl, session.restaurantId) : null;
-    if (obsoleteKey) deleteTenantAsset({ restaurantId: session.restaurantId, key: obsoleteKey }).catch(console.error);
+    if (obsoleteImageUrl) await deleteTenantAssetIfUnused(session.restaurantId, obsoleteImageUrl);
 
     revalidatePath("/admin/menu");
     await invalidatePublicMenu(session.restaurantId!);
@@ -262,28 +261,23 @@ export async function deleteMenuItem(itemId: string) {
       where: and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId))
     });
 
-    await db.delete(menuItems).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
-    
-    if (existing?.imageUrl) {
-      const key = getVerifiedTenantAssetKey(existing.imageUrl, session.restaurantId);
-      if (key) deleteTenantAsset({ restaurantId: session.restaurantId, key }).catch(console.error);
+    try {
+      await db.delete(menuItems).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
+    } catch {
+      await db.update(menuItems).set({ isAvailable: false, isArchived: true }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
+      revalidatePath("/admin/menu");
+      await invalidatePublicMenu(session.restaurantId);
+      return { success: true, warning: "Item is linked to existing orders and was archived instead of deleted." };
     }
+
+    if (existing?.imageUrl) await deleteTenantAssetIfUnused(session.restaurantId, existing.imageUrl);
 
     revalidatePath("/admin/menu");
     await invalidatePublicMenu(session.restaurantId!);
     return { success: true };
-  } catch {
-    try {
-      await db.update(menuItems).set({ isAvailable: false }).where(and(eq(menuItems.id, itemId), eq(menuItems.restaurantId, session.restaurantId)));
-      revalidatePath("/admin/menu");
-      await invalidatePublicMenu(session.restaurantId!);
-      return {
-        success: true,
-        warning: "Item is linked to existing orders and was archived instead of deleted.",
-      };
-    } catch {
-      return { success: false, error: "Failed to delete or archive menu item." };
-    }
+  } catch (error) {
+    console.error("Error deleting menu item or image:", error);
+    return { success: false, error: "The item was removed, but its image could not be cleaned up. Please retry or contact support." };
   }
 }
 

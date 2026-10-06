@@ -12,9 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import imageCompression from "browser-image-compression";
 import { uploadImageToStorage } from "@/lib/uploads/image-upload";
-import { Loader2, Camera, Mail, Phone, User, Shield, KeyRound } from "lucide-react";
+import { Loader2, Camera, Mail, Phone, User, Shield, KeyRound, X } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { ImageRemovalConfirm } from "@/components/shared/image-removal-confirm";
 
 const adminProfileSchema = z.object({
   name: z.string().trim().min(2, "Enter at least 2 characters").max(120),
@@ -173,6 +174,7 @@ export function AdminProfileForm({ initialData }: Props) {
                     e.target.value = ''; 
                   }} />
                 </label>
+                {profilePictureUrl ? <div className="absolute bottom-2 right-2 z-10"><ImageRemovalConfirm label="profile picture" description="The profile picture will be removed when you save. Its R2 file is deleted as part of the profile update." onConfirm={() => form.setValue("profilePictureUrl", null, { shouldDirty: true })} trigger={<Button type="button" variant="destructive" size="icon" className="size-8 rounded-full" aria-label="Remove profile picture"><X className="size-4" /></Button>} /></div> : null}
               </div>
 
               <div>

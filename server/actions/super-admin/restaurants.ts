@@ -9,6 +9,9 @@ import { revalidatePath } from "next/cache";
 import { hash } from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { restaurantFeaturesSchema, type RestaurantFeatures } from "@/lib/restaurant-features";
+import { isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
+import { deleteTenantAssetIfUnused } from "@/lib/storage/delete-tenant-asset-if-unused";
+import { getVerifiedTenantAssetKey } from "@/lib/storage/tenant-assets";
 import { businessHoursSchema } from "@/lib/store-hours";
 import { normalizeRestaurantKeywords, socialLinksSchema } from "@/lib/validations/restaurant-profile";
 import { evaluateRestaurantReadiness, loadPlatformRestaurantReadiness, type ReadinessInput } from "@/lib/super-admin/restaurant-readiness";
@@ -275,15 +278,31 @@ export async function updateRestaurantProfile(restaurantId: string, input: unkno
   const value = z.object({ name: z.string().trim().min(2).max(120), slug: z.string().trim().min(2).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), citySlug: z.string().trim().min(2).max(80), headline: z.string().trim().max(160), description: z.string().trim().max(2000), location: z.string().trim().max(300), latitude: z.coerce.number().min(-90).max(90), longitude: z.coerce.number().min(-180).max(180), contactName: z.string().trim().max(120), contactPhone: z.string().trim().max(20), phoneNumber: z.string().trim().max(20), contactEmail: z.union([z.string().trim().email().max(255), z.literal("")]), logoUrl: z.string().url().or(z.literal("")), bannerUrl: z.string().url().or(z.literal("")), discoveryKeywords: restaurantKeywordsSchema, socialLinks: socialLinksSchema }).parse(input);
   const city = await db.query.cities.findFirst({ where: and(eq(cities.slug, value.citySlug), eq(cities.isActive, true)), columns: { slug: true } });
   if (!city) throw new Error("Choose an active platform city.");
-  const current = await db.query.restaurants.findFirst({ where: eq(restaurants.id, id), columns: { isActive: true } });
+  if ([value.logoUrl, value.bannerUrl].some((url) => url && !isVerifiedTenantAssetUrl(url, id))) throw new Error("Restaurant images must use this restaurant's secure R2 storage path.");
+  const current = await db.query.restaurants.findFirst({ where: eq(restaurants.id, id), columns: { isActive: true, logoUrl: true, bannerUrl: true, menuImages: true } });
   if (!current) throw new Error("Restaurant not found.");
   if (current.isActive) {
     const readiness = await readTenantReadiness(id, { name: value.name, citySlug: value.citySlug, contactPhone: value.contactPhone || null, phoneNumber: value.phoneNumber || null, headline: value.headline || null, description: value.description || null, location: value.location || null, latitude: String(value.latitude), longitude: String(value.longitude) });
     if (!readiness.ready) throw new Error(`Keep the active tenant launch-ready: ${readiness.blockers.join(" · ")}`);
   }
   await db.transaction(async (tx) => { const [updated] = await tx.update(restaurants).set({ ...value, latitude: String(value.latitude), longitude: String(value.longitude), headline: value.headline || null, description: value.description || null, location: value.location || null, contactName: value.contactName || null, contactPhone: value.contactPhone || null, phoneNumber: value.phoneNumber || null, contactEmail: value.contactEmail || null, logoUrl: value.logoUrl || null, bannerUrl: value.bannerUrl || null, socialLinks: Object.values(value.socialLinks).some(Boolean) ? value.socialLinks : null }).where(eq(restaurants.id, id)).returning({ id: restaurants.id }); if (!updated) throw new Error("Restaurant not found."); await tx.insert(activityLog).values({ userId: null, action: "platform.tenant.profile_updated", targetType: "restaurant", targetId: id, metadata: { actorPlatformAdminId: actor.id } }); });
+  const retainedAssets = new Set([value.logoUrl, value.bannerUrl].filter(Boolean));
+  const removedAssets = [current.logoUrl, current.bannerUrl, ...current.menuImages].filter((url): url is string => typeof url === "string" && url.length > 0 && !retainedAssets.has(url));
+  await Promise.all([...new Set(removedAssets)].map((url) => deleteTenantAssetIfUnused(id, url)));
   revalidatePath("/super-admin/restaurants"); revalidatePath(`/super-admin/restaurants/${id}`); revalidatePath("/super-admin/restaurants/coverage"); return { success: true };
 }
+
+export async function discardUnattachedRestaurantAsset(restaurantId: string, input: unknown) {
+  await checkGodMode();
+  const id = tenantIdSchema.parse(restaurantId);
+  const parsed = z.string().url().safeParse(input);
+  if (!parsed.success) return { success: false as const, error: "Invalid image URL." };
+  const key = getVerifiedTenantAssetKey(parsed.data, id);
+  if (!key?.startsWith(`tenants/${id}/restaurant/`)) return { success: false as const, error: "Image does not belong to this restaurant's profile storage." };
+  await deleteTenantAssetIfUnused(id, parsed.data);
+  return { success: true as const };
+}
+
 export async function updateRestaurantCommercial(restaurantId: string, input: unknown) {
   const actor = await checkGodMode(); const id = tenantIdSchema.parse(restaurantId);
   const value = z.object({ subscriptionTier: z.enum(["starter", "pro", "enterprise"]), commissionRate: z.coerce.number().min(0).max(100), fixedFeePerOrder: z.coerce.number().int().min(0).max(100_000_000) }).parse(input);
