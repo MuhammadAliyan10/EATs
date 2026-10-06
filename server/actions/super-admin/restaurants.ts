@@ -146,8 +146,16 @@ const onboardingInput = z.object({
   latitude: z.coerce.number().min(-90).max(90).default(0), longitude: z.coerce.number().min(-180).max(180).default(0), contactName: z.string().trim().max(120).default(""), contactPhone: requiredPakistaniPhone, phoneNumber: optionalPakistaniPhone.default(""), contactEmail: z.union([z.string().trim().email().max(255), z.literal("")]).default(""), logoUrl: z.string().url().or(z.literal("")).default(""), bannerUrl: z.string().url().or(z.literal("")).default(""), discoveryKeywords: restaurantKeywordsSchema.default([]),
   subscriptionTier: z.enum(["starter", "pro", "enterprise"]), commissionRate: z.coerce.number().min(0).max(100), fixedFeePerOrder: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryFee: z.coerce.number().int().min(0).max(100_000_000), extraFeePerKm: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryDistanceKm: z.coerce.number().min(0).max(500), maxDeliveryRadiusKm: z.coerce.number().min(0).max(500),
   features: restaurantFeaturesSchema, businessHours: businessHoursSchema, paymentOptions: z.object({ cashOnDelivery: z.boolean(), jazzCash: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80) }), easyPaisa: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80) }), bankTransfer: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80), bankName: z.string().max(120), iban: z.string().max(80) }) }),
-  adminName: z.string().trim().min(2).max(120), adminEmail: z.string().trim().email().max(255), adminPhone: requiredPakistaniPhone, adminPassword: z.string().min(12).max(200),
+  adminName: z.string().trim().min(2).max(120), adminEmail: z.string().trim().email().max(255).transform((email) => email.toLowerCase()), adminPhone: requiredPakistaniPhone, adminPassword: z.string().min(12).max(200),
 });
+
+export async function isManagedRestaurantAdminEmailAvailable(email: string) {
+  await checkGodMode();
+  const parsedEmail = z.string().trim().email().max(255).parse(email).toLowerCase();
+  const [existing] = await db.select({ id: users.id }).from(users)
+    .where(sql`lower(${users.email}) = ${parsedEmail}`).limit(1);
+  return !existing;
+}
 
 export async function createManagedRestaurant(input: z.input<typeof onboardingInput>) {
   const actor = await checkGodMode();
@@ -162,16 +170,14 @@ export async function createManagedRestaurant(input: z.input<typeof onboardingIn
   const createReadiness = getRestaurantReadiness({ name: parsed.name, citySlug: parsed.citySlug, contactPhone: parsed.contactPhone || null, phoneNumber: parsed.phoneNumber || null, headline: parsed.headline || null, description: parsed.description || null, location: parsed.location || null, latitude: String(parsed.latitude), longitude: String(parsed.longitude), maxDeliveryRadiusKm: String(parsed.maxDeliveryRadiusKm), features: parsed.features, paymentOptions: parsed.paymentOptions, hasTable: false, hasMenuItem: false });
   if (parsed.isActive && !createReadiness.ready) throw new Error(`Cannot launch yet: ${createReadiness.blockers.join(" · ")}`);
   const passwordHash = await hash(parsed.adminPassword, 12);
-  const [duplicateSlug, duplicatePhone, duplicateEmail] = await Promise.all([
-    db.query.restaurants.findFirst({ where: eq(restaurants.slug, parsed.slug), columns: { id: true } }),
-    db.query.users.findFirst({ where: eq(users.phone, parsed.adminPhone), columns: { id: true } }),
-    db.query.users.findFirst({ where: eq(users.email, parsed.adminEmail), columns: { id: true } }),
-  ]);
-  const reservedRestaurantId = await db.query.restaurants.findFirst({ where: eq(restaurants.id, restaurantId), columns: { id: true } });
-  if (reservedRestaurantId) throw new Error("This restaurant setup has expired. Reload the form and try again.");
-  if (duplicateSlug) throw new Error("This restaurant URL slug is already in use.");
-  if (duplicatePhone) throw new Error("This phone number is already linked to an Eats account.");
-  if (duplicateEmail) throw new Error("This email is already linked to an Eats account.");
+  const [duplicates] = await db.select({
+    slug: sql<boolean>`exists (select 1 from ${restaurants} where ${restaurants.slug} = ${parsed.slug})`,
+    phone: sql<boolean>`exists (select 1 from ${users} where ${users.phone} = ${parsed.adminPhone})`,
+    email: sql<boolean>`exists (select 1 from ${users} where lower(${users.email}) = ${parsed.adminEmail})`,
+  }).from(cities).where(eq(cities.slug, parsed.citySlug)).limit(1);
+  if (duplicates?.slug) throw new Error("This restaurant URL slug is already in use.");
+  if (duplicates?.phone) throw new Error("This phone number is already linked to an Eats account.");
+  if (duplicates?.email) throw new Error("This email is already linked to an Eats account.");
   const result = await db.transaction(async (tx) => {
     const [city] = await tx.select({ slug: cities.slug, isActive: cities.isActive }).from(cities).where(eq(cities.slug, parsed.citySlug)).for("share").limit(1);
     if (!city?.isActive) throw new Error("Choose an active city before creating a restaurant.");
@@ -233,19 +239,30 @@ export async function getRestaurantReadinessForFeatures(restaurantId: string, fe
 export async function setRestaurantAdminStatus(userId: string, isActive: boolean) {
   const actor = await checkGodMode();
   const input = z.object({ userId: z.string().uuid(), isActive: z.boolean() }).parse({ userId, isActive });
-  if (!input.isActive) {
-    const current = await db.query.users.findFirst({ where: and(eq(users.id, input.userId), eq(users.role, "admin")), columns: { restaurantId: true } });
-    if (!current) throw new Error("Restaurant admin not found.");
-    const tenant = await db.query.restaurants.findFirst({ where: eq(restaurants.id, current.restaurantId), columns: { isActive: true } });
-    if (tenant?.isActive) {
-      const [activeCount] = await db.select({ total: count() }).from(users).where(and(eq(users.restaurantId, current.restaurantId), eq(users.role, "admin"), eq(users.isActive, true)));
-      if (Number(activeCount?.total ?? 0) <= 1) throw new Error("An active restaurant must keep at least one enabled admin account.");
-    }
-  }
   const admin = await db.transaction(async (tx) => {
-    const [updated] = await tx.update(users).set({ isActive: input.isActive, sessionVersion: sql`${users.sessionVersion} + 1` }).where(and(eq(users.id, input.userId), eq(users.role, "admin"))).returning({ id: users.id, restaurantId: users.restaurantId });
+    const [current] = await tx.select({ id: users.id, restaurantId: users.restaurantId, isActive: users.isActive })
+      .from(users).where(and(eq(users.id, input.userId), eq(users.role, "admin"))).limit(1);
+    if (!current) throw new Error("Restaurant admin not found.");
+
+    // All toggles for a tenant serialize on its restaurant row. The invariant
+    // is then checked against fresh admin rows in the same transaction.
+    const [tenant] = await tx.select({ id: restaurants.id, isActive: restaurants.isActive })
+      .from(restaurants).where(eq(restaurants.id, current.restaurantId)).limit(1).for("update");
+    if (!tenant) throw new Error("Restaurant not found.");
+    const admins = await tx.select({ id: users.id, isActive: users.isActive })
+      .from(users).where(and(eq(users.restaurantId, tenant.id), eq(users.role, "admin"))).for("update");
+    const target = admins.find((row) => row.id === current.id);
+    if (!target) throw new Error("Restaurant admin not found.");
+    if (target.isActive === input.isActive) throw new Error(`This restaurant admin is already ${input.isActive ? "enabled" : "disabled"}. Refresh and try again.`);
+    if (!input.isActive && tenant.isActive && admins.filter((row) => row.isActive).length <= 1) {
+      throw new Error("An active restaurant must keep at least one enabled admin account.");
+    }
+
+    const [updated] = await tx.update(users).set({ isActive: input.isActive, sessionVersion: sql`${users.sessionVersion} + 1` })
+      .where(and(eq(users.id, input.userId), eq(users.restaurantId, tenant.id), eq(users.role, "admin"), eq(users.isActive, target.isActive === true)))
+      .returning({ id: users.id, restaurantId: users.restaurantId });
     if (!updated) throw new Error("Restaurant admin not found.");
-    await tx.insert(activityLog).values({ userId: null, action: input.isActive ? "platform.tenant_admin.activated" : "platform.tenant_admin.deactivated", targetType: "user", targetId: updated.id, metadata: { actorPlatformAdminId: actor.id, restaurantId: updated.restaurantId } });
+    await tx.insert(activityLog).values({ userId: null, action: input.isActive ? "platform.tenant_admin.activated" : "platform.tenant_admin.deactivated", targetType: "user", targetId: updated.id, metadata: { actorPlatformAdminId: actor.id, restaurantId: updated.restaurantId, previousIsActive: target.isActive, newIsActive: input.isActive } });
     return updated;
   });
   revalidatePath(`/super-admin/restaurants/${admin.restaurantId}`);

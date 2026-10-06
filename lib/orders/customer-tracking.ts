@@ -54,8 +54,10 @@ export function getCustomerTimeline(
   return {
     steps: steps.map((step, index) => ({
       ...step,
-      complete: index < currentIndex,
-      current: index === currentIndex,
+      // A delivered order has completed every milestone, including the final
+      // step. Keep the active-state styling for non-terminal progress only.
+      complete: status === "delivered" || index < currentIndex,
+      current: status !== "delivered" && index === currentIndex,
       completedAt: [...history].reverse().find((entry) => entry.toStatus === step.key)?.createdAt,
     })),
     terminal: status === "delivered" || status === "rejected" || status === "cancelled",

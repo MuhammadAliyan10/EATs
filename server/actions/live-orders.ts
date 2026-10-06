@@ -8,7 +8,7 @@ import { unstable_noStore as noStore } from "next/cache";
 import { requireAdmin, requireKitchen, requireManagerPermission } from "@/lib/auth/session";
 import { writeActivityLog } from "@/server/services/activity";
 import { z } from "zod";
-import { canKitchenTransition, canTransitionForFulfillment, type OrderFulfillment, type OrderStatus } from "@/lib/orders/fsm";
+import { canKitchenTransition, canRemoveOrderItem, canTransitionForFulfillment, type OrderFulfillment, type OrderStatus } from "@/lib/orders/fsm";
 import { normalizePakistaniPhone } from "@/lib/phone";
 import { isValidPakistaniMobile } from "@/lib/phone-validation";
 import { hasPermission } from "@/lib/auth/rbac";
@@ -1101,13 +1101,6 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
     if (["delivered", "cancelled", "rejected"].includes(existingOrder.status)) throw new Error("Completed or cancelled orders cannot be edited.");
     if (existingOrder.orderType !== "delivery" && validated.deliveryFee !== undefined && validated.deliveryFee !== 0) throw new Error("Only delivery orders can have a delivery fee.");
 
-    // STRICT EDIT LOCK — managers cannot remove items from late-stage orders
-    if (session.role === "manager" && ["preparing", "ready_for_pickup", "out_for_delivery", "delivered"].includes(existingOrder.status)) {
-      if (validated.removeItemIds && validated.removeItemIds.length > 0) {
-        throw new Error("UNAUTHORIZED: Managers cannot remove items from orders that are already preparing or dispatched. You may only add new items.");
-      }
-    }
-    
     // ── Resolve items being REMOVED ───────────────────────────────────────────
     let removedSubtotal = 0;
     const itemsToRemove: string[] = validated.removeItemIds ?? [];
@@ -1263,14 +1256,17 @@ export async function addItemsToExistingOrder(data: z.infer<typeof addItemsSchem
       }
       if (["delivered", "cancelled", "rejected"].includes(lockedRows[0].status)) throw new Error("Completed or cancelled orders cannot be edited.");
       if (["paid", "collected_by_rider", "refunded"].includes(lockedRows[0].paymentStatus)) throw new Error("Settled orders are financially locked. Record a separate adjustment before changing their value.");
+      if (itemsToRemove.length > 0 && lockedRows[0].status !== "pending") {
+        throw new Error("This item has already been sent to the kitchen and can no longer be removed.");
+      }
 
       // ── Delete removed items ─────────────────────────────────────────────
       if (itemsToRemove.length > 0) {
         const lockedItems = await tx.select({ id: orderItems.id, status: orderItems.status }).from(orderItems)
           .where(and(eq(orderItems.orderId, validated.orderId), inArray(orderItems.id, itemsToRemove))).for("update");
         if (lockedItems.length !== new Set(itemsToRemove).size) throw new Error("One or more selected items do not belong to this order.");
-        if (lockedItems.some((item) => item.status !== "pending")) {
-          throw new Error("Items already being prepared cannot be removed. Record a void/correction so the kitchen is notified.");
+        if (lockedItems.some((item) => !canRemoveOrderItem(lockedRows[0].status, item.status))) {
+          throw new Error("This item has already been sent to the kitchen and can no longer be removed.");
         }
         await tx.delete(orderItems)
           .where(and(
@@ -1400,31 +1396,35 @@ export async function removeOrderItem(orderId: string, currentVersion: number, i
   const session = await requireManagerPermission("orders", "update");
   if (!session.restaurantId) throw new Error("No restaurant context");
   const parsedReason = z.string().trim().min(1).max(255).safeParse(reason);
-  if (!parsedReason.success || typeof isWaste !== "boolean") return { success: false, error: "A valid void reason is required." };
+  if (!parsedReason.success || typeof isWaste !== "boolean" || !Number.isInteger(currentVersion) || currentVersion < 1) {
+    return { success: false, error: "A valid void reason is required." };
+  }
   try {
-    const existingOrderArr = await db.select().from(orders).where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!))).limit(1);
-    if (existingOrderArr.length === 0) throw new Error("Order not found");
-    const order = existingOrderArr[0];
-    if (["paid", "collected_by_rider", "refunded"].includes(order.paymentStatus)) throw new Error("Settled orders are financially locked. Record a separate adjustment before changing their value.");
-
-    // STRICT EDIT LOCK
-    if (session.role === "manager" && ["preparing", "ready_for_pickup", "out_for_delivery", "delivered"].includes(order.status)) {
-      throw new Error("UNAUTHORIZED: Managers cannot remove items from orders that are already preparing or dispatched.");
-    }
-
-    const existingItemArr = await db.select().from(orderItems).where(eq(orderItems.id, itemId)).limit(1);
-    if (existingItemArr.length === 0) throw new Error("Item not found");
-    const item = existingItemArr[0];
-
-    if (item.orderId !== orderId) throw new Error("Item does not belong to this order");
-
     await db.transaction(async (tx) => {
-      // Delete the item
-      await tx.delete(orderItems).where(eq(orderItems.id, itemId));
-      
+      const [order] = await tx.select().from(orders)
+        .where(and(eq(orders.id, orderId), eq(orders.restaurantId, session.restaurantId!)))
+        .limit(1).for("update");
+      if (!order) throw new Error("Order not found");
+      if (order.orderVersion !== currentVersion) {
+        throw new Error("CONCURRENCY_CONFLICT: This order was modified by another user. Please refresh.");
+      }
+      if (["paid", "collected_by_rider", "refunded"].includes(order.paymentStatus)) {
+        throw new Error("Settled orders are financially locked. Record a separate adjustment before changing their value.");
+      }
+
+      const [item] = await tx.select().from(orderItems).where(and(
+        eq(orderItems.id, itemId), eq(orderItems.orderId, orderId),
+      )).limit(1).for("update");
+      if (!item) throw new Error("Item not found");
+      if (!canRemoveOrderItem(order.status, item.status)) {
+        throw new Error("This item has already been sent to the kitchen and can no longer be removed.");
+      }
+
       // Recalculate order totals
       const newSubtotal = Math.max(0, order.subtotal - item.subtotal);
       const newTotalAmount = Math.max(0, newSubtotal + (order.deliveryFee ?? 0) - (order.discountAmount ?? 0));
+
+      await tx.delete(orderItems).where(and(eq(orderItems.id, itemId), eq(orderItems.orderId, orderId)));
 
       const result = await tx.update(orders)
         .set({ 

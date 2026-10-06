@@ -175,28 +175,29 @@ export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
   const normalizedOrderType = order.orderType.toLowerCase().replaceAll("_", "-");
   const isDineIn = normalizedOrderType === "dine-in";
   const orderTypeLabel = normalizedOrderType === "pickup" ? "PICKUP" : "DELIVERY";
+  const tableNumber = order.tableNumber?.trim().replace(/^table(?=$|[\s#-])[\s#-]*/i, "").trim() || "N/A";
   const serviceLabel = isDineIn
-    ? `<span class="kot-table-label">TABLE</span><strong class="kot-table-number">${escapeHtml(order.tableNumber || "N/A")}</strong>`
+    ? `<span class="kot-table-label">TABLE</span><strong class="kot-table-number">${escapeHtml(tableNumber)}</strong>`
     : `<strong>${orderTypeLabel}</strong>`;
   const time = order.createdAt ? format(new Date(order.createdAt), "hh:mm a") : "";
 
   const html = `<!doctype html><html><head><meta charset="utf-8"/><meta name="color-scheme" content="light"/><title>KOT ${escapeHtml(order.id)}</title>
     <style>
-      @page { size: 58mm auto; margin: 0; }
+      @page { size: 80mm 297mm; margin: 0; }
       *, *::before, *::after { box-sizing: border-box; }
-      html, body { width: 58mm; min-height: 0; margin: 0; padding: 0; background: #fff; color: #000; }
-      body { font: 12px/1.2 Arial, Helvetica, sans-serif; }
-      .kot { width: 58mm; padding: 4mm; }
-      .kot-id { margin-bottom: 3mm; text-align: center; font-size: 17px; line-height: 1.1; font-weight: 900; overflow-wrap: anywhere; }
+      html, body { width: 80mm; min-height: 0; margin: 0; padding: 0; background: #fff; color: #000; }
+      body { font: 12px/1.3 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .kot { width: 80mm; padding: 4mm; }
+      .kot-id { margin-bottom: 3mm; padding-bottom: 2mm; border-bottom: 1px dashed #777; text-align: center; font-size: 16px; line-height: 1.1; font-weight: 900; overflow-wrap: anywhere; }
       .kot-context { display: flex; align-items: baseline; justify-content: center; gap: 2mm; margin-bottom: 2mm; text-align: center; font-size: 12px; line-height: 1.1; font-weight: 800; }
       .kot-table-label { font-size: 10px; letter-spacing: .08em; }
       .kot-table-number { font-size: 15px; }
       .kot-items { padding-top: 1mm; }
-      .kot-item { display: grid; grid-template-columns: 11mm minmax(0, 1fr); align-items: start; gap: 1.5mm; padding: 2mm 0; break-inside: avoid; }
-      .kot-item + .kot-item { margin-top: 1mm; }
-      .kot-quantity { font-size: 21px; line-height: 1; font-weight: 900; }
-      .kot-item-name { min-width: 0; font-size: 14px; line-height: 1.15; font-weight: 700; overflow-wrap: anywhere; }
-      .kot-time { display: block; margin-top: 3mm; text-align: right; font-size: 9px; line-height: 1; color: #333; }
+      .kot-item { display: grid; grid-template-columns: 12mm minmax(0, 1fr); align-items: start; gap: 2mm; padding: 2mm 0; break-inside: avoid; }
+      .kot-item + .kot-item { border-top: 1px dashed #aaa; }
+      .kot-quantity { font-size: 22px; line-height: 1; font-weight: 900; }
+      .kot-item-name { min-width: 0; font-size: 15px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+      .kot-time { display: block; margin-top: 3mm; padding-top: 2mm; border-top: 1px dashed #777; text-align: right; font-size: 10px; line-height: 1; color: #333; }
     </style></head><body><main class="kot">
       <div class="kot-id">#${escapeHtml(order.id.toUpperCase())}</div>
       <div class="kot-context">${serviceLabel}</div>
@@ -205,14 +206,33 @@ export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
     </main></body></html>`;
 
   const iframe = document.createElement("iframe");
-  iframe.style.display = "none";
+  iframe.title = `Kitchen token ${order.id}`;
+  iframe.style.position = "fixed";
+  iframe.style.left = "-10000px";
+  iframe.style.width = "80mm";
+  iframe.style.height = "100vh";
+  iframe.style.border = "0";
   document.body.appendChild(iframe);
-  iframe.contentWindow?.document.open();
-  iframe.contentWindow?.document.write(html);
-  iframe.contentWindow?.document.close();
-  iframe.contentWindow?.focus();
-  setTimeout(() => {
-    iframe.contentWindow?.print();
-    setTimeout(() => document.body.removeChild(iframe), 500);
+  const printDocument = iframe.contentWindow?.document;
+  if (!printDocument) {
+    iframe.remove();
+    toast.error("Could not prepare the kitchen token for printing.");
+    return;
+  }
+  printDocument.open();
+  printDocument.write(html);
+  printDocument.close();
+
+  const printWindow = iframe.contentWindow;
+  if (!printWindow) {
+    iframe.remove();
+    toast.error("Could not prepare the kitchen token for printing.");
+    return;
+  }
+  printWindow.addEventListener("afterprint", () => iframe.remove(), { once: true });
+  window.setTimeout(() => {
+    printWindow.focus();
+    printWindow.print();
+    window.setTimeout(() => iframe.remove(), 60_000);
   }, 250);
 }

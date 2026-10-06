@@ -12,6 +12,20 @@ export type OrderStatus =
 export type OrderFulfillment = "delivery" | "pickup" | "dine_in";
 export type OrderSource = "website" | "whatsapp" | "qr" | "admin" | "system";
 
+/** Orders that keep a dine-in table occupied until the session is explicitly closed. */
+export const ACTIVE_DINE_IN_ORDER_STATUSES = [
+  "pending",
+  "approved",
+  "preparing",
+  "ready_for_pickup",
+  "delayed",
+] as const satisfies readonly OrderStatus[];
+
+/** Ordinary line deletion is only safe before an order enters the Kitchen queue. */
+export function canRemoveOrderItem(status: OrderStatus, itemStatus: string): boolean {
+  return status === "pending" && itemStatus === "pending";
+}
+
 const forwardTransitions: Record<OrderStatus, readonly OrderStatus[]> = {
   pending: ["approved", "rejected", "cancelled"],
   approved: ["preparing", "cancelled"],

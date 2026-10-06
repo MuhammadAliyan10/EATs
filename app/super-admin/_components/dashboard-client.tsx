@@ -109,7 +109,7 @@ export function DashboardClient({ initialData }: { initialData: SuperAdminOvervi
       <section aria-label="Platform key metrics" className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-3 xl:grid-cols-5">
         <KpiCard title="Active restaurants" value={String(kpis.activeRestaurants)} context={`${kpis.totalRestaurants} total restaurants`} icon={Store} accent="border-l-emerald-500" href="/super-admin/restaurants" />
         <KpiCard title="Orders today" value={String(kpis.ordersToday)} context={`${kpis.ordersYesterday} yesterday · PKT`} icon={ShoppingBag} accent="border-l-orange-500" href="/super-admin/orders" />
-        <KpiCard title="Platform revenue" value={formatCurrency(kpis.platformRevenue30d)} context="Earned in the last 30 days" icon={CircleDollarSign} accent="border-l-emerald-600" href="/super-admin/finance" />
+        <KpiCard title="Subscription revenue" value={formatCurrency(kpis.platformRevenue30d)} context="Earned in the last 30 days" icon={CircleDollarSign} accent="border-l-emerald-600" href="/super-admin/finance" />
         <KpiCard title="Active cities" value={String(kpis.activeCities)} context="Cities with active restaurants" icon={MapPin} accent="border-l-sky-500" href="/super-admin/restaurants/cities" />
         <KpiCard title="Launch issues" value={String(kpis.launchIssues)} context="Active restaurants needing setup" icon={AlertTriangle} accent="border-l-amber-500" href="/super-admin/restaurants/launch-readiness" />
       </section>
@@ -117,7 +117,7 @@ export function DashboardClient({ initialData }: { initialData: SuperAdminOvervi
       <section className="grid min-w-0 gap-4 lg:grid-cols-5">
         <Card className="min-w-0 lg:col-span-3">
           <CardHeader className="pb-1">
-            <CardTitle className="text-base">Orders &amp; platform revenue</CardTitle>
+            <CardTitle className="text-base">Orders &amp; subscription revenue</CardTitle>
             <CardDescription>Daily activity for the last 14 days · Pakistan time</CardDescription>
           </CardHeader>
           <CardContent className="min-w-0 px-2 pb-4 sm:px-5">
@@ -207,14 +207,14 @@ export function DashboardClient({ initialData }: { initialData: SuperAdminOvervi
 
         <Card className="min-w-0">
           <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
-            <div><CardTitle className="text-base">Active cities</CardTitle><CardDescription>Top cities by active restaurants · today&apos;s orders and 30-day platform revenue</CardDescription></div>
+            <div><CardTitle className="text-base">Active cities</CardTitle><CardDescription>Top cities by active restaurants · today&apos;s orders and 30-day subscription revenue</CardDescription></div>
             <Button variant="ghost" size="sm" asChild><Link href="/super-admin/restaurants/cities">Cities <ArrowRight className="ml-1 size-4" /></Link></Button>
           </CardHeader>
           <CardContent className="p-0">
             {cities.length > 0 ? <ul className="divide-y">
               {cities.map((city) => <li key={city.citySlug} className="flex items-center justify-between gap-3 px-4 py-3">
                 <div className="flex min-w-0 items-center gap-2"><MapPin className="size-4 shrink-0 text-sky-600" /><span className="truncate text-sm font-medium">{cityLabel(city.citySlug)}</span></div>
-                <div className="shrink-0 text-right"><p className="text-xs font-medium tabular-nums">{city.activeRestaurants} restaurants · {city.ordersToday} orders today</p><p className="mt-1 text-[10px] text-muted-foreground">{formatCurrency(city.platformRevenue30d)} platform revenue · 30d</p></div>
+                <div className="shrink-0 text-right"><p className="text-xs font-medium tabular-nums">{city.activeRestaurants} restaurants · {city.ordersToday} orders today</p><p className="mt-1 text-[10px] text-muted-foreground">{formatCurrency(city.platformRevenue30d)} subscription revenue · 30d</p></div>
               </li>)}
             </ul> : <div className="px-4 py-8 text-center text-sm text-muted-foreground">No active city coverage yet.</div>}
           </CardContent>

@@ -88,7 +88,7 @@ export default async function FinancePage({
   const { data } = result;
 
   return (
-    <div className="space-y-8 print:space-y-4">
+    <div className="finance-dashboard-page space-y-8 print:space-y-0">
       {/* Header — hidden on print */}
       <div className="flex items-start justify-between gap-4 flex-wrap print:hidden">
         <PageHeader
@@ -97,13 +97,6 @@ export default async function FinancePage({
           className="mb-0"
         />
         <FinanceDateFilter key={`${from ?? ""}:${to ?? ""}`} from={from} to={to} />
-      </div>
-
-      {/* Print-only header */}
-      <div className="hidden print:block mb-6">
-        <h1 className="text-2xl font-black">Financial Report</h1>
-        {from && to && <p className="text-sm text-gray-600">{from} — {to}</p>}
-        <p className="text-xs text-gray-500 mt-1">Generated: {new Date().toLocaleString()}</p>
       </div>
 
       <Tabs defaultValue="summary" className="space-y-5 print:hidden">

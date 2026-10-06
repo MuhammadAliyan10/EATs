@@ -45,13 +45,15 @@ test("public tenant, indexing, sitemap, and global headers retain their policies
   assert.match(nextConfig, /Permissions-Policy/);
 });
 
-test("rate limiter uses only bounded Upstash REST state and contains no database dependency", async () => {
+test("rate limiter keeps Upstash shared in production and bounds its development-only fallback", async () => {
   const limiter = await source("lib/auth/rate-limit.ts");
   assert.match(limiter, /UPSTASH_REDIS_REST_URL/);
   assert.match(limiter, /UPSTASH_REDIS_REST_TOKEN/);
   assert.match(limiter, /PEXPIRE/);
   assert.match(limiter, /PTTL/);
   assert.match(limiter, /RateLimitUnavailableError/);
+  assert.match(limiter, /process\.env\.NODE_ENV !== "development"/);
+  assert.match(limiter, /maxDevelopmentWindows/);
   assert.doesNotMatch(limiter, /from ["']@\/database|from ["']drizzle-orm/);
-  assert.doesNotMatch(limiter, /Map<.*count|setTimeout\(/);
+  assert.doesNotMatch(limiter, /setTimeout\(/);
 });

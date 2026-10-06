@@ -2,7 +2,7 @@
 
 import { db } from "@/database/db";
 import { tenantSettings, restaurants, users, activityLog, restaurantDiscoveryTags } from "@/database/schema";
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import { businessHoursSchema, type BusinessHours } from "@/lib/store-hours";
@@ -159,79 +159,6 @@ export async function getBusinessHours(): Promise<BusinessHours> {
     days: { sun: { ...closedDay }, mon: { ...closedDay }, tue: { ...closedDay }, wed: { ...closedDay }, thu: { ...closedDay }, fri: { ...closedDay }, sat: { ...closedDay } },
     closedDates: [],
   };
-}
-
-export async function getAllSettings() {
-  try {
-    const session = await requireRole(["admin"]);
-    if (!session.restaurantId) throw new Error("No restaurant context");
-    const settings = await db.query.tenantSettings.findMany({ where: eq(tenantSettings.restaurantId, session.restaurantId) });
-    const settingsMap = settings.reduce((acc, curr) => {
-      acc[curr.key] = curr.value;
-      return acc;
-    }, {} as Record<string, string>);
-    return { success: true, data: settingsMap };
-  } catch (error) {
-    console.error("Failed to get all settings:", error);
-    return { success: false, error: "Failed to load settings." };
-  }
-}
-
-const editableSettings = ["store_name", "store_address", "contact_phone", "tax_rate", "delivery_fee", "currency_symbol", "receipt_footer"] as const;
-const editableSettingsSchema = z.object({
-  store_name: z.string().trim().min(1).max(160),
-  store_address: z.string().trim().max(500),
-  contact_phone: z.string().trim().max(30),
-  tax_rate: z.string().trim().regex(/^\d{1,3}(?:\.\d{1,2})?$/).refine((value) => Number(value) <= 100, "Tax rate must be 0–100%"),
-  delivery_fee: z.string().trim().regex(/^\d{1,8}(?:\.\d{1,2})?$/),
-  currency_symbol: z.string().trim().min(1).max(8),
-  receipt_footer: z.string().trim().max(300),
-});
-
-export async function bulkUpdateSettings(input: unknown) {
-  const session = await requireRole(["admin"]);
-  if (!session.restaurantId) return { success: false, error: "Unauthorized" };
-  const parsed = editableSettingsSchema.safeParse(input);
-  if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid settings payload." };
-  const entries = editableSettings.map((key) => [key, parsed.data[key]] as const);
-  try {
-    await db.transaction(async (tx) => {
-      await lockStorefrontSettings(tx, session.restaurantId!);
-      const existingRows = await tx.select({ key: tenantSettings.key, value: tenantSettings.value })
-        .from(tenantSettings)
-        .where(and(eq(tenantSettings.restaurantId, session.restaurantId!), inArray(tenantSettings.key, [...editableSettings])));
-      const existingValues = new Map(existingRows.map((row) => [row.key, row.value]));
-      const changedFields = entries.filter(([key, value]) => existingValues.get(key) !== value).map(([key]) => key);
-      for (const [key, value] of entries) {
-        await tx.insert(tenantSettings).values({
-          restaurantId: session.restaurantId!,
-          key,
-          value,
-          updatedAt: new Date(),
-        }).onConflictDoUpdate({
-          target: [tenantSettings.restaurantId, tenantSettings.key],
-          set: { value, updatedAt: new Date() },
-        });
-      }
-      if (changedFields.length > 0) {
-        await tx.insert(activityLog).values({
-          userId: session.id,
-          restaurantId: session.restaurantId,
-          action: "store.settings_updated",
-          targetType: "restaurant",
-          targetId: session.restaurantId!,
-          metadata: { changedFields },
-        });
-      }
-    });
-    revalidatePath("/", "layout");
-    revalidatePath("/admin/settings");
-    
-    return { success: true };
-  } catch (error) {
-    console.error("Failed to bulk update settings:", error);
-    return { success: false, error: "Failed to update settings." };
-  }
 }
 
 export async function updateRestaurantProfile(input: unknown) {

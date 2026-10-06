@@ -20,17 +20,17 @@ export function RevenueChart({ data }: RevenueChartProps) {
   }));
 
   return (
-    <Card className="h-full overflow-hidden border-0 shadow-sm ring-1 ring-border/70">
+    <Card className="flex h-full flex-col overflow-hidden border-0 shadow-sm ring-1 ring-border/70">
       <CardHeader className="pb-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div><CardTitle>Order value this week</CardTitle><CardDescription>Daily order totals for the last 7 days, excluding cancelled and rejected orders.</CardDescription></div>
           <div className="rounded-xl bg-indigo-50 px-3 py-2 text-right dark:bg-indigo-950/40"><p className="text-xs text-muted-foreground">7-day order value</p><p className="font-bold text-indigo-700 dark:text-indigo-300">{formatCurrency(total)}</p></div>
         </div>
       </CardHeader>
-      <CardContent className="pt-2">
-        {totalOrders === 0 ? <div className="flex h-[280px] items-center justify-center text-sm text-muted-foreground">No orders this week yet. They will show here as orders arrive.</div> : (
-          <div className="h-[280px] w-full">
-            <AreaChart data={chartData} xDataKey="chartDate" aspectRatio="4 / 1" margin={{ top: 24, right: 34, bottom: 34, left: 54 }}>
+      <CardContent className="flex min-h-0 flex-1 flex-col pt-2">
+        {totalOrders === 0 ? <div className="flex min-h-[280px] flex-1 items-center justify-center text-sm text-muted-foreground">No orders this week yet. They will show here as orders arrive.</div> : (
+          <div className="min-h-[280px] w-full flex-1">
+            <AreaChart data={chartData} xDataKey="chartDate" aspectRatio="auto" style={{ height: "100%", aspectRatio: "auto" }} margin={{ top: 24, right: 34, bottom: 34, left: 54 }}>
               <Grid horizontal />
               <Area dataKey="revenue" curve={curveMonotoneX} fill="var(--chart-line-primary)" fillOpacity={0.3} stroke="var(--chart-line-primary)" strokeWidth={2} />
               <YAxis numTicks={4} formatValue={(value) => formatCurrency(Math.round(value))} />

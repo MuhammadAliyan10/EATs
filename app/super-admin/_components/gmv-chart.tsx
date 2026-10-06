@@ -14,7 +14,7 @@ export function GmvChart({ data }: { data: Point[] }) {
   }));
 
   if (!hasData) {
-    return <div className="flex h-[320px] items-center justify-center rounded-md bg-muted/20 text-sm text-muted-foreground">No orders or platform revenue in the last 14 days.</div>;
+    return <div className="flex h-[320px] items-center justify-center rounded-md bg-muted/20 text-sm text-muted-foreground">No orders or subscription revenue in the last 14 days.</div>;
   }
 
   return (
@@ -29,13 +29,13 @@ export function GmvChart({ data }: { data: Point[] }) {
           <XAxis numTicks={7} />
           <ChartTooltip showCrosshair={false} rows={(point) => [
             { color: "var(--chart-line-secondary)", label: "Orders", value: Number(point.orders ?? 0) },
-            { color: "var(--chart-line-primary)", label: "Platform revenue", value: formatCurrency(Number(point.platformRevenue ?? 0)) },
+            { color: "var(--chart-line-primary)", label: "Subscription revenue", value: formatCurrency(Number(point.platformRevenue ?? 0)) },
           ]} />
         </AreaChart>
       </div>
       <div className="flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-2"><span className="size-2.5 rounded-sm bg-[var(--chart-line-secondary)]" />Orders</span>
-        <span className="inline-flex items-center gap-2"><span className="size-2.5 rounded-sm bg-[var(--chart-line-primary)]" />Platform revenue</span>
+        <span className="inline-flex items-center gap-2"><span className="size-2.5 rounded-sm bg-[var(--chart-line-primary)]" />Subscription revenue</span>
       </div>
     </div>
   );

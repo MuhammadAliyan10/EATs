@@ -9,6 +9,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import { createTableQrToken } from "@/lib/storefront/table-qr-token";
+import { ACTIVE_DINE_IN_ORDER_STATUSES } from "@/lib/orders/fsm";
 
 export type TableStatus = {
   id: string;
@@ -33,7 +34,7 @@ const tableInputSchema = z.object({
 
 const tableCategorySchema = z.string().trim().min(1).max(40);
 
-const activeDineInStatuses = ["pending", "approved", "preparing", "ready_for_pickup", "delayed"] as const;
+const activeDineInStatuses = ACTIVE_DINE_IN_ORDER_STATUSES;
 
 async function requireRestaurantAdmin() {
   const session = await requireAdmin();
@@ -384,7 +385,7 @@ export async function getTablesWithStatus(): Promise<{ success: boolean; data?: 
       categoryId: restaurantTables.categoryId,
       categoryName: restaurantTableCategories.name,
       activeSessionId: restaurantTableSessions.id,
-      activeOrderCount: sql<number>`count(distinct ${orders.id}) filter (where ${orders.status} in ('pending','approved','preparing','ready_for_pickup','delayed'))::int`,
+      activeOrderCount: sql<number>`count(distinct ${orders.id}) filter (where ${orders.status} in (${sql.join(ACTIVE_DINE_IN_ORDER_STATUSES.map((status) => sql`${status}`), sql`, `)}))::int`,
     }).from(restaurantTables)
       .innerJoin(restaurantTableCategories, eq(restaurantTables.categoryId, restaurantTableCategories.id))
       .leftJoin(restaurantTableSessions, and(

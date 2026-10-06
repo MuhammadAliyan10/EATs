@@ -7,6 +7,7 @@ import type { ActivityLogEntry } from "@/server/actions/activity";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { formatCurrency } from "@/lib/utils";
 
 const ACTION_COLORS: Record<string, string> = {
   ORDER_CREATED: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400",
@@ -14,6 +15,97 @@ const ACTION_COLORS: Record<string, string> = {
   MENU_UPDATED: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400",
   STATUS_CHANGED: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400",
 };
+
+const DETAIL_LABELS: Record<string, string> = {
+  addedCount: "Items added",
+  categoryName: "Category",
+  changedFields: "Changed",
+  delayReason: "Reason",
+  deliveryFee: "Delivery fee",
+  discountAmount: "Discount",
+  etaMinutes: "ETA",
+  isActive: "Access",
+  itemCount: "Items",
+  minutes: "Duration",
+  name: "Name",
+  newStatus: "Status",
+  newTableName: "New table",
+  previousDiscountAmount: "Previous discount",
+  previousRiderName: "Previous rider",
+  previousSubtotal: "Previous subtotal",
+  previousTableName: "Previous table",
+  reason: "Reason",
+  removedCount: "Items removed",
+  resultingDiscountAmount: "New discount",
+  resultingSubtotal: "New subtotal",
+  riderName: "Rider",
+  role: "Role",
+  source: "Source",
+  subtotal: "Subtotal",
+  tableName: "Table",
+  tableNumber: "Table",
+  totalAmount: "Total",
+  until: "Until",
+};
+
+function humanize(value: string) {
+  return value
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replaceAll("_", " ")
+    .replaceAll(".", " · ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function detailLabel(key: string) {
+  return DETAIL_LABELS[key] ?? humanize(key);
+}
+
+function formatDetailValue(key: string, value: unknown): string | null {
+  if (/^(?:id|.*Id|.*token|.*secret|.*key)$/i.test(key) || /^(actor|changedBy)/i.test(key)) return null;
+  if (value == null || value === "") return null;
+  if (typeof value === "boolean") return value ? "Enabled" : "Disabled";
+  if (Array.isArray(value)) {
+    const items = value.map((item) => typeof item === "string" ? humanize(item) : null).filter(Boolean);
+    return items.length ? items.join(", ") : value.length ? `${value.length} items` : null;
+  }
+  if (typeof value === "object") return null;
+  if (typeof value === "number") {
+    if (/(amount|subtotal|fee|discount|total)/i.test(key)) return formatCurrency(value);
+    if (/minutes$/i.test(key)) return `${value} min`;
+    return value.toLocaleString();
+  }
+  if (typeof value === "string") {
+    if (/^(newStatus|status|role|source|access)$/i.test(key)) return humanize(value);
+    if (/^(until)$/i.test(key) && !Number.isNaN(Date.parse(value))) {
+      return new Intl.DateTimeFormat("en-PK", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+    }
+    return value;
+  }
+  return String(value);
+}
+
+function getActivityDetails(metadata: unknown) {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return [];
+  const leaves: Array<{ key: string; path: string; value: unknown }> = [];
+  const collect = (record: Record<string, unknown>, parent = "", depth = 0) => {
+    for (const [key, value] of Object.entries(record)) {
+      const path = parent ? `${parent}.${key}` : key;
+      if (value && typeof value === "object" && !Array.isArray(value) && depth < 2) {
+        collect(value as Record<string, unknown>, path, depth + 1);
+      } else {
+        leaves.push({ key, path, value });
+      }
+    }
+  };
+  collect(metadata as Record<string, unknown>);
+  return leaves
+    .map(({ key, path, value }) => ({ label: path === key ? detailLabel(key) : humanize(path), value: formatDetailValue(key, value) }))
+    .filter((entry): entry is { label: string; value: string } => Boolean(entry.value));
+}
+
+function getActionLabel(action: string) {
+  return action.includes(".") || action.includes("_") ? humanize(action) : action;
+}
 
 export function ActivityTable({ 
   data, 
@@ -55,14 +147,25 @@ export function ActivityTable({
                 </TableCell>
                 <TableCell>
                   <Badge variant="secondary" className={ACTION_COLORS[log.action] || "bg-zinc-100 text-zinc-800"}>
-                    {log.action}
+                    {getActionLabel(log.action)}
                   </Badge>
                 </TableCell>
                 <TableCell className="text-sm font-mono text-muted-foreground">
-                  {log.targetType} {log.targetId && <span className="opacity-50">#{log.targetId.slice(-6)}</span>}
+                  {log.targetType ? humanize(log.targetType) : "—"} {log.targetId && <span className="opacity-50">#{log.targetId.slice(-6)}</span>}
                 </TableCell>
-                <TableCell className="text-sm max-w-[300px] truncate" title={log.metadata ? JSON.stringify(log.metadata) : ""}>
-                  {log.metadata ? JSON.stringify(log.metadata) : "-"}
+                <TableCell className="max-w-[360px] text-xs">
+                  {(() => {
+                    const details = getActivityDetails(log.metadata);
+                    if (!details.length) return <span className="text-muted-foreground">—</span>;
+                    return (
+                      <div className="line-clamp-2" title={details.map(({ label, value }) => `${label}: ${value}`).join(" · ")}>
+                        {details.slice(0, 4).map(({ label, value }) => (
+                          <span key={label} className="mr-3 inline-block"><span className="text-muted-foreground">{label}:</span> {value}</span>
+                        ))}
+                        {details.length > 4 && <span className="text-muted-foreground">+{details.length - 4} more</span>}
+                      </div>
+                    );
+                  })()}
                 </TableCell>
               </TableRow>
             ))}

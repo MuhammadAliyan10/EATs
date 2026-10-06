@@ -1,10 +1,11 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, outboundMessages, restaurants, tenantBillingLedger } from "@/database/schema";
+import { billingInvoices, billingPayments, orders, outboundMessages, restaurants } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { loadPlatformRestaurantReadiness } from "@/lib/super-admin/restaurant-readiness";
+import { placedOrderFilter, signedSubscriptionPayment } from "@/lib/super-admin/metrics";
 
 const BUSINESS_TIME_ZONE = "Asia/Karachi";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -109,17 +110,17 @@ export async function getDashboardMetrics(): Promise<SuperAdminOverviewData> {
       return { total: row?.total ?? 0, active: Number(row?.active ?? 0), inactive: Number(row?.inactive ?? 0), activeCities: Number(row?.activeCities ?? 0) };
     }),
     read("today's orders", 0, async () => {
-      const [row] = await db.select({ value: count() }).from(orders).where(and(gte(orders.createdAt, todayStart), lt(orders.createdAt, tomorrowStart)));
+      const [row] = await db.select({ value: count() }).from(orders).where(and(gte(orders.createdAt, todayStart), lt(orders.createdAt, tomorrowStart), placedOrderFilter(orders.status)));
       return row?.value ?? 0;
     }),
     read("yesterday's orders", 0, async () => {
-      const [row] = await db.select({ value: count() }).from(orders).where(and(gte(orders.createdAt, yesterdayStart), lt(orders.createdAt, todayStart)));
+      const [row] = await db.select({ value: count() }).from(orders).where(and(gte(orders.createdAt, yesterdayStart), lt(orders.createdAt, todayStart), placedOrderFilter(orders.status)));
       return row?.value ?? 0;
     }),
     read("platform revenue", 0, async () => {
-      const [row] = await db.select({ value: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::int` })
-        .from(tenantBillingLedger)
-        .where(and(lt(tenantBillingLedger.amount, 0), gte(tenantBillingLedger.createdAt, revenueStart), lt(tenantBillingLedger.createdAt, tomorrowStart)));
+      const [row] = await db.select({ value: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::int` })
+        .from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId))
+        .where(and(gte(billingPayments.paidAt, revenueStart), lt(billingPayments.paidAt, tomorrowStart)));
       return Number(row?.value ?? 0);
     }),
     read("failed messages", 0, async () => {
@@ -129,14 +130,14 @@ export async function getDashboardMetrics(): Promise<SuperAdminOverviewData> {
     read("orders trend", [] as { date: string; value: number }[], async () => {
       const day = sql<string>`to_char(date_trunc('day', ${orders.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Karachi'), 'YYYY-MM-DD')`;
       return db.select({ date: day, value: count() }).from(orders)
-        .where(and(gte(orders.createdAt, chartStart), lt(orders.createdAt, tomorrowStart)))
+        .where(and(gte(orders.createdAt, chartStart), lt(orders.createdAt, tomorrowStart), placedOrderFilter(orders.status)))
         .groupBy(sql`1`).orderBy(sql`1`);
     }),
     read("revenue trend", [] as { date: string; value: number }[], async () => {
-      const day = sql<string>`to_char(date_trunc('day', ${tenantBillingLedger.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Karachi'), 'YYYY-MM-DD')`;
-      return db.select({ date: day, value: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::int` })
-        .from(tenantBillingLedger)
-        .where(and(lt(tenantBillingLedger.amount, 0), gte(tenantBillingLedger.createdAt, chartStart), lt(tenantBillingLedger.createdAt, tomorrowStart)))
+      const day = sql<string>`to_char(date_trunc('day', ${billingPayments.paidAt} at time zone 'Asia/Karachi'), 'YYYY-MM-DD')`;
+      return db.select({ date: day, value: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::int` })
+        .from(billingPayments)
+        .where(and(gte(billingPayments.paidAt, chartStart), lt(billingPayments.paidAt, tomorrowStart)))
         .groupBy(sql`1`).orderBy(sql`1`);
     }),
     read("launch readiness", { active: 0, inactive: 0, ready: 0, needsSetup: 0, attentionCount: 0, tenants: [] as ReadinessTenant[] }, async () => {
@@ -172,12 +173,12 @@ export async function getDashboardMetrics(): Promise<SuperAdminOverviewData> {
         ), orders_by_city AS (
           SELECT r.city_slug, count(*)::int AS orders_today
           FROM orders o INNER JOIN restaurants r ON r.id = o.restaurant_id
-          WHERE r.is_active = true AND o.created_at >= ${todayStart} AND o.created_at < ${tomorrowStart}
+          WHERE r.is_active = true AND o.created_at >= ${todayStart} AND o.created_at < ${tomorrowStart} AND o.status NOT IN ('cancelled', 'rejected')
           GROUP BY r.city_slug
         ), revenue_by_city AS (
-          SELECT r.city_slug, coalesce(sum(-l.amount), 0)::int AS platform_revenue_30d
-          FROM tenant_billing_ledger l INNER JOIN restaurants r ON r.id = l.restaurant_id
-          WHERE l.amount < 0 AND l.created_at >= ${revenueStart} AND l.created_at < ${tomorrowStart}
+          SELECT r.city_slug, coalesce(sum(CASE WHEN p.kind = 'reversal' THEN -p.amount ELSE p.amount END), 0)::int AS platform_revenue_30d
+          FROM billing_payments p INNER JOIN billing_invoices i ON i.id = p.invoice_id INNER JOIN restaurants r ON r.id = i.restaurant_id
+          WHERE p.paid_at >= ${revenueStart} AND p.paid_at < ${tomorrowStart}
           GROUP BY r.city_slug
         )
         SELECT a.city_slug, a.active_restaurants,

@@ -19,6 +19,9 @@ import { getOrderDetails } from "@/server/actions/order-history";
 import { getReceiptSettings } from "@/server/actions/cms";
 import { ReceiptLayout } from "@/components/features/admin/orders/receipt-layout";
 import { PrintInvoiceButton, MarkOrderPaidButton } from "@/components/features/admin/orders/print-invoice-button";
+import { RefundOrderDialog } from "@/components/features/admin/orders/refund-order-dialog";
+import { getSession } from "@/lib/auth/session";
+import { hasPermission } from "@/lib/auth/rbac";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -70,6 +73,8 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
   }
 
   const order = result.data;
+  const session = await getSession();
+  const canRefund = hasPermission(session, "finance", "update") && order.paymentSummary !== null;
   const isDineIn = order.orderType === "dine_in";
   const isDelivery = order.orderType === "delivery";
   const totalQuantity = order.items.reduce((total, item) => total + item.quantity, 0);
@@ -100,6 +105,13 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
         </div>
         <div className="flex flex-wrap gap-2 sm:justify-end">
           <MarkOrderPaidButton orderId={order.id} paymentStatus={order.paymentStatus} />
+          {canRefund && order.paymentSummary && <RefundOrderDialog
+            orderId={order.id}
+            paymentStatus={order.paymentStatus}
+            paidAmount={order.paymentSummary.paidAmount}
+            refundedAmount={order.paymentSummary.refundedAmount}
+            refundableAmount={order.paymentSummary.refundableAmount}
+          />}
           <PrintInvoiceButton />
         </div>
       </header>
@@ -164,6 +176,10 @@ export default async function OrderDetailsPage({ params }: { params: Promise<{ o
               <Separator />
               <DetailLine label="Total charged"><span className="text-lg font-bold text-foreground">{money(order.totalAmount)}</span></DetailLine>
               <DetailLine label="Payment status">{order.paymentStatus.replace(/_/g, " ").toUpperCase()}</DetailLine>
+              {order.paymentSummary && <>
+                <DetailLine label="Amount paid">{money(order.paymentSummary.paidAmount)}</DetailLine>
+                {order.paymentSummary.refundedAmount > 0 && <DetailLine label="Amount refunded">{money(order.paymentSummary.refundedAmount)}</DetailLine>}
+              </>}
             </CardContent>
           </Card>
         </div>

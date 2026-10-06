@@ -281,8 +281,11 @@ export async function loginCustomer(rawInput: unknown) {
     }
     await createCustomerSession({ id: account.id, fullName: account.fullName, phone: account.phone, sessionVersion: account.sessionVersion });
     return { success: true, message: "Signed in." };
-  } catch {
-    console.error("[customer-auth] Sign-in failed unexpectedly.");
+  } catch (error) {
+    console.error("[customer-auth] Sign-in failed unexpectedly.", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
     return { success: false, error: "Sign-in is temporarily unavailable. Please try again." };
   }
 }

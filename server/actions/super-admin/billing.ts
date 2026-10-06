@@ -8,7 +8,7 @@ import { db } from "@/database/db";
 import { activityLog, billingAuditLog, billingInvoices, billingPayments, billingPlans, billingSubscriptionStatusEnum, cities, platformAdmins, restaurantSubscriptions, restaurants } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { consumeAdminAttempt } from "@/lib/auth/rate-limit";
-import { calculateBillingBalance, calculateCollectionRate, calculateInvoiceTotal, calculateMrr, displayInvoiceStatus } from "@/lib/super-admin/billing";
+import { calculateBillingBalance, calculateCollectionRate, calculateInvoiceTotal, calculateMrr, displayInvoiceStatus, validateBillingPaymentDate } from "@/lib/super-admin/billing";
 import { resolveFinancePeriod, safeFinanceInteger } from "@/lib/super-admin/finance";
 
 const BILLING_PATH = "/super-admin/finance/billing";
@@ -275,7 +275,7 @@ export async function recordBillingPayment(input: { invoiceId: string; amount: n
     const [invoice] = await tx.select().from(billingInvoices).where(eq(billingInvoices.id, parsed.invoiceId)).limit(1).for("update");
     if (!invoice || invoice.status === "cancelled" || invoice.status === "waived" || invoice.status === "draft") throw new Error("This invoice is not eligible for payment.");
     if (invoice.status === "paid") throw new Error("This invoice has already been paid.");
-    if (paidAt < invoice.issuedAt) throw new Error("Payment date cannot be before the invoice issue date.");
+    validateBillingPaymentDate(paidAt, invoice.issuedAt);
     const existing = await tx.select({ kind: billingPayments.kind, amount: billingPayments.amount }).from(billingPayments).where(eq(billingPayments.invoiceId, invoice.id));
     const balance = calculateBillingBalance(invoice.totalAmount, existing);
     if (parsed.amount > balance) throw new Error(`Payment amount cannot exceed the remaining balance of PKR ${balance.toLocaleString("en-PK")}.`);

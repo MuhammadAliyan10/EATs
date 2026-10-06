@@ -7,6 +7,7 @@ import { desc, eq, or, ilike, sql, and, gte, lte, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { alias } from "drizzle-orm/pg-core";
+import { hasPermission } from "@/lib/auth/rbac";
 
 const orderHistoryFilterFields = {
   page: z.number().int().min(1).max(100_000).default(1),
@@ -241,7 +242,29 @@ export async function getOrderDetails(orderId: string) {
       .where(and(eq(orderStatusHistory.orderId, order.id), eq(orders.restaurantId, session.restaurantId)))
       .orderBy(desc(orderStatusHistory.createdAt));
 
-    return { success: true, data: { ...order, statusHistory } };
+    const canViewRefundLedger = hasPermission(session, "finance", "read") || hasPermission(session, "finance", "update");
+    const paymentSummary = canViewRefundLedger
+      ? (await db.select({
+          paidAmount: sql<number>`COALESCE(SUM(CASE WHEN ${financialEvents.type} = 'payment' AND ${financialEvents.direction} = 'in' THEN ${financialEvents.amount} ELSE 0 END), 0)::int`,
+          refundedAmount: sql<number>`COALESCE(SUM(CASE WHEN ${financialEvents.type} = 'refund' AND ${financialEvents.direction} = 'out' THEN ${financialEvents.amount} ELSE 0 END), 0)::int`,
+        }).from(financialEvents).where(and(
+          eq(financialEvents.restaurantId, session.restaurantId),
+          eq(financialEvents.orderId, order.id),
+        )))[0]
+      : null;
+
+    return {
+      success: true,
+      data: {
+        ...order,
+        statusHistory,
+        paymentSummary: paymentSummary ? {
+          paidAmount: Number(paymentSummary.paidAmount),
+          refundedAmount: Number(paymentSummary.refundedAmount),
+          refundableAmount: Math.max(0, Number(paymentSummary.paidAmount) - Number(paymentSummary.refundedAmount)),
+        } : null,
+      },
+    };
   } catch (error) {
     console.error("Failed to fetch order details:", error);
     return { success: false, error: "Failed to fetch order details." };

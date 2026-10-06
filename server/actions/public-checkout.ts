@@ -40,12 +40,15 @@ const checkoutContextInputSchema = z.object({
 export async function getPublicCheckoutContext(rawInput: unknown): Promise<{ success: true; context: PublicCheckoutContext } | { success: false; error: string }> {
   const parsed = checkoutContextInputSchema.safeParse(rawInput);
   if (!parsed.success) return { success: false, error: "This restaurant link is invalid." };
+  let stage = "rate_limit";
   try {
   if (!(await consumePublicAttempt("checkout_context"))) return { success: false, error: "Too many checkout requests. Please try again shortly." };
   const { route, qrToken } = parsed.data;
+  stage = "restaurant_lookup";
   const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
   if (!tenant) return { success: false, error: "This restaurant is not available for online orders." };
 
+  stage = "restaurant_settings";
   const [restaurant] = await db.select({
     isActive: restaurants.isActive,
     features: restaurants.features,
@@ -67,7 +70,9 @@ export async function getPublicCheckoutContext(rawInput: unknown): Promise<{ suc
   if (!features.success || !features.data.onlineStore || !paymentOptions.success) {
     return { success: false, error: "This restaurant's ordering settings need attention. Please try again later." };
   }
+  stage = "store_availability";
   const availability = await getBatchStoreAvailability([{ id: tenant.restaurantId, isActive: restaurant.isActive }]);
+  stage = "table_verification";
   const table = qrToken
     ? await resolveTableQrContext(qrToken, route)
     : null;
@@ -96,8 +101,12 @@ export async function getPublicCheckoutContext(rawInput: unknown): Promise<{ suc
       verifiedTable: table ? { name: table.tableName } : null,
     },
   };
-  } catch {
-    console.error("Public checkout context could not be loaded.");
+  } catch (error) {
+    console.error("Public checkout context could not be loaded.", {
+      stage,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
     return { success: false, error: "Checkout is temporarily unavailable. Please try again." };
   }
 }

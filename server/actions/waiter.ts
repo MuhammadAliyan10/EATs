@@ -3,6 +3,7 @@
 import { db } from "@/database/db";
 import { orders, restaurantTables } from "@/database/schema";
 import { requireWaiter } from "@/lib/auth/session";
+import { ACTIVE_DINE_IN_ORDER_STATUSES } from "@/lib/orders/fsm";
 import { eq, and, desc, inArray } from "drizzle-orm";
 
 export type WaiterOrder = {
@@ -56,7 +57,7 @@ export async function getWaiterFloorData(): Promise<{
         where: and(
           eq(orders.restaurantId, session.restaurantId),
           eq(orders.orderType, "dine_in"),
-          inArray(orders.status, ["pending", "approved", "preparing", "ready_for_pickup"])
+          inArray(orders.status, [...ACTIVE_DINE_IN_ORDER_STATUSES])
         ),
         with: { items: true },
         orderBy: [desc(orders.createdAt)],

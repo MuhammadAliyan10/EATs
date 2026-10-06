@@ -1,17 +1,18 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, restaurants, tenantBillingLedger } from "@/database/schema";
+import { billingInvoices, billingPayments, orders, restaurants } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { and, count, desc, eq, gte, lt, notInArray, sql, type SQLWrapper } from "drizzle-orm";
 import { z } from "zod";
 import { subMonths } from "date-fns";
+import { completedOrderFilter, placedOrderFilter, signedSubscriptionPayment } from "@/lib/super-admin/metrics";
+const excludedStatuses = ["cancelled", "rejected"] as const;
 
 const rangeSchema = z.object({
   days: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(365)]).default(30),
   city: z.string().trim().min(1).max(100).optional(),
 });
-const excludedStatuses = ["cancelled", "rejected"] as const;
 type RangeInput = z.input<typeof rangeSchema>;
 type ParsedRange = z.output<typeof rangeSchema>;
 
@@ -36,13 +37,13 @@ function parseRange(input: RangeInput): ParsedRange {
 }
 
 function orderWhere(start: Date, end: Date, city?: string) {
-  const conditions = [gte(orders.createdAt, start), lt(orders.createdAt, end)];
+  const conditions = [gte(orders.createdAt, start), lt(orders.createdAt, end), placedOrderFilter(orders.status)];
   if (city) conditions.push(eq(restaurants.citySlug, city));
   return and(...conditions);
 }
 
-function ledgerWhere(start: Date, end: Date, city?: string) {
-  const conditions = [gte(tenantBillingLedger.createdAt, start), lt(tenantBillingLedger.createdAt, end), lt(tenantBillingLedger.amount, 0)];
+function subscriptionPaymentWhere(start: Date, end: Date, city?: string) {
+  const conditions = [gte(billingPayments.paidAt, start), lt(billingPayments.paidAt, end)];
   if (city) conditions.push(eq(restaurants.citySlug, city));
   return and(...conditions);
 }
@@ -66,35 +67,35 @@ export async function getMatrixAnalytics(input: RangeInput = {}) {
   const { days, city } = parseRange(input);
   const { start, end, previousStart } = rangeDates(days);
   const currentOrderWhere = orderWhere(start, end, city);
-  const currentLedgerWhere = ledgerWhere(start, end, city);
-  const combinedOrderWhere = orderWhere(previousStart, end, city);
-  const combinedLedgerWhere = ledgerWhere(previousStart, end, city);
+  const currentRevenueWhere = subscriptionPaymentWhere(start, end, city);
   const bucket = dateBucket(days, orders.createdAt);
   const bucketKey = days <= 90
     ? sql<string>`to_char(${bucket}, 'YYYY-MM-DD')`
     : sql<string>`to_char(${bucket}, 'YYYY-MM')`;
 
-  const [orderSummaryRows, ledgerSummaryRows, activeRows, cityRows, dailyOrderRows, dailyRevenueRows, onboardingRows] = await Promise.all([
+  const [orderSummaryRows, revenueSummaryRows, activeRows, cityRows, dailyOrderRows, dailyRevenueRows, onboardingRows] = await Promise.all([
     db.select({
-      currentCount: sql<number>`count(*) filter (where ${orders.createdAt} >= ${start} and ${orders.status} not in ('cancelled', 'rejected'))::int`,
-      previousCount: sql<number>`count(*) filter (where ${orders.createdAt} < ${start} and ${orders.status} not in ('cancelled', 'rejected'))::int`,
-      currentGmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.createdAt} >= ${start} and ${orders.status} not in ('cancelled', 'rejected')), 0)::bigint`,
-      previousGmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.createdAt} < ${start} and ${orders.status} not in ('cancelled', 'rejected')), 0)::bigint`,
-    }).from(orders).innerJoin(restaurants, eq(orders.restaurantId, restaurants.id)).where(combinedOrderWhere),
+      currentCount: sql<number>`count(*) filter (where ${orders.createdAt} >= ${start})::int`,
+      previousCount: sql<number>`count(*) filter (where ${orders.createdAt} < ${start})::int`,
+      currentGmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.createdAt} >= ${start} and ${completedOrderFilter(orders.status)}), 0)::bigint`,
+      previousGmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.createdAt} < ${start} and ${completedOrderFilter(orders.status)}), 0)::bigint`,
+      currentCompleted: sql<number>`count(*) filter (where ${orders.createdAt} >= ${start} and ${completedOrderFilter(orders.status)})::int`,
+      previousCompleted: sql<number>`count(*) filter (where ${orders.createdAt} < ${start} and ${completedOrderFilter(orders.status)})::int`,
+    }).from(orders).innerJoin(restaurants, eq(orders.restaurantId, restaurants.id)).where(orderWhere(previousStart, end, city)),
     db.select({
-      currentRevenue: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}) filter (where ${tenantBillingLedger.createdAt} >= ${start}), 0)::bigint`,
-      previousRevenue: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}) filter (where ${tenantBillingLedger.createdAt} < ${start}), 0)::bigint`,
-    }).from(tenantBillingLedger).innerJoin(restaurants, eq(tenantBillingLedger.restaurantId, restaurants.id)).where(combinedLedgerWhere),
+      currentRevenue: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}) filter (where ${billingPayments.paidAt} >= ${start}), 0)::bigint`,
+      previousRevenue: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}) filter (where ${billingPayments.paidAt} < ${start}), 0)::bigint`,
+    }).from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(billingInvoices.restaurantId, restaurants.id)).where(subscriptionPaymentWhere(previousStart, end, city)),
     db.select({ count: count() }).from(restaurants).where(and(eq(restaurants.isActive, true), city ? eq(restaurants.citySlug, city) : undefined)),
     db.select({ city: restaurants.citySlug }).from(restaurants).where(eq(restaurants.isActive, true)).groupBy(restaurants.citySlug).orderBy(restaurants.citySlug),
-    db.select({ bucket: bucketKey, orders: sql<number>`count(*) filter (where ${orders.status} not in ('cancelled', 'rejected'))::int`, gmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${orders.status} not in ('cancelled', 'rejected')), 0)::bigint` })
+    db.select({ bucket: bucketKey, orders: sql<number>`count(*)::int`, gmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${completedOrderFilter(orders.status)}), 0)::bigint` })
       .from(orders).innerJoin(restaurants, eq(orders.restaurantId, restaurants.id)).where(currentOrderWhere).groupBy(sql`1`).orderBy(sql`1`),
     (() => {
-      const revenueBucket = dateBucket(days, tenantBillingLedger.createdAt);
+      const revenueBucket = dateBucket(days, billingPayments.paidAt);
       const revenueKey = days <= 90 ? sql<string>`to_char(${revenueBucket}, 'YYYY-MM-DD')` : sql<string>`to_char(${revenueBucket}, 'YYYY-MM')`;
-      return db.select({ bucket: revenueKey, revenue: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::bigint` })
-        .from(tenantBillingLedger).innerJoin(restaurants, eq(tenantBillingLedger.restaurantId, restaurants.id))
-        .where(currentLedgerWhere).groupBy(sql`1`).orderBy(sql`1`);
+      return db.select({ bucket: revenueKey, revenue: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::bigint` })
+        .from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(billingInvoices.restaurantId, restaurants.id))
+        .where(currentRevenueWhere).groupBy(sql`1`).orderBy(sql`1`);
     })(),
     (() => {
       const restaurantBucket = dateBucket(days, restaurants.createdAt);
@@ -109,10 +110,12 @@ export async function getMatrixAnalytics(input: RangeInput = {}) {
   const previousOrdersCount = safeAggregate(orderSummaryRows[0]?.previousCount, "previous order count");
   const currentGmv = safeAggregate(orderSummaryRows[0]?.currentGmv, "current GMV");
   const previousGmv = safeAggregate(orderSummaryRows[0]?.previousGmv, "previous GMV");
-  const currentRevenue = safeAggregate(ledgerSummaryRows[0]?.currentRevenue, "current platform revenue");
-  const previousRevenue = safeAggregate(ledgerSummaryRows[0]?.previousRevenue, "previous platform revenue");
-  const currentAov = currentOrdersCount > 0 ? Math.round(currentGmv / currentOrdersCount) : 0;
-  const previousAov = previousOrdersCount > 0 ? Math.round(previousGmv / previousOrdersCount) : 0;
+  const currentCompleted = safeAggregate(orderSummaryRows[0]?.currentCompleted, "current completed orders");
+  const previousCompleted = safeAggregate(orderSummaryRows[0]?.previousCompleted, "previous completed orders");
+  const currentRevenue = safeAggregate(revenueSummaryRows[0]?.currentRevenue, "current subscription revenue");
+  const previousRevenue = safeAggregate(revenueSummaryRows[0]?.previousRevenue, "previous subscription revenue");
+  const currentAov = currentCompleted > 0 ? Math.round(currentGmv / currentCompleted) : 0;
+  const previousAov = previousCompleted > 0 ? Math.round(previousGmv / previousCompleted) : 0;
   const revenueByBucket = new Map(dailyRevenueRows.map((row) => [row.bucket, safeAggregate(row.revenue, "bucket revenue")]));
   const onboardedByBucket = new Map(onboardingRows.map((row) => [row.bucket, safeAggregate(row.count, "restaurant onboarding count")]));
   const orderBuckets = dailyOrderRows.map((row) => ({
@@ -187,31 +190,32 @@ export async function getMatrixTabAnalytics(tab: "restaurants" | "cities" | "ord
   const { days, city } = parseRange(input);
   const { start, end } = rangeDates(days);
   const orderPeriod = orderWhere(start, end, city);
-  const eligibleOrderPeriod = and(orderPeriod, notInArray(orders.status, [...excludedStatuses]));
-  const ledgerPeriod = ledgerWhere(start, end, city);
+  const eligibleOrderPeriod = orderPeriod;
+  const ledgerPeriod = subscriptionPaymentWhere(start, end, city);
 
   if (tab === "restaurants") {
     const [rows, revenueRows] = await Promise.all([db.select({
       id: restaurants.id, name: restaurants.name, city: restaurants.citySlug, active: restaurants.isActive,
-      features: restaurants.features, orders: count(orders.id), gmv: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::bigint`,
+      features: restaurants.features, orders: count(orders.id), completed: sql<number>`count(*) filter (where ${completedOrderFilter(orders.status)})::int`, gmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${completedOrderFilter(orders.status)}), 0)::bigint`,
     }).from(restaurants).leftJoin(orders, and(eq(orders.restaurantId, restaurants.id), gte(orders.createdAt, start), lt(orders.createdAt, end), notInArray(orders.status, [...excludedStatuses])))
       .where(city ? eq(restaurants.citySlug, city) : undefined).groupBy(restaurants.id).orderBy(desc(count(orders.id)), desc(sql`sum(${orders.totalAmount})`), restaurants.name).limit(10),
-    db.select({ id: restaurants.id, name: restaurants.name, city: restaurants.citySlug, active: restaurants.isActive, features: restaurants.features, amount: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::bigint` })
-      .from(tenantBillingLedger).innerJoin(restaurants, eq(restaurants.id, tenantBillingLedger.restaurantId)).where(ledgerPeriod)
-      .groupBy(restaurants.id, restaurants.name, restaurants.citySlug, restaurants.isActive, restaurants.features).orderBy(desc(sql`sum(-${tenantBillingLedger.amount})`)).limit(10),
+    db.select({ id: restaurants.id, name: restaurants.name, city: restaurants.citySlug, active: restaurants.isActive, features: restaurants.features, amount: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::bigint` })
+      .from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(restaurants.id, billingInvoices.restaurantId)).where(ledgerPeriod)
+      .groupBy(restaurants.id, restaurants.name, restaurants.citySlug, restaurants.isActive, restaurants.features).orderBy(desc(sql`sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)})`)).limit(10),
     ]);
     const revenue = new Map(revenueRows.map((row) => [row.id, safeAggregate(row.amount, "restaurant platform revenue")]));
     const candidates = new Map(rows.map((row) => [row.id, row]));
     for (const row of revenueRows) {
-      if (!candidates.has(row.id)) candidates.set(row.id, { ...row, orders: 0, gmv: 0 });
+      if (!candidates.has(row.id)) candidates.set(row.id, { ...row, orders: 0, completed: 0, gmv: 0 });
     }
     const resultRows = [...candidates.values()];
     return { tab, rows: resultRows.map((row) => {
       const orderCount = safeAggregate(row.orders, "restaurant orders");
+      const completedCount = safeAggregate(row.completed, "restaurant completed orders");
       const gmv = safeAggregate(row.gmv, "restaurant GMV");
       const features = row.features;
       const orderingEnabled = Boolean(features?.delivery || features?.pickup || features?.dineIn || features?.whatsapp || features?.qr);
-      return { id: row.id, name: row.name, city: row.city, active: row.active, orderingEnabled, orderCount, gmv, platformRevenue: revenue.get(row.id) ?? 0, averageOrderValue: orderCount > 0 ? Math.round(gmv / orderCount) : 0 };
+      return { id: row.id, name: row.name, city: row.city, active: row.active, orderingEnabled, orderCount, gmv, platformRevenue: revenue.get(row.id) ?? 0, averageOrderValue: completedCount > 0 ? Math.round(gmv / completedCount) : 0 };
     }),
       profileOnlyCount: resultRows.filter((row) => !(row.features?.delivery || row.features?.pickup || row.features?.dineIn || row.features?.whatsapp || row.features?.qr)).length };
   }
@@ -219,16 +223,17 @@ export async function getMatrixTabAnalytics(tab: "restaurants" | "cities" | "ord
   if (tab === "cities") {
     const [orderRows, revenueRows] = await Promise.all([
       db.select({ city: restaurants.citySlug, activeRestaurants: sql<number>`count(distinct ${restaurants.id}) filter (where ${restaurants.isActive} = true)::int`,
-        orders: count(orders.id), gmv: sql<number>`coalesce(sum(${orders.totalAmount}), 0)::bigint` })
+        orders: count(orders.id), completed: sql<number>`count(*) filter (where ${completedOrderFilter(orders.status)})::int`, gmv: sql<number>`coalesce(sum(${orders.totalAmount}) filter (where ${completedOrderFilter(orders.status)}), 0)::bigint` })
         .from(restaurants).leftJoin(orders, and(eq(orders.restaurantId, restaurants.id), gte(orders.createdAt, start), lt(orders.createdAt, end), notInArray(orders.status, [...excludedStatuses])))
         .where(city ? eq(restaurants.citySlug, city) : undefined).groupBy(restaurants.citySlug).orderBy(desc(count(orders.id))).limit(10),
-      db.select({ city: restaurants.citySlug, revenue: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::bigint` })
-        .from(tenantBillingLedger).innerJoin(restaurants, eq(tenantBillingLedger.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(restaurants.citySlug),
+      db.select({ city: restaurants.citySlug, revenue: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::bigint` })
+        .from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(billingInvoices.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(restaurants.citySlug),
     ]);
     const revenue = new Map(revenueRows.map((row) => [row.city, safeAggregate(row.revenue, "city platform revenue")]));
     return { tab, rows: orderRows.map((row) => {
       const orderCount = safeAggregate(row.orders, "city orders");
-      return { city: row.city, activeRestaurants: safeAggregate(row.activeRestaurants, "city active restaurants"), orders: orderCount, gmv: safeAggregate(row.gmv, "city GMV"), platformRevenue: revenue.get(row.city) ?? 0, averageOrderValue: orderCount > 0 ? Math.round(safeAggregate(row.gmv, "city GMV") / orderCount) : 0 };
+      const completedCount = safeAggregate(row.completed, "city completed orders");
+      return { city: row.city, activeRestaurants: safeAggregate(row.activeRestaurants, "city active restaurants"), orders: orderCount, gmv: safeAggregate(row.gmv, "city GMV"), platformRevenue: revenue.get(row.city) ?? 0, averageOrderValue: completedCount > 0 ? Math.round(safeAggregate(row.gmv, "city GMV") / completedCount) : 0 };
     }) };
   }
 
@@ -246,14 +251,14 @@ export async function getMatrixTabAnalytics(tab: "restaurants" | "cities" | "ord
   }
 
   const [trendRows, cityRows, restaurantRows, eventRows] = await Promise.all([
-    (() => { const bucket = dateBucket(days, tenantBillingLedger.createdAt); const key = days <= 90 ? sql<string>`to_char(${bucket}, 'YYYY-MM-DD')` : sql<string>`to_char(${bucket}, 'YYYY-MM')`;
-      return db.select({ bucket: key, revenue: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::bigint` }).from(tenantBillingLedger).innerJoin(restaurants, eq(restaurants.id, tenantBillingLedger.restaurantId)).where(ledgerPeriod).groupBy(sql`1`).orderBy(sql`1`); })(),
-    db.select({ city: restaurants.citySlug, revenue: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::bigint` }).from(tenantBillingLedger).innerJoin(restaurants, eq(tenantBillingLedger.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(restaurants.citySlug).orderBy(desc(sql`sum(-${tenantBillingLedger.amount})`)).limit(8),
-    db.select({ id: restaurants.id, name: restaurants.name, city: restaurants.citySlug, revenue: sql<number>`coalesce(sum(-${tenantBillingLedger.amount}), 0)::bigint` }).from(tenantBillingLedger).innerJoin(restaurants, eq(tenantBillingLedger.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(restaurants.id, restaurants.name, restaurants.citySlug).orderBy(desc(sql`sum(-${tenantBillingLedger.amount})`)).limit(10),
-    db.select({ type: tenantBillingLedger.entryType, count: count(), amount: sql<number>`coalesce(sum(${tenantBillingLedger.amount}), 0)::bigint` }).from(tenantBillingLedger).innerJoin(restaurants, eq(tenantBillingLedger.restaurantId, restaurants.id)).where(and(gte(tenantBillingLedger.createdAt, start), lt(tenantBillingLedger.createdAt, end), city ? eq(restaurants.citySlug, city) : undefined)).groupBy(tenantBillingLedger.entryType),
+    (() => { const bucket = dateBucket(days, billingPayments.paidAt); const key = days <= 90 ? sql<string>`to_char(${bucket}, 'YYYY-MM-DD')` : sql<string>`to_char(${bucket}, 'YYYY-MM')`;
+      return db.select({ bucket: key, revenue: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::bigint` }).from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(billingInvoices.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(sql`1`).orderBy(sql`1`); })(),
+    db.select({ city: restaurants.citySlug, revenue: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::bigint` }).from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(billingInvoices.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(restaurants.citySlug).orderBy(desc(sql`sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)})`)).limit(8),
+    db.select({ id: restaurants.id, name: restaurants.name, city: restaurants.citySlug, revenue: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::bigint` }).from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(billingInvoices.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(restaurants.id, restaurants.name, restaurants.citySlug).orderBy(desc(sql`sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)})`)).limit(10),
+    db.select({ type: billingPayments.kind, count: count(), amount: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::bigint` }).from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(billingInvoices.restaurantId, restaurants.id)).where(ledgerPeriod).groupBy(billingPayments.kind),
   ]);
   return { tab, trend: trendRows.map((row) => ({ bucket: row.bucket, revenue: safeAggregate(row.revenue, "platform revenue trend") })),
     cities: cityRows.map((row) => ({ city: row.city, revenue: safeAggregate(row.revenue, "city platform revenue") })),
     restaurants: restaurantRows.map((row) => ({ id: row.id, name: row.name, city: row.city, revenue: safeAggregate(row.revenue, "restaurant platform revenue") })),
-    ledgerTypes: eventRows.map((row) => ({ type: row.type, count: safeAggregate(row.count, "ledger event count"), signedAmount: safeAggregate(row.amount, "ledger event amount") })) };
+    paymentTypes: eventRows.map((row) => ({ type: row.type, count: safeAggregate(row.count, "subscription payment count"), signedAmount: safeAggregate(row.amount, "subscription payment amount") })) };
 }

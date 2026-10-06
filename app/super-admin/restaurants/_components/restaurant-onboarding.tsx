@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, Store, X } from "lucide-react";
-import { createManagedRestaurant } from "@/server/actions/super-admin/restaurants";
+import { createManagedRestaurant, isManagedRestaurantAdminEmailAvailable } from "@/server/actions/super-admin/restaurants";
 import { restaurantFeaturesSchema, type RestaurantFeatures } from "@/lib/restaurant-features";
 import type { BusinessHours } from "@/lib/store-hours";
 import { Button } from "@/components/ui/button";
@@ -116,6 +116,7 @@ export function RestaurantOnboarding({ cities }: { cities: { citySlug: string; c
   const [keywords, setKeywords] = useState<string[]>([]);
   const [keywordDraft, setKeywordDraft] = useState("");
   const [showAdminPassword, setShowAdminPassword] = useState(false);
+  const [adminEmailStatus, setAdminEmailStatus] = useState<"idle" | "checking" | "available">("idle");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const mutation = useMutation({
     mutationFn: () => createManagedRestaurant({
@@ -127,7 +128,27 @@ export function RestaurantOnboarding({ cities }: { cities: { citySlug: string; c
     onSuccess: ({ restaurant }) => { toast.success("Restaurant created"); router.push(`/super-admin/restaurants/${restaurant.id}`); router.refresh(); },
     onError: (error: unknown) => toast.error(error instanceof Error ? error.message : "Could not create restaurant"),
   });
-  function set<K extends keyof FormState>(key: K, value: FormState[K]) { setForm((current) => ({ ...current, [key]: value })); setErrors({}); }
+  function set<K extends keyof FormState>(key: K, value: FormState[K]) { setForm((current) => ({ ...current, [key]: value })); setErrors({}); if (key === "adminEmail") setAdminEmailStatus("idle"); }
+  async function checkAdminEmail(email = form.adminEmail) {
+    const parsed = z.string().trim().email("Enter a valid admin email.").max(255, "Email must be 255 characters or fewer.").safeParse(email);
+    if (!parsed.success) return false;
+    setAdminEmailStatus("checking");
+    try {
+      const available = await isManagedRestaurantAdminEmailAvailable(parsed.data.toLowerCase());
+      if (!available) {
+        setErrors((current) => ({ ...current, adminEmail: "This email is already linked to an Eats account. Use a different email." }));
+        setAdminEmailStatus("idle");
+        return false;
+      }
+      setErrors((current) => { const next = { ...current }; delete next.adminEmail; return next; });
+      setAdminEmailStatus("available");
+      return true;
+    } catch {
+      setAdminEmailStatus("idle");
+      toast.error("Could not check this email right now. Please try again.");
+      return false;
+    }
+  }
   function setFeature(key: keyof RestaurantFeatures, value: boolean) { setForm((current) => ({ ...current, features: { ...current.features, [key]: value } })); setErrors({}); }
   function addKeywords(values: string[]) {
     const candidates = values.map((value) => value.trim()).filter(Boolean);
@@ -175,8 +196,9 @@ export function RestaurantOnboarding({ cities }: { cities: { citySlug: string; c
     if (!validateCurrentStep()) return;
     if (step < 2) setStep(step + 1);
   }
-  function createRestaurant() {
-    if (validateCurrentStep()) mutation.mutate();
+  async function createRestaurant() {
+    if (!validateCurrentStep() || !(await checkAdminEmail())) return;
+    mutation.mutate();
   }
   return <div className="space-y-6 pb-8">
     <div><Button asChild variant="ghost" size="sm" className="mb-2"><Link href="/super-admin/restaurants"><ArrowLeft className="mr-2 size-4" />All Restaurants</Link></Button><div className="flex flex-wrap items-end justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight">Add Restaurant</h1><p className="mt-1 text-sm text-muted-foreground">Create the tenant, initial admin and platform configuration together.</p></div><Badge variant="outline">Step {step + 1} of 3</Badge></div></div>
@@ -197,9 +219,9 @@ export function RestaurantOnboarding({ cities }: { cities: { citySlug: string; c
       <HoursEditor value={form.businessHours} onChange={(value) => set("businessHours", value)} />
       </>}
     </div>}
-    {step === 2 && <div className="space-y-4"><Card><CardHeader><CardTitle>Initial restaurant admin</CardTitle><CardDescription>Creates a tenant-scoped admin login using the existing Eats account system.</CardDescription></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2"><Field label="Admin name *" error={errors.adminName}><Input maxLength={120} aria-invalid={Boolean(errors.adminName)} value={form.adminName} onChange={(e) => set("adminName", e.target.value)} /></Field><Field label="Admin email *" error={errors.adminEmail}><Input type="email" maxLength={255} aria-invalid={Boolean(errors.adminEmail)} value={form.adminEmail} onChange={(e) => set("adminEmail", e.target.value)} /></Field><Field label="Admin phone *" error={errors.adminPhone}><Input type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={11} aria-invalid={Boolean(errors.adminPhone)} placeholder="03026767428" value={form.adminPhone} onChange={(e) => set("adminPhone", e.target.value.replace(/\D/g, "").slice(0, 11))} /></Field><Field label="Temporary password * (12–200 characters)" error={errors.adminPassword}><div className="relative"><Input className="pr-10" type={showAdminPassword ? "text" : "password"} autoComplete="new-password" minLength={12} maxLength={200} aria-invalid={Boolean(errors.adminPassword)} value={form.adminPassword} onChange={(e) => set("adminPassword", e.target.value)} /><Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0" aria-label={showAdminPassword ? "Hide password" : "Show password"} onClick={() => setShowAdminPassword((value) => !value)}>{showAdminPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</Button></div></Field></CardContent></Card>
+    {step === 2 && <div className="space-y-4"><Card><CardHeader><CardTitle>Initial restaurant admin</CardTitle><CardDescription>Creates a tenant-scoped admin login using the existing Eats account system.</CardDescription></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2"><Field label="Admin name *" error={errors.adminName}><Input maxLength={120} aria-invalid={Boolean(errors.adminName)} value={form.adminName} onChange={(e) => set("adminName", e.target.value)} /></Field><Field label="Admin email *" error={errors.adminEmail}><Input type="email" maxLength={255} value={form.adminEmail} onBlur={() => void checkAdminEmail()} aria-invalid={Boolean(errors.adminEmail)} onChange={(e) => set("adminEmail", e.target.value)} />{adminEmailStatus === "checking" && <p className="text-xs text-muted-foreground" role="status">Checking email availability…</p>}{adminEmailStatus === "available" && <p className="text-xs text-emerald-700" role="status">Email is available.</p>}</Field><Field label="Admin phone *" error={errors.adminPhone}><Input type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={11} aria-invalid={Boolean(errors.adminPhone)} placeholder="03026767428" value={form.adminPhone} onChange={(e) => set("adminPhone", e.target.value.replace(/\D/g, "").slice(0, 11))} /></Field><Field label="Temporary password * (12–200 characters)" error={errors.adminPassword}><div className="relative"><Input className="pr-10" type={showAdminPassword ? "text" : "password"} autoComplete="new-password" minLength={12} maxLength={200} aria-invalid={Boolean(errors.adminPassword)} value={form.adminPassword} onChange={(e) => set("adminPassword", e.target.value)} /><Button type="button" variant="ghost" size="icon" className="absolute right-0 top-0" aria-label={showAdminPassword ? "Hide password" : "Show password"} onClick={() => setShowAdminPassword((value) => !value)}>{showAdminPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}</Button></div></Field></CardContent></Card>
       <Card><CardHeader><CardTitle>Review & create</CardTitle><CardDescription>The restaurant and its first admin are created as a draft. Complete menu, tables and operations through that restaurant’s admin panel before activation.</CardDescription></CardHeader><CardContent className="space-y-3 text-sm"><Summary label="Restaurant" value={`${form.name || "Name not set"} · ${form.citySlug || "No city"} · ${form.slug || "No slug"}`} /><Summary label="Model" value={`${form.model} · ${Object.entries(form.features).filter(([, enabled]) => enabled).map(([key]) => key).join(", ") || "no capabilities"}`} /><Summary label="Commercial" value={`${form.subscriptionTier} · ${form.commissionRate}% + Rs. ${form.fixedFeePerOrder}/order`} /><Summary label="Owner" value={`${form.adminName || "Not set"} · ${form.adminEmail || "No email"}`} /><div className="rounded-md bg-muted p-3 text-muted-foreground">Menu items, variants and tables are added after the restaurant admin signs in. They are not required to create this draft.</div></CardContent></Card></div>}
-    <div className="flex flex-wrap justify-between gap-2 border-t pt-4"><Button variant="outline" onClick={() => { setErrors({}); setStep((value) => Math.max(0, value - 1)); }} disabled={step === 0 || mutation.isPending}>Back</Button><div className="flex gap-2">{step < 2 ? <Button onClick={next}>Continue<ArrowRight className="ml-2 size-4" /></Button> : <Button disabled={mutation.isPending} onClick={createRestaurant}>{mutation.isPending ? "Creating…" : "Create Restaurant"}<Store className="ml-2 size-4" /></Button>}</div></div>
+    <div className="flex flex-wrap justify-between gap-2 border-t pt-4"><Button variant="outline" onClick={() => { setErrors({}); setStep((value) => Math.max(0, value - 1)); }} disabled={step === 0 || mutation.isPending || adminEmailStatus === "checking"}>Back</Button><div className="flex gap-2">{step < 2 ? <Button onClick={next}>Continue<ArrowRight className="ml-2 size-4" /></Button> : <Button disabled={mutation.isPending || adminEmailStatus === "checking"} onClick={createRestaurant}>{mutation.isPending ? "Creating…" : adminEmailStatus === "checking" ? "Checking email…" : "Create Restaurant"}<Store className="ml-2 size-4" /></Button>}</div></div>
   </div>;
 }
 function Field({ label, children, error }: { label: string; children: ReactNode; error?: string }) { return <div className="space-y-2"><Label>{label}</Label>{children}{error && <p className="text-xs text-destructive" role="alert">{error}</p>}</div>; }

@@ -35,10 +35,7 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
     const countQuery = db.select({ count: count() }).from(activityLog)
       .where(eq(activityLog.restaurantId, session.restaurantId));
 
-    const [totalCountResult] = await countQuery;
-    const totalCount = totalCountResult.count;
-
-    const logsQuery = db
+    const logsQuery = (requestedPage: number) => db
       .select({
         id: activityLog.id,
         userId: activityLog.userId,
@@ -51,14 +48,19 @@ export async function getActivityLogs(page: number = 1, limit: number = 20) {
       })
       .from(activityLog)
       .leftJoin(users, eq(activityLog.userId, users.id))
-      .where(eq(activityLog.restaurantId, session.restaurantId));
-
-    const pageCount = Math.ceil(totalCount / limit);
-    const currentPage = Math.min(page, Math.max(1, pageCount));
-    const logs = await logsQuery
+      .where(eq(activityLog.restaurantId, session.restaurantId))
       .orderBy(desc(activityLog.createdAt), desc(activityLog.id))
       .limit(limit)
-      .offset((currentPage - 1) * limit);
+      .offset((requestedPage - 1) * limit);
+
+    const [[totalCountResult], initialLogs] = await Promise.all([
+      countQuery,
+      logsQuery(page),
+    ]);
+    const totalCount = totalCountResult.count;
+    const pageCount = Math.ceil(totalCount / limit);
+    const currentPage = Math.min(page, Math.max(1, pageCount));
+    const logs = page === currentPage ? initialLogs : await logsQuery(currentPage);
 
     return { 
       success: true, 

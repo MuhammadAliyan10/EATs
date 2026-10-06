@@ -18,6 +18,7 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
   approved:         { label: "Approved", color: "text-blue-600 bg-blue-50 border-blue-200" },
   preparing:        { label: "Cooking",  color: "text-orange-600 bg-orange-50 border-orange-200" },
   ready_for_pickup: { label: "Ready",    color: "text-emerald-600 bg-emerald-50 border-emerald-200" },
+  delayed:          { label: "Delayed",  color: "text-orange-700 bg-orange-50 border-orange-200" },
 };
 const EMPTY_TABLES: WaiterTableStatus[] = [];
 
@@ -47,6 +48,13 @@ function tableColors(table: WaiterTableStatus) {
       card: "bg-orange-50 border-orange-300 hover:border-orange-500",
       num:  "text-orange-700",
       dot:  "bg-orange-400",
+    };
+  }
+  if (topStatus === "delayed") {
+    return {
+      card: "bg-orange-50 border-orange-300 hover:border-orange-500",
+      num: "text-orange-700",
+      dot: "bg-orange-500 animate-pulse",
     };
   }
   return {

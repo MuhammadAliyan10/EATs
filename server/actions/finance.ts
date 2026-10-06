@@ -2,7 +2,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, users, restaurants, financialEvents } from "@/database/schema";
+import { activityLog, orders, users, restaurants, financialEvents } from "@/database/schema";
 import { and, gte, lte, eq, ne, notInArray, or, sql, desc, inArray, isNotNull, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { requireManagerPermission } from "@/lib/auth/session";
@@ -10,6 +10,8 @@ import { startOfDay, endOfDay, addDays, differenceInCalendarDays, format, isVali
 import { registerShifts } from "@/database/schema";
 import { calculateExpectedCash, calculateVariance } from "@/lib/finance-calculations";
 import { revalidatePath } from "next/cache";
+import { evaluateFullRefund } from "@/lib/finance/refund-policy";
+import { z } from "zod";
 
 export interface FinancialStats {
   orderValue: number;
@@ -858,5 +860,133 @@ export async function markOrderPaid(orderId: string): Promise<{ success: boolean
   } catch (error) {
     console.error("Mark paid error:", error);
     return { success: false, error: "Failed to mark order as paid" };
+  }
+}
+
+const refundRequestSchema = z.object({
+  orderId: z.string().min(1).max(12),
+  requestId: z.string().uuid(),
+  reason: z.string().trim().min(1).max(255),
+});
+
+/** Records a full restaurant-processed refund. No payment provider is called. */
+export async function refundPaidOrder(orderId: string, requestId: string, reason: string) {
+  const session = await requireManagerPermission("finance", "update");
+  if (!session.restaurantId) return { success: false as const, error: "No restaurant context." };
+  const parsed = refundRequestSchema.safeParse({ orderId, requestId, reason });
+  if (!parsed.success) return { success: false as const, error: "Enter a valid refund reason and retry." };
+
+  const idempotencyKey = `restaurant-refund:${parsed.data.orderId}:${parsed.data.requestId}`;
+  try {
+    const result = await db.transaction(async (tx) => {
+      // Match register-close's exclusive lock and payment's shared lock so a cash
+      // refund is included in exactly one open shift's drawer reconciliation.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext(${`register:${session.restaurantId}`}))`);
+
+      const [order] = await tx.select().from(orders).where(and(
+        eq(orders.id, parsed.data.orderId), eq(orders.restaurantId, session.restaurantId!),
+      )).limit(1).for("update");
+      if (!order) return { success: false as const, error: "Order not found." };
+
+      const [priorRequest] = await tx.select({
+        orderId: financialEvents.orderId,
+        type: financialEvents.type,
+        direction: financialEvents.direction,
+      }).from(financialEvents).where(and(
+        eq(financialEvents.restaurantId, session.restaurantId!),
+        eq(financialEvents.idempotencyKey, idempotencyKey),
+      )).limit(1);
+      if (priorRequest) {
+        if (priorRequest.orderId === order.id && priorRequest.type === "refund" && priorRequest.direction === "out") {
+          return { success: true as const, duplicate: true };
+        }
+        return { success: false as const, error: "This refund request key was already used." };
+      }
+
+      const paymentLedger = await tx.select({
+        type: financialEvents.type,
+        direction: financialEvents.direction,
+        amount: financialEvents.amount,
+        paymentMethod: financialEvents.paymentMethod,
+      }).from(financialEvents).where(and(
+        eq(financialEvents.restaurantId, session.restaurantId!),
+        eq(financialEvents.orderId, order.id),
+      ));
+      const paymentRows = paymentLedger.filter((event) => event.type === "payment" && event.direction === "in");
+      const refundRows = paymentLedger.filter((event) => event.type === "refund" && event.direction === "out");
+      const paidAmount = paymentRows.reduce((total, event) => total + event.amount, 0);
+      const refundedAmount = refundRows.reduce((total, event) => total + event.amount, 0);
+      if (paymentRows.length > 1) {
+        return { success: false as const, error: "This order has multiple payment records and needs finance review before refunding." };
+      }
+      const paymentMethod = paymentRows[0]?.paymentMethod;
+      const decision = evaluateFullRefund(order.paymentStatus, paidAmount, refundedAmount);
+      if (!decision.allowed) return { success: false as const, error: decision.error };
+      if (!paymentMethod) return { success: false as const, error: "A verified payment method is required before refunding this order." };
+
+      const [activeShift] = await tx.select({ id: registerShifts.id }).from(registerShifts).where(and(
+        eq(registerShifts.restaurantId, session.restaurantId!), eq(registerShifts.status, "open"),
+      )).limit(1);
+      const isCash = paymentMethod === "Cash" || paymentMethod === "COD";
+      if (isCash && !activeShift) {
+        return { success: false as const, error: "Open a register shift before recording a cash refund." };
+      }
+
+      const [refundEvent] = await tx.insert(financialEvents).values({
+        restaurantId: session.restaurantId!,
+        orderId: order.id,
+        shiftId: activeShift?.id ?? null,
+        type: "refund",
+        direction: "out",
+        amount: decision.refundableAmount,
+        paymentMethod,
+        idempotencyKey,
+        reference: `Refund for ${order.id}`,
+        reason: parsed.data.reason,
+        recordedBy: session.id,
+      }).onConflictDoNothing().returning({ id: financialEvents.id });
+      if (!refundEvent) {
+        return { success: false as const, error: "This refund request was already processed. Refresh the order before retrying." };
+      }
+
+      const [updatedOrder] = await tx.update(orders).set({
+        paymentStatus: "refunded",
+        updatedAt: new Date(),
+        orderVersion: sql<number>`${orders.orderVersion} + 1`,
+      }).where(and(
+        eq(orders.id, order.id), eq(orders.restaurantId, session.restaurantId!),
+        eq(orders.paymentStatus, "paid"), eq(orders.orderVersion, order.orderVersion),
+      )).returning({ id: orders.id });
+      if (!updatedOrder) throw new Error("This order changed while the refund was being recorded. Refresh and retry.");
+
+      await tx.insert(activityLog).values({
+        restaurantId: session.restaurantId!,
+        userId: session.id,
+        action: "Order Refunded",
+        targetType: "order",
+        targetId: order.id,
+        metadata: {
+          amount: decision.refundableAmount,
+          paymentMethod,
+          reason: parsed.data.reason,
+          idempotencyKey,
+          financialEventId: refundEvent.id,
+        },
+      });
+      return { success: true as const, duplicate: false };
+    });
+
+    if (!result.success) return result;
+    if (!result.duplicate) {
+      revalidatePath("/admin/finance");
+      revalidatePath("/admin/register");
+      revalidatePath("/admin/orders");
+      revalidatePath("/admin/orders/history");
+      revalidatePath(`/admin/orders/details/${parsed.data.orderId}`);
+    }
+    return result;
+  } catch (error) {
+    console.error("Refund order error:", error);
+    return { success: false as const, error: "Could not record the refund. Refresh the order and try again." };
   }
 }

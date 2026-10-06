@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { boardStatus, canKitchenTransition, canTransitionForFulfillment, initialOrderStatus } from "../../lib/orders/fsm";
+import { ACTIVE_DINE_IN_ORDER_STATUSES, boardStatus, canKitchenTransition, canRemoveOrderItem, canTransitionForFulfillment, initialOrderStatus } from "../../lib/orders/fsm";
 
 describe("restaurant order lifecycle", () => {
   it("starts staff-entered orders accepted and customer orders pending", () => {
@@ -24,6 +24,19 @@ describe("restaurant order lifecycle", () => {
   it("keeps delayed orders visible in the preparing lane as an issue", () => {
     assert.equal(boardStatus("delayed"), "preparing");
     assert.equal(canTransitionForFulfillment("delayed", "preparing", "delivery"), true);
+  });
+
+  it("allows ordinary item removal only while the order and line are both pending", () => {
+    assert.equal(canRemoveOrderItem("pending", "pending"), true);
+    for (const status of ["approved", "preparing", "ready_for_pickup", "out_for_delivery", "delivered"] as const) {
+      assert.equal(canRemoveOrderItem(status, "pending"), false, `${status} item must be protected`);
+    }
+    assert.equal(canRemoveOrderItem("pending", "preparing"), false);
+    assert.equal(canRemoveOrderItem("pending", "served"), false);
+  });
+
+  it("uses one active dine-in status list that includes delayed orders", () => {
+    assert.deepEqual(ACTIVE_DINE_IN_ORDER_STATUSES, ["pending", "approved", "preparing", "ready_for_pickup", "delayed"]);
   });
 
   it("limits kitchen state changes to preparation and ready", () => {

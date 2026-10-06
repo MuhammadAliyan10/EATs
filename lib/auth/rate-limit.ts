@@ -28,6 +28,10 @@ const publicPolicies: Record<PublicRateLimitScope, { ip: number; windowMs: numbe
   analytics: { ip: 600, windowMs: WINDOW_MS },
 };
 
+const developmentWindows = new Map<string, { count: number; resetAt: number }>();
+const maxDevelopmentWindows = 8192;
+let warnedAboutDevelopmentRateLimit = false;
+
 const consumeScript = `
 local allowed = 1
 local retryAfter = 0
@@ -103,31 +107,81 @@ async function consumeDimensions(
   scope: string,
   dimensions: ReadonlyArray<{ name: string; value: string; limit: number }>,
   windowMs: number,
+  allowDevelopmentFallback = true,
 ): Promise<RateLimitDecision> {
   if (!dimensions.length || !Number.isSafeInteger(windowMs) || windowMs < 1000 || windowMs > 24 * 60 * 60 * 1000) {
     throw new TypeError("Invalid rate-limit policy.");
   }
-  const config = redisConfiguration();
-  const keys = dimensions.map(({ name, value }) => {
+  const dimensionKeys = dimensions.map(({ name, value }) => {
     if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) throw new TypeError("Invalid rate-limit dimension.");
-    return `${config.prefix}:${scope}:${name}:${safeIdentifier(value)}`;
+    return `${scope}:${name}:${safeIdentifier(value)}`;
   });
   if (dimensions.some(({ limit }) => !Number.isSafeInteger(limit) || limit < 1)) throw new TypeError("Invalid rate-limit policy.");
-  const result = await redisCommand(["EVAL", consumeScript, String(keys.length), ...keys, String(windowMs), ...dimensions.map(({ limit }) => String(limit))]);
-  if (!Array.isArray(result) || result.length !== 2 || (result[0] !== 0 && result[0] !== 1) || typeof result[1] !== "number") {
-    throw new RateLimitUnavailableError();
+  try {
+    const config = redisConfiguration();
+    const keys = dimensionKeys.map((key) => `${config.prefix}:${key}`);
+    const result = await redisCommand(["EVAL", consumeScript, String(keys.length), ...keys, String(windowMs), ...dimensions.map(({ limit }) => String(limit))]);
+    if (!Array.isArray(result) || result.length !== 2 || (result[0] !== 0 && result[0] !== 1) || typeof result[1] !== "number") {
+      throw new RateLimitUnavailableError();
+    }
+    return result[0] === 1
+      ? { allowed: true, retryAfterSeconds: 0 }
+      : { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(result[1])) };
+  } catch (error) {
+    if (!allowDevelopmentFallback || process.env.NODE_ENV !== "development" || !(error instanceof RateLimitUnavailableError)) throw error;
+    if (!warnedAboutDevelopmentRateLimit) {
+      console.warn("Upstash is unavailable in development; using process-local rate limiting.");
+      warnedAboutDevelopmentRateLimit = true;
+    }
+    return consumeDevelopmentDimensions(scope, dimensions, windowMs);
   }
-  return result[0] === 1
-    ? { allowed: true, retryAfterSeconds: 0 }
-    : { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(result[1])) };
+}
+
+function consumeDevelopmentDimensions(
+  scope: string,
+  dimensions: ReadonlyArray<{ name: string; value: string; limit: number }>,
+  windowMs: number,
+): RateLimitDecision {
+  const now = Date.now();
+  const entries = dimensions.map(({ name, value, limit }) => ({
+    key: `${scope}:${name}:${safeIdentifier(value)}`,
+    limit,
+  }));
+  const newKeys = entries.reduce((count, entry) => count + (developmentWindows.has(entry.key) ? 0 : 1), 0);
+
+  if (developmentWindows.size + newKeys > maxDevelopmentWindows) {
+    for (const [key, entry] of developmentWindows) {
+      if (entry.resetAt <= now) developmentWindows.delete(key);
+    }
+  }
+  if (developmentWindows.size + entries.reduce((count, entry) => count + (developmentWindows.has(entry.key) ? 0 : 1), 0) > maxDevelopmentWindows) {
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(windowMs / 1000)) };
+  }
+
+  let allowed = true;
+  let retryAfterSeconds = 0;
+  for (const { key, limit } of entries) {
+    let window = developmentWindows.get(key);
+    if (!window || window.resetAt <= now) {
+      window = { count: 0, resetAt: now + windowMs };
+      developmentWindows.set(key, window);
+    }
+    window.count += 1;
+    if (window.count > limit) {
+      allowed = false;
+      retryAfterSeconds = Math.max(retryAfterSeconds, Math.max(1, Math.ceil((window.resetAt - now) / 1000)));
+    }
+  }
+  return allowed ? { allowed: true, retryAfterSeconds: 0 } : { allowed: false, retryAfterSeconds };
 }
 
 export function consumeRateLimitForTest(
   scope: string,
   dimensions: ReadonlyArray<{ name: string; value: string; limit: number }>,
   windowMs: number,
+  allowDevelopmentFallback = false,
 ): Promise<RateLimitDecision> {
-  return consumeDimensions(scope, dimensions, windowMs);
+  return consumeDimensions(scope, dimensions, windowMs, allowDevelopmentFallback);
 }
 
 async function clearDimensions(scope: string, dimensions: ReadonlyArray<{ name: string; value: string }>): Promise<void> {
