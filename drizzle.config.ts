@@ -1,13 +1,17 @@
 import { defineConfig } from "drizzle-kit";
-import * as dotenv from "dotenv";
+import { loadEnvConfig } from "@next/env";
 
-dotenv.config();
+// Load environment files with the same precedence as the Next.js runtime,
+// including .env.local, so Drizzle cannot silently inspect another branch.
+loadEnvConfig(process.cwd());
 
 export default defineConfig({
   schema: "./database/schema.ts",
   out: "./database/migrations",
   dialect: "postgresql",
   dbCredentials: {
-    url: process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL || "",
+    // Match the URL used by the application runtime. Do not silently target a
+    // different Neon branch through framework-generated POSTGRES_* variables.
+    url: process.env.DATABASE_URL || "",
   },
 });

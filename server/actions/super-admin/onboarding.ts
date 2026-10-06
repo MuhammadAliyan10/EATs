@@ -18,9 +18,6 @@ const tenantOnboardingSchema = z.object({
   longitude: z.coerce.number().min(-180).max(180).transform(String),
   baseDeliveryFee: z.number().int().min(0).max(100_000_000),
   maxDeliveryRadiusKm: z.coerce.number().positive().max(500).transform(String),
-  commissionRate: z.coerce.number().min(0).max(100).transform(String),
-  fixedFeePerOrder: z.number().int().min(0).max(100_000_000),
-  subscriptionTier: z.enum(["starter", "pro", "enterprise"]),
   contactName: z.string().trim().min(1).max(120),
   contactPhone: z.string().trim().min(7).max(20),
   adminName: z.string().trim().min(1).max(120),
@@ -46,9 +43,6 @@ export type TenantOnboardingInput = {
   longitude: string;
   baseDeliveryFee: number;
   maxDeliveryRadiusKm: string;
-  commissionRate: string;
-  fixedFeePerOrder: number;
-  subscriptionTier: "starter" | "pro" | "enterprise";
   contactName: string;
   contactPhone: string;
   // First Admin
@@ -77,9 +71,9 @@ export async function onboardNewTenant(input: TenantOnboardingInput) {
       longitude:              parsed.longitude,
       baseDeliveryFee:        parsed.baseDeliveryFee,
       maxDeliveryRadiusKm:    parsed.maxDeliveryRadiusKm,
-      commissionRate:         parsed.commissionRate,
-      fixedFeePerOrder:       parsed.fixedFeePerOrder,
-      subscriptionTier:       parsed.subscriptionTier,
+      commissionRate:         "0",
+      fixedFeePerOrder:       0,
+      subscriptionTier:       "starter",
       contactName:            parsed.contactName,
       contactPhone:           parsed.contactPhone,
       isActive:               true,
@@ -120,7 +114,6 @@ export type FeatureFlagsInput = {
     dineIn:      boolean;
     onlineStore: boolean;
   };
-  subscriptionTier: "starter" | "pro" | "enterprise";
 };
 
 export async function updateTenantFeatures(input: FeatureFlagsInput) {
@@ -128,7 +121,6 @@ export async function updateTenantFeatures(input: FeatureFlagsInput) {
   const parsed = z.object({
     restaurantId: z.string().uuid(),
     features: restaurantFeaturesSchema,
-    subscriptionTier: z.enum(["starter", "pro", "enterprise"]),
   }).parse(input);
 
   if (!parsed.features.onlineStore && (parsed.features.delivery || parsed.features.pickup || parsed.features.dineIn || parsed.features.qr)) {
@@ -143,7 +135,7 @@ export async function updateTenantFeatures(input: FeatureFlagsInput) {
 
   await db.transaction(async (tx) => {
     const [updated] = await tx.update(restaurants)
-      .set({ features: parsed.features, subscriptionTier: parsed.subscriptionTier })
+      .set({ features: parsed.features })
       .where(eq(restaurants.id, parsed.restaurantId)).returning({ id: restaurants.id });
     if (!updated) throw new Error("Restaurant not found.");
     await tx.insert(activityLog).values({ userId: null, action: "platform.tenant.capabilities_updated", targetType: "restaurant", targetId: updated.id, metadata: { actorPlatformAdminId: actor.id } });

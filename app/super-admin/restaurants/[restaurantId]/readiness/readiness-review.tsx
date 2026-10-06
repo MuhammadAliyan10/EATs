@@ -12,9 +12,9 @@ type Props = { data: NonNullable<Awaited<ReturnType<typeof getManagedRestaurant>
 const groups = [
   ["profile", "Business identity"], ["admins", "Admin access"], ["capabilities", "Capabilities"],
   ["menu", "Menu orderability"], ["fulfillment", "Fulfillment & hours"], ["tables", "Dine-in & QR"],
-  ["payments", "Payments"], ["commercial", "Commercial configuration"],
+  ["payments", "Payments"],
 ] as const;
-const tabFor: Record<string, string> = { profile: "profile", admins: "admins", capabilities: "capabilities", menu: "profile", fulfillment: "fulfillment", tables: "fulfillment", payments: "payments", commercial: "commercial" };
+const tabFor: Record<string, string> = { profile: "profile", admins: "admins", capabilities: "capabilities", menu: "profile", fulfillment: "fulfillment", tables: "fulfillment", payments: "payments" };
 
 export function ReadinessReview({ data }: Props) {
   const { restaurant: r, readiness } = data;

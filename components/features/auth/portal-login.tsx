@@ -13,8 +13,7 @@ import type { LoginEmailCheckResponse, LoginResponse } from "@/server/actions/au
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Form, FormControl, FormField, FormItem, FormMessage } from "@/components/ui/form";
 
 type PortalKind = "restaurant" | "platform";
 type LoginAction = (input: LoginInput) => Promise<LoginResponse>;

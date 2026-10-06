@@ -57,7 +57,7 @@ function getRestaurantReadiness(input: {
     name: input.name, slug: "draft", citySlug: input.citySlug, isActive: false, contactPhone: input.contactPhone, phoneNumber: input.phoneNumber,
     headline: input.headline, description: input.description, location: input.location, logoUrl: null, bannerUrl: null,
     latitude: input.latitude, longitude: input.longitude, baseDeliveryFee: 0, baseDeliveryDistanceKm: "0", extraFeePerKm: 0,
-    maxDeliveryRadiusKm: input.maxDeliveryRadiusKm, commissionRate: "0", fixedFeePerOrder: 0, subscriptionTier: "starter",
+    maxDeliveryRadiusKm: input.maxDeliveryRadiusKm,
     features: input.features, paymentOptions: input.paymentOptions, menuImageCount: 0, hasSocialLinks: false, activeAdminCount: 1, linkedAdminCount: 1,
     orderableMenuItemCount: Number(input.hasMenuItem), activeTableCount: Number(input.hasTable),
     qrReadyTableCount: input.features.qr ? Number(input.hasTable) : 0, businessHoursValue: null,
@@ -81,8 +81,7 @@ export async function getRestaurantDirectory(input: z.input<typeof directoryInpu
   const page = Math.min(parsed.page, Math.max(1, pageCount));
   const items = filtered.slice((page - 1) * parsed.pageSize, page * parsed.pageSize).map((row) => ({
     id: row.id, name: row.name, slug: row.slug, citySlug: row.citySlug, logoUrl: row.logoUrl,
-    isActive: row.isActive, subscriptionTier: row.subscriptionTier, commissionRate: row.commissionRate,
-    fixedFeePerOrder: row.fixedFeePerOrder, baseDeliveryFee: row.baseDeliveryFee, maxDeliveryRadiusKm: row.maxDeliveryRadiusKm,
+    isActive: row.isActive, baseDeliveryFee: row.baseDeliveryFee, maxDeliveryRadiusKm: row.maxDeliveryRadiusKm,
     contactPhone: row.contactPhone, phoneNumber: row.phoneNumber, headline: row.headline, description: row.description,
     location: row.location, latitude: row.latitude, longitude: row.longitude, features: row.features, createdAt: row.createdAt,
     model: row.readiness.model, readiness: row.readiness.status === "blocked" ? "needs_setup" as const : row.readiness.status,
@@ -127,7 +126,7 @@ export async function getLaunchReadinessDirectory(input: z.input<typeof launchDi
   const page = Math.min(parsed.page, Math.max(1, pageCount));
   const items = filtered.slice((page - 1) * parsed.pageSize, page * parsed.pageSize).map((row) => ({
     id: row.id, name: row.name, slug: row.slug, citySlug: row.citySlug, isActive: row.isActive,
-    subscriptionTier: row.subscriptionTier, features: row.features, lastUpdatedAt: row.lastUpdatedAt,
+    features: row.features, lastUpdatedAt: row.lastUpdatedAt,
     readiness: row.readiness,
   }));
   return { items, total: filtered.length, page, pageSize: parsed.pageSize, pageCount, summary, cities: [...new Set(all.map((row) => row.citySlug).filter(Boolean))].sort() };
@@ -144,7 +143,7 @@ const onboardingInput = z.object({
   name: z.string().trim().min(2).max(120), slug: z.string().trim().min(2).max(80).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/), citySlug: z.string().trim().min(2).max(80), socialLinks: socialLinksSchema.default({}),
   model: z.enum(["listing", "digital", "commerce"]), isActive: z.boolean(), headline: z.string().trim().max(160).default(""), description: z.string().trim().max(2000).default(""), location: z.string().trim().max(300).default(""),
   latitude: z.coerce.number().min(-90).max(90).default(0), longitude: z.coerce.number().min(-180).max(180).default(0), contactName: z.string().trim().max(120).default(""), contactPhone: requiredPakistaniPhone, phoneNumber: optionalPakistaniPhone.default(""), contactEmail: z.union([z.string().trim().email().max(255), z.literal("")]).default(""), logoUrl: z.string().url().or(z.literal("")).default(""), bannerUrl: z.string().url().or(z.literal("")).default(""), discoveryKeywords: restaurantKeywordsSchema.default([]),
-  subscriptionTier: z.enum(["starter", "pro", "enterprise"]), commissionRate: z.coerce.number().min(0).max(100), fixedFeePerOrder: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryFee: z.coerce.number().int().min(0).max(100_000_000), extraFeePerKm: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryDistanceKm: z.coerce.number().min(0).max(500), maxDeliveryRadiusKm: z.coerce.number().min(0).max(500),
+  baseDeliveryFee: z.coerce.number().int().min(0).max(100_000_000), extraFeePerKm: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryDistanceKm: z.coerce.number().min(0).max(500), maxDeliveryRadiusKm: z.coerce.number().min(0).max(500),
   features: restaurantFeaturesSchema, businessHours: businessHoursSchema, paymentOptions: z.object({ cashOnDelivery: z.boolean(), jazzCash: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80) }), easyPaisa: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80) }), bankTransfer: z.object({ enabled: z.boolean(), accountTitle: z.string().max(120), accountNumber: z.string().max(80), bankName: z.string().max(120), iban: z.string().max(80) }) }),
   adminName: z.string().trim().min(2).max(120), adminEmail: z.string().trim().email().max(255).transform((email) => email.toLowerCase()), adminPhone: requiredPakistaniPhone, adminPassword: z.string().min(12).max(200),
 });
@@ -185,7 +184,7 @@ export async function createManagedRestaurant(input: z.input<typeof onboardingIn
       id: restaurantId, name: parsed.name, slug: parsed.slug, citySlug: parsed.citySlug, isActive: parsed.isActive,
       latitude: String(parsed.latitude), longitude: String(parsed.longitude), contactName: parsed.contactName || null, contactPhone: parsed.contactPhone || null, phoneNumber: parsed.phoneNumber || parsed.contactPhone || null, contactEmail: parsed.contactEmail || null,
       headline: parsed.headline || null, description: parsed.description || null, location: parsed.location || null, logoUrl: parsed.logoUrl || null, bannerUrl: parsed.bannerUrl || null, discoveryKeywords: parsed.discoveryKeywords, socialLinks: parsed.socialLinks,
-      subscriptionTier: parsed.subscriptionTier, commissionRate: String(parsed.commissionRate), fixedFeePerOrder: parsed.fixedFeePerOrder, baseDeliveryFee: parsed.baseDeliveryFee, extraFeePerKm: parsed.extraFeePerKm, baseDeliveryDistanceKm: String(parsed.baseDeliveryDistanceKm), maxDeliveryRadiusKm: String(parsed.maxDeliveryRadiusKm),
+      subscriptionTier: "starter", commissionRate: "0", fixedFeePerOrder: 0, baseDeliveryFee: parsed.baseDeliveryFee, extraFeePerKm: parsed.extraFeePerKm, baseDeliveryDistanceKm: String(parsed.baseDeliveryDistanceKm), maxDeliveryRadiusKm: String(parsed.maxDeliveryRadiusKm),
       features: parsed.features, paymentOptions: parsed.paymentOptions, currentBalance: 0,
     }).returning({ id: restaurants.id, name: restaurants.name });
     if (!restaurant) throw new Error("Restaurant could not be created.");
@@ -321,12 +320,6 @@ export async function discardUnattachedRestaurantAsset(restaurantId: string, inp
   return { success: true as const };
 }
 
-export async function updateRestaurantCommercial(restaurantId: string, input: unknown) {
-  const actor = await checkGodMode(); const id = tenantIdSchema.parse(restaurantId);
-  const value = z.object({ subscriptionTier: z.enum(["starter", "pro", "enterprise"]), commissionRate: z.coerce.number().min(0).max(100), fixedFeePerOrder: z.coerce.number().int().min(0).max(100_000_000) }).parse(input);
-  await db.transaction(async (tx) => { const [updated] = await tx.update(restaurants).set({ ...value, commissionRate: String(value.commissionRate) }).where(eq(restaurants.id, id)).returning({ id: restaurants.id }); if (!updated) throw new Error("Restaurant not found."); await tx.insert(activityLog).values({ userId: null, action: "platform.tenant.commercial_updated", targetType: "restaurant", targetId: id, metadata: { actorPlatformAdminId: actor.id } }); });
-  revalidatePath("/super-admin/restaurants"); revalidatePath(`/super-admin/restaurants/${id}`); revalidatePath("/super-admin/restaurants/coverage"); return { success: true };
-}
 export async function updateRestaurantFulfillment(restaurantId: string, input: unknown) {
   const actor = await checkGodMode(); const id = tenantIdSchema.parse(restaurantId);
   const value = z.object({ baseDeliveryFee: z.coerce.number().int().min(0).max(100_000_000), extraFeePerKm: z.coerce.number().int().min(0).max(100_000_000), baseDeliveryDistanceKm: z.coerce.number().min(0).max(500), maxDeliveryRadiusKm: z.coerce.number().min(0).max(500) }).parse(input);
@@ -384,8 +377,8 @@ export async function toggleRestaurantStatus(id: string, isActive: boolean) {
         phoneNumber: tenant.phoneNumber, headline: tenant.headline, description: tenant.description, location: tenant.location,
         logoUrl: tenant.logoUrl, bannerUrl: tenant.bannerUrl, latitude: String(tenant.latitude), longitude: String(tenant.longitude),
         baseDeliveryFee: tenant.baseDeliveryFee, baseDeliveryDistanceKm: String(tenant.baseDeliveryDistanceKm), extraFeePerKm: tenant.extraFeePerKm,
-        maxDeliveryRadiusKm: String(tenant.maxDeliveryRadiusKm), commissionRate: String(tenant.commissionRate), fixedFeePerOrder: tenant.fixedFeePerOrder,
-        subscriptionTier: tenant.subscriptionTier, features: tenant.features, paymentOptions: tenant.paymentOptions,
+        maxDeliveryRadiusKm: String(tenant.maxDeliveryRadiusKm),
+        features: tenant.features, paymentOptions: tenant.paymentOptions,
         menuImageCount: tenant.menuImages.length, hasSocialLinks: !!tenant.socialLinks && Object.values(tenant.socialLinks).some((value) => typeof value === "string" && value.trim().length > 0),
         activeAdminCount: Number(adminCounts?.active ?? 0), linkedAdminCount: Number(adminCounts?.total ?? 0),
         orderableMenuItemCount: Number(menuCounts?.total ?? 0), activeTableCount: Number(tableCounts?.total ?? 0),

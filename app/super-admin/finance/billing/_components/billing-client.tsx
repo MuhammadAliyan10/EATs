@@ -71,9 +71,9 @@ function downloadCsv(rows: string[][], filename: string) {
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = filename; anchor.click(); URL.revokeObjectURL(url);
 }
 
-export function BillingClient() {
+export function BillingClient({ initialTab = "overview", initialRestaurantSearch = "" }: { initialTab?: string; initialRestaurantSearch?: string }) {
   const client = useQueryClient();
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState(initialTab);
   const [range, setRange] = useState<BillingRange>("this_month");
   const [customFrom, setCustomFrom] = useState(karachiToday().slice(0, 7) + "-01");
   const [customTo, setCustomTo] = useState(karachiToday());
@@ -92,8 +92,8 @@ export function BillingClient() {
   const [paymentMethod, setPaymentMethod] = useState("all");
   const [paymentFrom, setPaymentFrom] = useState(() => getMonthRange().start);
   const [paymentTo, setPaymentTo] = useState(karachiToday);
-  const [subscriptionSearchInput, setSubscriptionSearchInput] = useState("");
-  const [subscriptionSearch, setSubscriptionSearch] = useState("");
+  const [subscriptionSearchInput, setSubscriptionSearchInput] = useState(initialRestaurantSearch);
+  const [subscriptionSearch, setSubscriptionSearch] = useState(initialRestaurantSearch);
   const [subscriptionPage, setSubscriptionPage] = useState(1);
   const [subscriptionCity, setSubscriptionCity] = useState("all");
   const [subscriptionPlan, setSubscriptionPlan] = useState("all");

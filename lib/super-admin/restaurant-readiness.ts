@@ -7,7 +7,7 @@ import { businessHoursSchema } from "@/lib/store-hours";
 
 export type ReadinessStatus = "ready" | "blocked" | "warning";
 export type ReadinessSeverity = "blocker" | "warning";
-export type ReadinessTarget = "profile" | "capabilities" | "fulfillment" | "payments" | "admins" | "menu" | "tables" | "commercial";
+export type ReadinessTarget = "profile" | "capabilities" | "fulfillment" | "payments" | "admins" | "menu" | "tables";
 export type ReadinessCheckCode =
   | "MISSING_NAME" | "MISSING_SLUG" | "MISSING_CITY" | "MISSING_CONTACT" | "MISSING_LOCATION"
   | "MISSING_ADMIN" | "INVALID_ADMIN_LINK" | "MISSING_LOGO" | "MISSING_BANNER" | "WEAK_DESCRIPTION"
@@ -15,7 +15,7 @@ export type ReadinessCheckCode =
   | "PICKUP_CONFIGURED" | "MISSING_PROFILE_MEDIA" | "MISSING_SOCIAL_LINKS"
   | "MISSING_DELIVERY_LOCATION" | "INVALID_DELIVERY_RADIUS" | "INVALID_DELIVERY_FEE"
   | "INVALID_DELIVERY_DISTANCE"
-  | "MISSING_DINE_IN_TABLE" | "MISSING_QR_SETUP" | "INVALID_CAPABILITIES" | "INVALID_COMMISSION" | "INVALID_PLAN"
+  | "MISSING_DINE_IN_TABLE" | "MISSING_QR_SETUP" | "INVALID_CAPABILITIES"
   | "INVALID_LEGACY_CONFIG";
 
 export type ReadinessCheck = {
@@ -53,9 +53,6 @@ export type ReadinessInput = {
   baseDeliveryDistanceKm: string;
   extraFeePerKm: number;
   maxDeliveryRadiusKm: string;
-  commissionRate: string;
-  fixedFeePerOrder: number;
-  subscriptionTier: string;
   features: unknown;
   paymentOptions: unknown;
   menuImageCount: number;
@@ -104,9 +101,6 @@ export function evaluateRestaurantReadiness(input: ReadinessInput): RestaurantRe
   if (!input.menuImageCount) add(check("MISSING_PROFILE_MEDIA", "warning", "Menu or gallery images", "Add profile/menu images when available; these are optional and do not block a listing.", "profile"));
   if (legacyInvalid) add(check("INVALID_LEGACY_CONFIG", "blocker", "Legacy configuration needs review", "Capabilities or payment settings do not match the current schema. Review the configuration before activation; readiness cannot safely be inferred.", "capabilities"));
   if (invalidPaymentDetails) add(check("INVALID_PAYMENT_DETAILS", "blocker", "Payment configuration needs review", invalidPaymentDetails, "payments"));
-  const commission = Number(input.commissionRate);
-  add(check("INVALID_COMMISSION", Number.isFinite(commission) && commission >= 0 && commission <= 100 && Number.isInteger(input.fixedFeePerOrder) && input.fixedFeePerOrder >= 0 ? null : "blocker", "Commission and fixed fee", "Set a commission from 0–100% and a non-negative fixed fee per order.", "commercial"));
-  add(check("INVALID_PLAN", ["starter", "pro", "enterprise"].includes(input.subscriptionTier) ? null : "blocker", "Subscription tier", "Choose a supported subscription tier.", "commercial"));
 
   if (features) {
     const hasOrderMode = features.delivery || features.pickup || features.dineIn || features.qr;
@@ -160,8 +154,7 @@ export async function loadPlatformRestaurantReadiness(restaurantIds?: string[]) 
     headline: restaurants.headline, description: restaurants.description, location: restaurants.location,
     logoUrl: restaurants.logoUrl, bannerUrl: restaurants.bannerUrl, latitude: restaurants.latitude,
     longitude: restaurants.longitude, baseDeliveryFee: restaurants.baseDeliveryFee, baseDeliveryDistanceKm: restaurants.baseDeliveryDistanceKm, extraFeePerKm: restaurants.extraFeePerKm,
-    maxDeliveryRadiusKm: restaurants.maxDeliveryRadiusKm, commissionRate: restaurants.commissionRate,
-    fixedFeePerOrder: restaurants.fixedFeePerOrder, subscriptionTier: restaurants.subscriptionTier,
+    maxDeliveryRadiusKm: restaurants.maxDeliveryRadiusKm,
     features: restaurants.features, paymentOptions: restaurants.paymentOptions, menuImages: restaurants.menuImages,
     socialLinks: restaurants.socialLinks, createdAt: restaurants.createdAt,
   }).from(restaurants).where(restaurantIds ? inArray(restaurants.id, restaurantIds) : undefined);
@@ -186,7 +179,7 @@ export async function loadPlatformRestaurantReadiness(restaurantIds?: string[]) 
   const updated = new Map(activityRows.map((row) => [row.restaurantId, row.lastUpdatedAt]));
   return tenants.map((tenant) => {
     const readinessInput: ReadinessInput = {
-      ...tenant, latitude: String(tenant.latitude), longitude: String(tenant.longitude), maxDeliveryRadiusKm: String(tenant.maxDeliveryRadiusKm), commissionRate: String(tenant.commissionRate),
+      ...tenant, latitude: String(tenant.latitude), longitude: String(tenant.longitude), maxDeliveryRadiusKm: String(tenant.maxDeliveryRadiusKm),
       menuImageCount: tenant.menuImages.length, hasSocialLinks: !!tenant.socialLinks && Object.values(tenant.socialLinks).some((value) => typeof value === "string" && value.trim().length > 0),
       activeAdminCount: activeAdmins.get(tenant.id) ?? 0, linkedAdminCount: linkedAdmins.get(tenant.id) ?? 0,
       activeTableCount: tables.get(tenant.id) ?? 0, qrReadyTableCount: qrTables.get(tenant.id) ?? 0,

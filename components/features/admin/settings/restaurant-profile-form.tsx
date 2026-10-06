@@ -23,6 +23,8 @@ import Image from "next/image";
 import { ImageRemovalConfirm } from "@/components/shared/image-removal-confirm";
 import { useRouter } from "next/navigation";
 import { normalizeRestaurantKeyword, restaurantProfileSchema, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
+import { RestaurantBillingPanel } from "@/components/features/admin/settings/restaurant-billing-panel";
+import type { RestaurantBillingDTO } from "@/server/billing/restaurant-read-model";
 
 type RestaurantFormValues = RestaurantProfileInput;
 const FEATURE_KEYS: Array<keyof RestaurantFormValues["features"]> = ["qr", "dineIn", "delivery", "pickup", "whatsapp", "onlineStore"];
@@ -51,10 +53,6 @@ interface Props {
     baseDeliveryDistanceKm?: string | null;
     extraFeePerKm?: number | null;
     maxDeliveryRadiusKm?: string | null;
-    commissionRate?: string | null;
-    fixedFeePerOrder?: number | null;
-    currentBalance?: number | null;
-    subscriptionTier?: string | null;
     features: {
       qr: boolean;
       dineIn: boolean;
@@ -67,9 +65,10 @@ interface Props {
     reviewCount: number;
   };
   initialHours: BusinessHours;
+  initialBilling: RestaurantBillingDTO;
 }
 
-export function RestaurantProfileForm({ initialData, initialHours }: Props) {
+export function RestaurantProfileForm({ initialData, initialHours, initialBilling }: Props) {
   const router = useRouter();
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
@@ -358,7 +357,7 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
                   <TabsTrigger value="hours" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Business hours</TabsTrigger>
                   <TabsTrigger value="brand" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Brand</TabsTrigger>
                   <TabsTrigger value="reputation" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Reputation</TabsTrigger>
-                  <TabsTrigger value="subscription" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Subscription</TabsTrigger>
+                  <TabsTrigger value="subscription" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Plan &amp; Billing</TabsTrigger>
                 </TabsList>
               </div>
               <TabsContent value="profile" className="mt-0 space-y-6 focus-visible:outline-none">
@@ -791,28 +790,7 @@ export function RestaurantProfileForm({ initialData, initialHours }: Props) {
 
               </TabsContent>
               <TabsContent value="subscription" className="mt-0 space-y-6 focus-visible:outline-none">
-                <div className="pt-6 border-t mt-6">
-                  <h2 className="mb-4 text-lg font-bold tracking-tight text-foreground sm:text-xl">Subscription & Billing</h2>
-                  <div className="space-y-3 bg-muted/30 rounded-xl p-4 border text-sm">
-                    <div className="flex justify-between items-center">
-                      <span className="text-muted-foreground">Current Balance</span>
-                      <span className="font-medium text-foreground font-mono">Rs {initialData.currentBalance?.toFixed(2) || '0.00'}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-muted-foreground">Commission Rate</span>
-                      <span className="font-medium text-foreground">{initialData.commissionRate || '0.00'}%</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-muted-foreground">Fixed Fee/Order</span>
-                      <span className="font-medium text-foreground">Rs {initialData.fixedFeePerOrder || '0'}</span>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-muted-foreground">Subscription Tier</span>
-                      <span className="font-medium text-foreground capitalize px-2 py-0.5 bg-primary/10 text-primary rounded-md text-xs">{initialData.subscriptionTier || 'starter'}</span>
-                    </div>
-                  </div>
-                </div>
-
+                <RestaurantBillingPanel data={initialBilling} />
               </TabsContent>
               <TabsContent value="hours" className="mt-0 max-w-4xl focus-visible:outline-none">
                 <BusinessHoursEditor initialHours={initialHours} />

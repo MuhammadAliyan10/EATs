@@ -1,6 +1,5 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
-import Script from "next/script";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { getStorefrontCapabilities } from "@/lib/storefront/storefront-capabilities";
 import { resolveFulfillmentContext } from "@/lib/storefront/fulfillment-context";
@@ -139,7 +138,7 @@ export default async function RestaurantMenuPage({
 
   return (
     <div className="min-h-[calc(100svh-3.5rem)] bg-muted/40 text-foreground">
-      <Script id="restaurant-structured-data" type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replace(/</g, "\\u003c") }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(schema).replace(/</g, "\\u003c") }} />
       <MarketplaceRestaurantAnnouncements sections={restaurantAnnouncements} />
       <RestaurantIdentity
         restaurant={capabilities}

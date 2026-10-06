@@ -89,6 +89,51 @@ export async function deleteSession(): Promise<void> {
   cookieStore.delete("cc_admin_session");
 }
 
+function safeDatabaseFailure(error: unknown) {
+  const seen = new Set<unknown>();
+  const chain: unknown[] = [];
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && !seen.has(current); depth += 1) {
+    seen.add(current);
+    chain.push(current);
+    current = typeof current === "object" && current !== null && "cause" in current
+      ? (current as { cause?: unknown }).cause
+      : undefined;
+  }
+  const code = (value: unknown) => typeof value === "object" && value !== null && "code" in value
+    ? String((value as { code?: unknown }).code ?? "").slice(0, 40) || undefined
+    : undefined;
+  const diagnosticError = [...chain].reverse().find((value) => value instanceof Error) as Error | undefined;
+  const diagnosticCode = code(diagnosticError) ?? code(error);
+  const rawMessage = diagnosticError?.message ?? "";
+  const message = /failed query|\b(select|insert|update|delete)\b|\bparams\s*:/i.test(rawMessage)
+    ? ""
+    : rawMessage
+    .replace(/(?:postgres(?:ql)?|https?):\/\/\S+/gi, "[redacted-url]")
+    .replace(/\b(password|token|secret|authorization)\s*[:=]\s*\S+/gi, "$1=[redacted]")
+    .slice(0, 180);
+  const diagnosticText = `${message} ${String(diagnosticCode ?? "")}`.toLowerCase();
+  const category = /timeout|timed out/.test(diagnosticText) ? "timeout"
+    : /econnrefused|refused/.test(diagnosticText) ? "connection-refused"
+    : /enotfound|dns/.test(diagnosticText) ? "dns"
+    : /ssl|tls|certificate/.test(diagnosticText) ? "tls"
+    : /terminated|closed|reset/.test(diagnosticText) ? "connection-closed"
+    : "database-query-or-connection";
+  return { name: diagnosticError?.name ?? "UnknownError", code: diagnosticCode, category, causeMessage: message || undefined };
+}
+
+async function sessionDatabaseLookup<T>(scope: string, lookup: () => Promise<T>): Promise<T> {
+  try {
+    return await lookup();
+  } catch (error) {
+    if (process.env.NODE_ENV === "development") {
+      console.error("[auth] session database lookup failed", { scope, ...safeDatabaseFailure(error) });
+    }
+    // A database outage is an operational failure, never an invalid session.
+    throw error;
+  }
+}
+
 export async function getSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   // Support both old and new cookie names during migration
@@ -101,13 +146,13 @@ export async function getSession(): Promise<SessionPayload | null> {
   // session read also checks the source of truth so deactivation, role changes,
   // tenant reassignment, and explicit revocation take effect immediately.
   if (session.role === "super-admin") {
-    const admin = await db.query.platformAdmins.findFirst({
+    const admin = await sessionDatabaseLookup("platform-admin", () => db.query.platformAdmins.findFirst({
       columns: { isActive: true, sessionVersion: true },
       where: eq(platformAdmins.id, session.id),
-    });
+    }));
     if (!admin?.isActive || admin.sessionVersion !== session.sessionVersion) return null;
   } else {
-    const [user] = await db.select({
+    const [user] = await sessionDatabaseLookup("tenant-user", () => db.select({
       role: users.role,
       restaurantId: users.restaurantId,
       isActive: users.isActive,
@@ -116,16 +161,16 @@ export async function getSession(): Promise<SessionPayload | null> {
     }).from(users)
       .leftJoin(restaurants, eq(users.restaurantId, restaurants.id))
       .where(eq(users.id, session.id))
-      .limit(1);
+      .limit(1));
     let draftSetupAdmin = false;
     if (user?.isActive && user.restaurantActive === false && user.role === "admin" && user.restaurantId) {
-      const [setupState] = await db.select({ value: tenantSettings.value })
+      const [setupState] = await sessionDatabaseLookup("draft-setup-marker", () => db.select({ value: tenantSettings.value })
         .from(tenantSettings)
         .where(and(
           eq(tenantSettings.restaurantId, user.restaurantId),
           eq(tenantSettings.key, "onboarding_status"),
         ))
-        .limit(1);
+        .limit(1));
 
       draftSetupAdmin = setupState?.value === "setup";
 
@@ -133,7 +178,7 @@ export async function getSession(): Promise<SessionPayload | null> {
       // recognized from their audit history. A previously launched/suspended
       // tenant is never granted setup access by this compatibility path.
       if (!draftSetupAdmin && !setupState) {
-        const [draftCreation] = await db.select({ id: activityLog.id })
+        const [draftCreation] = await sessionDatabaseLookup("draft-setup-history", () => db.select({ id: activityLog.id })
           .from(activityLog)
           .where(sql`
             ${activityLog.action} = 'platform.tenant.created'
@@ -147,7 +192,7 @@ export async function getSession(): Promise<SessionPayload | null> {
                 and lifecycle.action in ('platform.tenant.activated', 'platform.tenant.suspended')
             )
           `)
-          .limit(1);
+          .limit(1));
         draftSetupAdmin = Boolean(draftCreation);
       }
     }
