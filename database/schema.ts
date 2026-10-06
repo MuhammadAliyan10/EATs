@@ -393,8 +393,9 @@ export const platformAdmins = pgTable("platform_admins", {
   updatedAt:      timestamp("updated_at").defaultNow().notNull(),
 });
 
-// Persistent fixed-window counters used to throttle credential guessing across
-// serverless instances. Entries are periodically pruned after their windows end.
+// Legacy table retained for a rollback-safe Upstash cutover. No application
+// path reads or writes it; drop it in a later migration after old deployments
+// have drained and the Redis limiter has completed its production soak.
 export const authRateLimits = pgTable("auth_rate_limits", {
   key:             varchar("key", { length: 64 }).primaryKey(),
   windowStartedAt: timestamp("window_started_at", { withTimezone: true }).defaultNow().notNull(),

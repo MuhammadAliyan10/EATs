@@ -3,7 +3,7 @@ import { PutObjectCommand } from "@aws-sdk/client-s3";
 import { NextResponse } from "next/server";
 import { getSession, requireAdmin, requireRole } from "@/lib/auth/session";
 import { hasPermission } from "@/lib/auth/rbac";
-import { consumeAdminAttempt } from "@/lib/auth/rate-limit";
+import { consumeAdminAttemptDecision, RateLimitUnavailableError } from "@/lib/auth/rate-limit";
 import { db } from "@/database/db";
 import { restaurants } from "@/database/schema";
 import { eq } from "drizzle-orm";
@@ -23,8 +23,8 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 const STAFF_UPLOAD_ROLES = ["admin", "manager", "kitchen", "waiter", "rider"] as const;
 type UploadPurpose = "menu" | "deal" | "restaurant" | "profile" | "super-admin-restaurant" | "marketplace";
 
-function jsonError(error: string, status: number) {
-  return NextResponse.json({ error }, { status });
+function jsonError(error: string, status: number, headers?: HeadersInit) {
+  return NextResponse.json({ error }, { status, headers });
 }
 
 export async function POST(request: Request) {
@@ -81,8 +81,11 @@ export async function POST(request: Request) {
       limitUserId = session.id;
     }
 
-    if (!(await consumeAdminAttempt("upload", limitScope, limitUserId, purpose === "marketplace" ? 50 : 100))) {
-      return jsonError("Upload request limit reached. Try again later.", 429);
+    const uploadLimit = await consumeAdminAttemptDecision("upload", limitScope, limitUserId, purpose === "marketplace" ? 50 : 100);
+    if (!uploadLimit.allowed) {
+      return jsonError("Upload request limit reached. Try again later.", 429, {
+        "Retry-After": String(uploadLimit.retryAfterSeconds),
+      });
     }
 
     const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -115,6 +118,12 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ publicUrl: `${publicUrlBase}/${key}` });
   } catch (error) {
+    if (error instanceof RateLimitUnavailableError) {
+      return jsonError("Image uploads are temporarily unavailable. Please try again shortly.", 503, {
+        "Retry-After": "30",
+        "Cache-Control": "no-store",
+      });
+    }
     console.error("[image-upload] Upload failed", error);
     const unauthorized = error instanceof Error && error.message.startsWith("UNAUTHORIZED:");
     return jsonError(

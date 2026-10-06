@@ -38,7 +38,7 @@ export async function submitReview(menuItemId: unknown, rawData: unknown) {
   if (!customer) return { success: false, error: "Sign in to write a review." };
   if (!parsedId.success || !parsed.success) return { success: false, error: "Choose a completed order and check the review details." };
   try {
-    if (!(await consumePublicAttempt("review", 5))) return { success: false, error: "Too many review attempts. Please try again later." };
+    if (!(await consumePublicAttempt("review"))) return { success: false, error: "Too many review attempts. Please try again later." };
     const [purchased] = await db.select({ orderItemId: orderItems.id, orderId: orders.id, restaurantId: menuItems.restaurantId, orderType: orders.orderType, orderStatus: orders.status, itemStatus: orderItems.status })
       .from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId)).innerJoin(menuItems, eq(menuItems.id, orderItems.menuItemId))
       .where(and(eq(orderItems.id, parsed.data.orderItemId), eq(orderItems.menuItemId, parsedId.data), or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)), or(eq(orders.status, "delivered"), and(eq(orders.orderType, "dine_in"), eq(orderItems.status, "served"))), ne(orders.status, "cancelled"), ne(orders.status, "rejected"))).limit(1);
@@ -60,7 +60,7 @@ export async function submitRestaurantReview(rawData: unknown) {
   if (!customer) return { success: false, error: "Sign in to write a review." };
   if (!parsed.success) return { success: false, error: "Check the review details and try again." };
   try {
-    if (!(await consumePublicAttempt("review", 5))) return { success: false, error: "Too many review attempts. Please try again later." };
+    if (!(await consumePublicAttempt("review"))) return { success: false, error: "Too many review attempts. Please try again later." };
     const [order] = await db.select({ id: orders.id }).from(orders).where(and(
       eq(orders.id, parsed.data.orderId), eq(orders.restaurantId, parsed.data.restaurantId),
       or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)),

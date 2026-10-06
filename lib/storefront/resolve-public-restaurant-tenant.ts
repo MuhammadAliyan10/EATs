@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/database/db";
-import { restaurants } from "@/database/schema";
+import { cities, restaurants } from "@/database/schema";
 
 export interface ResolvedPublicRestaurantTenant {
   restaurantId: string;
@@ -27,10 +27,12 @@ const resolveCachedPublicRestaurantTenant = cache(async (
       restaurantName: restaurants.name,
     })
     .from(restaurants)
+    .innerJoin(cities, eq(cities.slug, restaurants.citySlug))
     .where(and(
       eq(restaurants.citySlug, citySlug),
       eq(restaurants.slug, restaurantSlug),
       eq(restaurants.isActive, true),
+      eq(cities.isActive, true),
     ))
     .limit(1);
 

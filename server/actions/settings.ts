@@ -7,7 +7,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import { requireRole } from "@/lib/auth/session";
 import { businessHoursSchema, type BusinessHours } from "@/lib/store-hours";
 import { restaurantProfileSchema } from "@/lib/validations/restaurant-profile";
-import { getCachedStoreAvailability } from "@/lib/storefront/store-availability";
+import { getCachedStoreAvailability, lockStorefrontSettings } from "@/lib/storefront/store-availability";
 import { verifyPassword, hashPassword } from "@/lib/auth/password";
 import { deleteSession } from "@/lib/auth/session";
 import { z } from "zod";
@@ -32,6 +32,7 @@ export async function toggleStoreStatus(isOpen: boolean) {
   if (typeof isOpen !== "boolean") return { success: false, error: "Invalid store status." };
   try {
     await db.transaction(async (tx) => {
+      await lockStorefrontSettings(tx, session.restaurantId!);
       await tx.insert(tenantSettings).values({
         restaurantId: session.restaurantId!, key: "is_store_open", value: isOpen.toString(), updatedAt: new Date(),
       }).onConflictDoUpdate({
@@ -78,6 +79,7 @@ export async function pauseStoreFor(minutes: number) {
   try {
     const until = new Date(Date.now() + minutes * 60_000).toISOString();
     await db.transaction(async (tx) => {
+      await lockStorefrontSettings(tx, session.restaurantId!);
       await tx.insert(tenantSettings).values({
         restaurantId: session.restaurantId!, key: "store_pause_until", value: until, updatedAt: new Date(),
       }).onConflictDoUpdate({
@@ -109,6 +111,7 @@ export async function saveBusinessHours(input: unknown) {
   if (!parsed.success) return { success: false, error: parsed.error.issues[0]?.message ?? "Invalid business hours." };
   try {
     await db.transaction(async (tx) => {
+      await lockStorefrontSettings(tx, session.restaurantId!);
       await tx.insert(tenantSettings).values({
         restaurantId: session.restaurantId!,
         key: "business_hours",
@@ -193,6 +196,7 @@ export async function bulkUpdateSettings(input: unknown) {
   const entries = editableSettings.map((key) => [key, parsed.data[key]] as const);
   try {
     await db.transaction(async (tx) => {
+      await lockStorefrontSettings(tx, session.restaurantId!);
       const existingRows = await tx.select({ key: tenantSettings.key, value: tenantSettings.value })
         .from(tenantSettings)
         .where(and(eq(tenantSettings.restaurantId, session.restaurantId!), inArray(tenantSettings.key, [...editableSettings])));

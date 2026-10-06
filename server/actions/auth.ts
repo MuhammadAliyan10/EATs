@@ -28,26 +28,6 @@ export type LoginResponse = LoginResponseSuccess | LoginResponseError;
 
 export type LoginEmailCheckResponse = { exists: boolean } | LoginResponseError;
 
-function isMissingRateLimitTable(error: unknown): boolean {
-  const visited = new Set<object>();
-  let current: unknown = error;
-
-  while (typeof current === "object" && current !== null && !visited.has(current)) {
-    visited.add(current);
-    const candidate = current as { code?: unknown; message?: unknown; cause?: unknown };
-    if (
-      candidate.code === "42P01" &&
-      typeof candidate.message === "string" &&
-      candidate.message.includes("auth_rate_limits")
-    ) {
-      return true;
-    }
-    current = candidate.cause;
-  }
-
-  return false;
-}
-
 function authFailureDiagnostics(error: unknown): Array<{ name: string; code?: string }> {
   const diagnostics: Array<{ name: string; code?: string }> = [];
   const visited = new Set<object>();
@@ -70,11 +50,6 @@ function authFailureDiagnostics(error: unknown): Array<{ name: string; code?: st
 }
 
 function loginFailureResponse(label: string, error: unknown): LoginResponseError {
-  if (isMissingRateLimitTable(error)) {
-    console.error(`${label}: auth_rate_limits table is missing. Apply the pending database migrations.`);
-    return { error: "Unable to sign in right now. Please try again later." };
-  }
-
   // Keep credentials, SQL text, and query parameters out of logs while making
   // operational failures (for example, DB timeouts or missing relations)
   // distinguishable from normal invalid-credential responses.

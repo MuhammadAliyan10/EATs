@@ -1,5 +1,4 @@
 import "dotenv/config";
-import { createHash } from "node:crypto";
 import { Pool } from "@neondatabase/serverless";
 import { assertDemoDatabaseIdentity, assertDemoTargetEnvironment } from "./demo-data-safety";
 
@@ -15,15 +14,6 @@ const USER_IDS = [
   "d3000000-0000-4000-8000-000000000016",
   "d3000000-0000-4000-8000-000000000017",
 ];
-const TEST_EMAILS = [
-  "admin@demo.com", "manager@demo.com", "kitchen@demo.com", "rider1@demo.com",
-  "rider2@demo.com", "rider3@demo.com", "waiter1@demo.com", "waiter2@demo.com",
-];
-
-function digest(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
 async function removeDemo() {
   const target = assertDemoTargetEnvironment(process.env, "remove");
   const pool = new Pool({ connectionString: target.databaseUrl, max: 1, connectionTimeoutMillis: 10_000 });
@@ -117,15 +107,6 @@ async function removeDemo() {
       await del("store_settings", "delete from store_settings where restaurant_id = $1");
       await del("restaurant_discovery_tags", "delete from restaurant_discovery_tags where restaurant_id = $1");
       await del("customer_otp_challenges", "delete from customer_otp_challenges where phone = '03026767428'", []);
-      const authKeys = [
-        ...TEST_EMAILS.flatMap((email) => [
-          digest(`staff:account:${email}`),
-          digest(`staff:email-lookup:account:${email}`),
-        ]),
-        ...USER_IDS.flatMap((userId) => ["ocr", "broadcast", "upload", "billing"].map((scope) => digest(`admin:${scope}:${RESTAURANT_ID}:${userId}`))),
-        ...["signup", "login", "otp", "recovery"].map((scope) => digest(`customer:${scope}:account:03026767428`)),
-      ];
-      await del("auth_rate_limits", "delete from auth_rate_limits where key = any($1::text[])", [authKeys]);
       await del("customer_account_merges", "delete from customer_account_merges where customer_account_id = $1", [CUSTOMER_ID]);
       await del("customer_accounts", "delete from customer_accounts where id = $1", [CUSTOMER_ID]);
 

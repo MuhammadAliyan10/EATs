@@ -126,7 +126,7 @@ export async function findCityByLocation(lat: number, lng: number) {
   }).safeParse({ lat, lng });
   if (!parsedCoordinates.success) return { success: false, error: "Enter a valid location." };
   try {
-    if (!(await consumePublicAttempt("geo", 60))) {
+    if (!(await consumePublicAttempt("geo"))) {
       return { success: false, error: "Too many location requests. Please try again later." };
     }
     const { calculateDistanceKm } = await import("@/lib/utils/delivery-math");

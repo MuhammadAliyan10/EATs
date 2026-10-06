@@ -13,6 +13,7 @@ import { isVerifiedTenantAssetUrl } from "@/lib/storage/tenant-assets";
 import { deleteTenantAssetIfUnused } from "@/lib/storage/delete-tenant-asset-if-unused";
 import { getVerifiedTenantAssetKey } from "@/lib/storage/tenant-assets";
 import { businessHoursSchema } from "@/lib/store-hours";
+import { lockStorefrontSettings } from "@/lib/storefront/store-availability";
 import { normalizeRestaurantKeywords, socialLinksSchema } from "@/lib/validations/restaurant-profile";
 import { evaluateRestaurantReadiness, loadPlatformRestaurantReadiness, type ReadinessInput } from "@/lib/super-admin/restaurant-readiness";
 import pakistanTehsils from "@/data/pakistan-tehsil-regions.json";
@@ -343,7 +344,7 @@ export async function updateRestaurantBusinessHours(restaurantId: string, input:
   if (!restaurant) throw new Error("Restaurant not found.");
   const features = restaurantFeaturesSchema.parse(restaurant.features);
   if (!features.onlineStore) throw new Error("Business hours apply only to storefront restaurants.");
-  await db.transaction(async (tx) => { await tx.insert(tenantSettings).values({ restaurantId: id, key: "business_hours", value: JSON.stringify(schedule) }).onConflictDoUpdate({ target: [tenantSettings.restaurantId, tenantSettings.key], set: { value: JSON.stringify(schedule), updatedAt: new Date() } }); await tx.insert(activityLog).values({ userId: null, action: "platform.tenant.hours_updated", targetType: "restaurant", targetId: id, metadata: { actorPlatformAdminId: actor.id } }); });
+  await db.transaction(async (tx) => { await lockStorefrontSettings(tx, id); await tx.insert(tenantSettings).values({ restaurantId: id, key: "business_hours", value: JSON.stringify(schedule) }).onConflictDoUpdate({ target: [tenantSettings.restaurantId, tenantSettings.key], set: { value: JSON.stringify(schedule), updatedAt: new Date() } }); await tx.insert(activityLog).values({ userId: null, action: "platform.tenant.hours_updated", targetType: "restaurant", targetId: id, metadata: { actorPlatformAdminId: actor.id } }); });
   revalidatePath(`/super-admin/restaurants/${id}`); revalidatePath("/super-admin/restaurants/coverage"); return { success: true };
 }
 

@@ -8,7 +8,6 @@ import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 
 const trackingTokenSchema = z.string().uuid();
 const trackingTokenListSchema = z.array(trackingTokenSchema).min(1).max(10);
-const TRACKING_REQUEST_LIMIT = 300;
 
 export type PublicTrackingStatus = (typeof orderStatusEnum.enumValues)[number];
 export type PublicTrackingOrderType = "delivery" | "pickup" | "dine_in";
@@ -103,7 +102,7 @@ export async function getOrderTrackingStatus(rawToken: unknown): Promise<Trackin
   const parsedToken = trackingTokenSchema.safeParse(rawToken);
   if (!parsedToken.success) return { success: false, code: "not_found", error: "We could not find that order." };
   try {
-    if (!(await consumePublicAttempt("tracking", TRACKING_REQUEST_LIMIT))) return { success: false, code: "rate_limited", error: "Too many tracking requests. Please try again later." };
+    if (!(await consumePublicAttempt("tracking"))) return { success: false, code: "rate_limited", error: "Too many tracking requests. Please try again later." };
     const [data] = await loadTrackingOrders([parsedToken.data]);
     return data ? { success: true, data } : { success: false, code: "not_found", error: "We could not find that order." };
   } catch (error) {
@@ -122,7 +121,7 @@ export async function getRecentOrderTrackingStatuses(rawTokens: unknown): Promis
   if (!tokens.length) return { success: true, data: [] };
 
   try {
-    if (!(await consumePublicAttempt("tracking", TRACKING_REQUEST_LIMIT))) return { success: false, error: "Too many tracking requests. Please try again later." };
+    if (!(await consumePublicAttempt("tracking"))) return { success: false, error: "Too many tracking requests. Please try again later." };
     return { success: true, data: await loadTrackingOrders(tokens) };
   } catch (error) {
     console.error("Recent order tracking lookup failed.", error);

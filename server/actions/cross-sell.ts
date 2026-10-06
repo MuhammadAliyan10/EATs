@@ -58,7 +58,7 @@ export async function getCrossSellDrinks(rawMenuItemId: unknown) {
   const parsed = itemIdSchema.safeParse(rawMenuItemId);
   if (!parsed.success) return { success: false as const, error: "Menu item is unavailable." };
   try {
-    if (!(await consumePublicAttempt("search", 120))) return { success: false as const, error: "Too many requests." };
+    if (!(await consumePublicAttempt("search"))) return { success: false as const, error: "Too many requests." };
     return getCachedCrossSellDrinks(parsed.data);
   } catch {
     console.error("Cross-sell drinks lookup failed.");

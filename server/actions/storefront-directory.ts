@@ -7,7 +7,7 @@ export async function loadRestaurantDirectory(input: unknown) {
   const parsed = restaurantDiscoveryInputSchema.safeParse(input);
   if (!parsed.success) return { success: false as const, error: "Invalid restaurant search or filter settings." };
   try {
-    if (!(await consumePublicAttempt("search", 120))) {
+    if (!(await consumePublicAttempt("search"))) {
       return { success: false as const, error: "Too many searches. Please try again shortly." };
     }
     return { success: true as const, data: await getRestaurantDirectory(parsed.data) };

@@ -41,7 +41,7 @@ export async function getPublicCheckoutContext(rawInput: unknown): Promise<{ suc
   const parsed = checkoutContextInputSchema.safeParse(rawInput);
   if (!parsed.success) return { success: false, error: "This restaurant link is invalid." };
   try {
-  if (!(await consumePublicAttempt("checkout_context", 60))) return { success: false, error: "Too many checkout requests. Please try again shortly." };
+  if (!(await consumePublicAttempt("checkout_context"))) return { success: false, error: "Too many checkout requests. Please try again shortly." };
   const { route, qrToken } = parsed.data;
   const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
   if (!tenant) return { success: false, error: "This restaurant is not available for online orders." };
@@ -106,7 +106,7 @@ export async function getPublicDeliveryQuote(input: unknown): Promise<{ success:
   const parsed = z.object({ route: routeSchema, latitude: z.number().finite().min(-90).max(90), longitude: z.number().finite().min(-180).max(180) }).strict().safeParse(input);
   if (!parsed.success) return { success: false, code: "INVALID_LOCATION", error: "Choose a valid map location." };
   try {
-    if (!(await consumePublicAttempt("delivery_quote", 60))) return { success: false, code: "RATE_LIMITED", error: "Too many delivery checks. Please wait and try again." };
+    if (!(await consumePublicAttempt("delivery_quote"))) return { success: false, code: "RATE_LIMITED", error: "Too many delivery checks. Please wait and try again." };
   } catch {
     return { success: false, code: "UNAVAILABLE", error: "Delivery checks are temporarily unavailable." };
   }

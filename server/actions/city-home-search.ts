@@ -51,7 +51,7 @@ export async function searchCityHome(input: unknown): Promise<CityHomeSearchResu
   const parsed = inputSchema.safeParse(input);
   if (!parsed.success) return emptyResults();
   try {
-    if (!(await consumePublicAttempt("search", 120))) return unavailableResults();
+    if (!(await consumePublicAttempt("search"))) return unavailableResults();
   } catch {
     console.error("City marketplace search limiter unavailable.");
     return unavailableResults();

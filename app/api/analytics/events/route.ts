@@ -1,5 +1,5 @@
 import { ingestAnalyticsBatch, isAnalyticsBot } from "@/server/analytics/ingest";
-import { consumePublicAttempt } from "@/lib/auth/rate-limit";
+import { consumePublicAttemptDecision } from "@/lib/auth/rate-limit";
 import { readLimitedBody } from "@/lib/http/read-limited-body";
 
 export const runtime = "nodejs";
@@ -19,7 +19,11 @@ export async function POST(request: Request) {
   const userAgent = request.headers.get("user-agent") ?? "";
   if (isAnalyticsBot(userAgent, request.headers)) return new Response(null, { status: 204 });
   try {
-    if (!(await consumePublicAttempt("analytics", 600))) return new Response(null, { status: 429 });
+    const rateLimit = await consumePublicAttemptDecision("analytics");
+    if (!rateLimit.allowed) return new Response(null, {
+      status: 429,
+      headers: { "Retry-After": String(rateLimit.retryAfterSeconds), "Cache-Control": "no-store" },
+    });
     const body = await readLimitedBody(request, MAX_BODY_BYTES);
     if (!body.ok) return new Response(null, { status: body.reason === "too-large" ? 413 : 400 });
     let payload: unknown;

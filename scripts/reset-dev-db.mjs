@@ -3,7 +3,7 @@ import { Pool } from "@neondatabase/serverless";
 
 const ACK = "ALLOW_DEV_DB_RESET";
 const expectedTables = [
-  "activity_log", "auth_rate_limits", "categories", "cities", "coupons",
+  "activity_log", "categories", "cities", "coupons",
   "customer_phone_blocks", "deal_slots", "deals", "financial_events",
   "inventory_imports", "inventory_items", "inventory_transactions",
   "item_add_ons", "item_variants", "marketplace_content",

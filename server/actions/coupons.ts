@@ -75,7 +75,7 @@ export async function validateCoupon(
     if (!parsed.success) {
       return { valid: false, message: "Invalid coupon code" };
     }
-    if (!(await consumePublicAttempt("coupon", 40))) return { valid: false, message: "Too many coupon attempts. Please try again later." };
+    if (!(await consumePublicAttempt("coupon"))) return { valid: false, message: "Too many coupon attempts. Please try again later." };
     const { code, orderTotal, route } = parsed.data;
     const tenant = await resolvePublicRestaurantTenant(route.citySlug, route.restaurantSlug);
     if (!tenant) return { valid: false, message: "Invalid coupon code" };

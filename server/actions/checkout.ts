@@ -9,6 +9,7 @@ import {
   coupons,
   customerPhoneBlocks,
   categories,
+  cities,
   dealSlots,
   deals,
   itemAddOns,
@@ -20,12 +21,13 @@ import {
   restaurants,
   restaurantTables,
   restaurantTableSessions,
+  tenantSettings,
 } from "@/database/schema";
 import { calculateDistanceKm } from "@/lib/utils/delivery-math";
 import { normalizePakistaniPhone } from "@/lib/phone";
 import { canonicalPakistaniPhone } from "@/lib/phone";
 import { getCustomerSession } from "@/lib/auth/customer-session";
-import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
+import { getBatchStoreAvailability, resolveStoreAvailability, shareStorefrontSettings } from "@/lib/storefront/store-availability";
 import { resolvePublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import { resolveTableQrContext } from "@/lib/storefront/resolve-table-qr-context";
@@ -53,6 +55,7 @@ type CheckoutErrorCode =
   | "OUTSIDE_DELIVERY_RADIUS"
   | "DELIVERY_UNAVAILABLE"
   | "RATE_LIMITED"
+  | "ORDER_STATE_CHANGED"
   | "ORDER_FAILED";
 
 type CheckoutResult =
@@ -90,6 +93,10 @@ function fail(code: CheckoutErrorCode, error: string): CheckoutResult {
 
 function isSafeAmount(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0;
+}
+
+function sameValues(left: readonly unknown[], right: readonly unknown[]): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 function calculateDeliveryFeeFromHundredths(
@@ -196,12 +203,13 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
   let restaurantId: string | null = null;
   let scopedIdempotencyKey: string | null = null;
   let publicTenant: ResolvedPublicRestaurantTenant | null = null;
+  let couponSnapshot: typeof coupons.$inferSelect | null = null;
 
   try {
     const parsed = publicCheckoutRequestSchema.safeParse(rawInput);
     if (!parsed.success) return fail("INVALID_REQUEST", "Check your order details and try again.");
     const request = parsed.data;
-    if (!(await consumePublicAttempt("checkout", 20))) {
+    if (!(await consumePublicAttempt("checkout"))) {
       return fail("RATE_LIMITED", "Too many order attempts. Please wait a little and try again.");
     }
     const tenant = await resolvePublicRestaurantTenant(request.route.citySlug, request.route.restaurantSlug);
@@ -521,6 +529,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
       if (!coupon || (coupon.validFrom && coupon.validFrom > now) || (coupon.validUntil && coupon.validUntil < now) || (coupon.maxUses !== null && coupon.usedCount >= coupon.maxUses) || (coupon.minOrderAmount !== null && subtotal < coupon.minOrderAmount)) {
         return fail("INVALID_COUPON", "This coupon is invalid, expired, or no longer available for this order.");
       }
+      couponSnapshot = coupon;
       const applicableIds = Array.isArray(coupon.applicableItemIds) ? coupon.applicableItemIds : null;
       const eligibleSubtotal = orderLines.reduce((total, line) =>
         applicableIds?.length && (!line.menuItemId || !applicableIds.includes(line.menuItemId))
@@ -539,6 +548,131 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     const source = customer.orderType === "dine_in" ? "qr" as const : "website" as const;
 
     await db.transaction(async (tx) => {
+      const revalidationTime = new Date();
+      await shareStorefrontSettings(tx, verifiedRestaurantId);
+
+      const [currentRestaurant] = await tx.select({
+        id: restaurants.id,
+        citySlug: restaurants.citySlug,
+        slug: restaurants.slug,
+        isActive: restaurants.isActive,
+        features: restaurants.features,
+        paymentOptions: restaurants.paymentOptions,
+        latitude: restaurants.latitude,
+        longitude: restaurants.longitude,
+        baseDeliveryFee: restaurants.baseDeliveryFee,
+        baseDeliveryDistanceKm: restaurants.baseDeliveryDistanceKm,
+        extraFeePerKm: restaurants.extraFeePerKm,
+        maxDeliveryRadiusKm: restaurants.maxDeliveryRadiusKm,
+      }).from(restaurants).where(eq(restaurants.id, verifiedRestaurantId)).for("share").limit(1);
+      if (!currentRestaurant || !sameValues(
+        [currentRestaurant.citySlug, currentRestaurant.slug, currentRestaurant.isActive, currentRestaurant.features, currentRestaurant.paymentOptions, currentRestaurant.latitude, currentRestaurant.longitude, currentRestaurant.baseDeliveryFee, currentRestaurant.baseDeliveryDistanceKm, currentRestaurant.extraFeePerKm, currentRestaurant.maxDeliveryRadiusKm],
+        [restaurant.citySlug, restaurant.slug, restaurant.isActive, restaurant.features, restaurant.paymentOptions, restaurant.latitude, restaurant.longitude, restaurant.baseDeliveryFee, restaurant.baseDeliveryDistanceKm, restaurant.extraFeePerKm, restaurant.maxDeliveryRadiusKm],
+      )) throw new Error("CHECKOUT_STALE_STATE");
+      if (!currentRestaurant.isActive) throw new Error("CHECKOUT_STALE_STATE");
+
+      const [currentCity] = await tx.select({ isActive: cities.isActive }).from(cities)
+        .where(eq(cities.slug, request.route.citySlug)).for("share").limit(1);
+      if (!currentCity?.isActive) throw new Error("CHECKOUT_STALE_STATE");
+
+      const currentAvailabilitySettings = await tx.select({ key: tenantSettings.key, value: tenantSettings.value })
+        .from(tenantSettings)
+        .where(and(
+          eq(tenantSettings.restaurantId, verifiedRestaurantId),
+          inArray(tenantSettings.key, ["is_store_open", "store_pause_until", "business_hours"]),
+        )).for("share");
+      const currentAvailability = resolveStoreAvailability(
+        new Map(currentAvailabilitySettings.map(({ key, value }) => [key, value])),
+        currentRestaurant.isActive,
+        revalidationTime,
+      );
+      if (!currentAvailability.isOpen) throw new Error("CHECKOUT_STORE_CLOSED");
+
+      const currentProducts = productIds.length
+        ? await tx.select({ id: menuItems.id, restaurantId: menuItems.restaurantId, name: menuItems.name, categoryId: menuItems.categoryId, basePrice: menuItems.basePrice, isAvailable: menuItems.isAvailable, isArchived: menuItems.isArchived, tags: menuItems.tags })
+            .from(menuItems).where(and(eq(menuItems.restaurantId, verifiedRestaurantId), inArray(menuItems.id, productIds))).for("share")
+        : [];
+      if (currentProducts.length !== products.length || currentProducts.some((current) => {
+        const before = productById.get(current.id);
+        return !before || !current.isAvailable || current.isArchived || !sameValues(
+          [current.restaurantId, current.name, current.categoryId, current.basePrice, current.isAvailable, current.isArchived, current.tags],
+          [before.restaurantId, before.name, before.categoryId, before.basePrice, before.isAvailable, before.isArchived, before.tags],
+        );
+      })) throw new Error("CHECKOUT_STALE_STATE");
+
+      const currentCategories = categoryIds.length
+        ? await tx.select({ id: categories.id, restaurantId: categories.restaurantId, isActive: categories.isActive, isArchived: categories.isArchived })
+            .from(categories).where(and(eq(categories.restaurantId, verifiedRestaurantId), inArray(categories.id, categoryIds))).for("share")
+        : [];
+      if (currentCategories.length !== categoryIds.length || currentCategories.some((category) => !category.isActive || category.isArchived)) {
+        throw new Error("CHECKOUT_STALE_STATE");
+      }
+
+      const selectedVariantIds = [...new Set(request.items.flatMap((line) => line.kind === "menu_item"
+        ? [line.variantId, ...line.drinkAddons.map((addon) => addon.variantId)].filter((id): id is string => Boolean(id))
+        : line.selections.flatMap((selection) => selection.variantId ? [selection.variantId] : [])))];
+      const currentVariants = selectedVariantIds.length
+        ? await tx.select({ id: itemVariants.id, menuItemId: itemVariants.menuItemId, name: itemVariants.name, price: itemVariants.price, isAvailable: itemVariants.isAvailable, isArchived: itemVariants.isArchived })
+            .from(itemVariants).where(inArray(itemVariants.id, selectedVariantIds)).for("share")
+        : [];
+      if (currentVariants.length !== selectedVariantIds.length || currentVariants.some((current) => {
+        const before = variantById.get(current.id);
+        return !before || current.isAvailable === false || current.isArchived || !sameValues(
+          [current.menuItemId, current.name, current.price, current.isAvailable, current.isArchived],
+          [before.menuItemId, before.name, before.price, before.isAvailable, before.isArchived],
+        );
+      })) throw new Error("CHECKOUT_STALE_STATE");
+
+      const currentAddOns = addOnIds.length
+        ? await tx.select({ id: itemAddOns.id, menuItemId: itemAddOns.menuItemId, name: itemAddOns.name, price: itemAddOns.price, isAvailable: itemAddOns.isAvailable, isArchived: itemAddOns.isArchived })
+            .from(itemAddOns).where(and(inArray(itemAddOns.id, addOnIds), inArray(itemAddOns.menuItemId, productIds))).for("share")
+        : [];
+      if (currentAddOns.length !== addOnIds.length || currentAddOns.some((current) => {
+        const before = addOnById.get(current.id);
+        return !before || current.isAvailable === false || current.isArchived || !sameValues(
+          [current.menuItemId, current.name, current.price, current.isAvailable, current.isArchived],
+          [before.menuItemId, before.name, before.price, before.isAvailable, before.isArchived],
+        );
+      })) throw new Error("CHECKOUT_STALE_STATE");
+
+      if (dealIds.length) {
+        const currentDeals = await tx.select().from(deals).where(and(
+          eq(deals.restaurantId, verifiedRestaurantId), inArray(deals.id, dealIds),
+        )).for("update");
+        if (currentDeals.length !== dealIds.length || currentDeals.some((current) => {
+          const before = dealsById.get(current.id);
+          return !before || !current.isActive || current.isArchived ||
+            (current.validFrom !== null && current.validFrom > revalidationTime) ||
+            (current.validUntil !== null && current.validUntil < revalidationTime) ||
+            !sameValues([current.name, current.dealPrice, current.eventLabel, current.validFrom, current.validUntil, current.isActive, current.isArchived],
+              [before.name, before.dealPrice, before.eventLabel, before.validFrom, before.validUntil, before.isActive, before.isArchived]);
+        })) throw new Error("CHECKOUT_STALE_STATE");
+
+        const currentSlots = await tx.select().from(dealSlots).where(inArray(dealSlots.dealId, dealIds)).orderBy(dealSlots.id).for("share");
+        const previousSlots = [...slots].sort((a, b) => a.id.localeCompare(b.id));
+        if (currentSlots.length !== previousSlots.length || currentSlots.some((current, index) => {
+          const before = previousSlots[index];
+          return !before || !sameValues(
+            [current.id, current.dealId, current.slotName, current.quantity, current.menuItemId, current.categoryId, current.isTextOnly, current.requiredVariantName, current.fallbackDisplayName, current.fallbackUnitPrice],
+            [before.id, before.dealId, before.slotName, before.quantity, before.menuItemId, before.categoryId, before.isTextOnly, before.requiredVariantName, before.fallbackDisplayName, before.fallbackUnitPrice],
+          );
+        })) throw new Error("CHECKOUT_STALE_STATE");
+      }
+
+      if (couponId && couponSnapshot) {
+        const [currentCoupon] = await tx.select().from(coupons).where(and(
+          eq(coupons.id, couponId), eq(coupons.restaurantId, verifiedRestaurantId),
+        )).for("update").limit(1);
+        if (!currentCoupon || !currentCoupon.isActive ||
+          (currentCoupon.validFrom && currentCoupon.validFrom > revalidationTime) ||
+          (currentCoupon.validUntil && currentCoupon.validUntil < revalidationTime) ||
+          (currentCoupon.minOrderAmount !== null && subtotal < currentCoupon.minOrderAmount) ||
+          !sameValues(
+            [currentCoupon.code, currentCoupon.discountType, currentCoupon.discountValue, currentCoupon.minOrderAmount, currentCoupon.maxUses, currentCoupon.validFrom, currentCoupon.validUntil, currentCoupon.applicableItemIds, currentCoupon.isActive],
+            [couponSnapshot.code, couponSnapshot.discountType, couponSnapshot.discountValue, couponSnapshot.minOrderAmount, couponSnapshot.maxUses, couponSnapshot.validFrom, couponSnapshot.validUntil, couponSnapshot.applicableItemIds, couponSnapshot.isActive],
+          )) throw new Error("CHECKOUT_COUPON_UNAVAILABLE");
+      }
+
       let tableSessionId: string | null = null;
       let batchNumber = 1;
       if (tableContext) {
@@ -548,7 +682,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
           eq(restaurantTables.isActive, true),
           eq(restaurantTables.qrToken, request.qrToken!),
         )).for("update");
-        if (!table) throw new Error("INVALID_TABLE_CONTEXT");
+        if (!table || table.name !== tableContext.tableName) throw new Error("INVALID_TABLE_CONTEXT");
         const [activeSession] = await tx.select({ id: restaurantTableSessions.id }).from(restaurantTableSessions).where(and(
           eq(restaurantTableSessions.restaurantId, verifiedRestaurantId),
           eq(restaurantTableSessions.tableId, table.id),
@@ -583,6 +717,21 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
           .returning({ id: coupons.id });
         if (!updated.length) throw new Error("CHECKOUT_COUPON_UNAVAILABLE");
       }
+
+      const commitValidationTime = new Date();
+      if (!resolveStoreAvailability(
+        new Map(currentAvailabilitySettings.map(({ key, value }) => [key, value])),
+        currentRestaurant.isActive,
+        commitValidationTime,
+      ).isOpen) throw new Error("CHECKOUT_STORE_CLOSED");
+      if ([...dealsById.values()].some((deal) =>
+        (deal.validFrom && deal.validFrom > commitValidationTime) ||
+        (deal.validUntil && deal.validUntil < commitValidationTime),
+      )) throw new Error("CHECKOUT_STALE_STATE");
+      if (couponSnapshot && (
+        (couponSnapshot.validFrom && couponSnapshot.validFrom > commitValidationTime) ||
+        (couponSnapshot.validUntil && couponSnapshot.validUntil < commitValidationTime)
+      )) throw new Error("CHECKOUT_COUPON_UNAVAILABLE");
 
       await tx.insert(orders).values({
         id: orderId,
@@ -642,6 +791,12 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
   } catch (error: unknown) {
     if (error instanceof Error && error.message === "CHECKOUT_COUPON_UNAVAILABLE") {
       return fail("INVALID_COUPON", "This coupon is no longer available for this order.");
+    }
+    if (error instanceof Error && error.message === "CHECKOUT_STORE_CLOSED") {
+      return fail("STORE_CLOSED", "The restaurant is currently closed or paused.");
+    }
+    if (error instanceof Error && error.message === "CHECKOUT_STALE_STATE") {
+      return fail("ORDER_STATE_CHANGED", "This order changed while you were checking out. Please review your basket and try again.");
     }
     if (error instanceof Error && error.message === "INVALID_TABLE_CONTEXT") {
       return fail("INVALID_TABLE_CONTEXT", "This table QR code is invalid or no longer active.");

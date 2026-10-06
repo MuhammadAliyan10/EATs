@@ -5,6 +5,17 @@ import { unstable_cache } from "next/cache";
 import { db } from "@/database/db";
 import { tenantSettings } from "@/database/schema";
 import { businessHoursSchema, isWithinBusinessHours, type BusinessHours } from "@/lib/store-hours";
+import { sql } from "drizzle-orm";
+
+export async function lockStorefrontSettings(tx: Pick<typeof db, "execute">, restaurantId: string): Promise<void> {
+  // Serializes availability writers and protects absent-key inserts.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${restaurantId}, 0))`);
+}
+
+export async function shareStorefrontSettings(tx: Pick<typeof db, "execute">, restaurantId: string): Promise<void> {
+  // Checkouts share this lock with one another, while excluding availability writers.
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${restaurantId}, 0))`);
+}
 
 export interface StoreAvailability {
   isOpen: boolean;

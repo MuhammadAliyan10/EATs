@@ -19,7 +19,7 @@ const inputSchema = z.object({
 
 export async function getLandingDiscoveryNearLocation(input: unknown): Promise<LandingDiscoveryData | null> {
   const parsed = inputSchema.safeParse(input);
-  if (!parsed.success || !(await consumePublicAttempt("search", 120))) return null;
+  if (!parsed.success || !(await consumePublicAttempt("search"))) return null;
 
   const cities = await getSupportedCities();
   const city = cities.find(({ slug }) => slug === parsed.data.citySlug.toLowerCase());
