@@ -2,6 +2,9 @@
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { Bike } from "lucide-react";
 import { StaffSignOutButton } from "@/components/auth/staff-signout-button";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 export default async function RiderLayout({ children }: { children: React.ReactNode }) {
   const session = await verifySessionOrRedirect(["rider", "admin"]);

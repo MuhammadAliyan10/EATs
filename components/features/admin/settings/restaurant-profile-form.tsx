@@ -74,12 +74,10 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const [activeTab, setActiveTab] = useState<RestaurantProfileTab>(() => {
-    const requestedTab = searchParams.get("tab");
-    return RESTAURANT_PROFILE_TABS.includes(requestedTab as RestaurantProfileTab)
-      ? requestedTab as RestaurantProfileTab
-      : "profile";
-  });
+  const requestedTab = searchParams.get("tab");
+  const activeTab: RestaurantProfileTab = RESTAURANT_PROFILE_TABS.includes(requestedTab as RestaurantProfileTab)
+    ? requestedTab as RestaurantProfileTab
+    : "profile";
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
@@ -130,13 +128,11 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
   const handleTabChange = (value: string) => {
     if (!RESTAURANT_PROFILE_TABS.includes(value as RestaurantProfileTab)) return;
     const nextTab = value as RestaurantProfileTab;
-    setActiveTab(nextTab);
-
     const params = new URLSearchParams(searchParams.toString());
     if (nextTab === "profile") params.delete("tab");
     else params.set("tab", nextTab);
     const query = params.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    router.push(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
 
 

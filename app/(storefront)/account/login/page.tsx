@@ -5,7 +5,7 @@ import { CustomerLoginForm } from "@/components/features/customer-auth/customer-
 import { CustomerAuthShell } from "@/components/features/customer-auth/customer-auth-shell";
 import { getCustomerSession } from "@/lib/auth/customer-session";
 
-export const metadata: Metadata = { title: "Sign in | Eats", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Sign in", robots: { index: false, follow: false } };
 
 export default async function CustomerLoginPage() {
   if (await getCustomerSession()) redirect("/account");

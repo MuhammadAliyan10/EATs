@@ -4,7 +4,8 @@ import { MessageSquareQuote, Star } from "lucide-react";
 import { CustomerAccountPageHeader } from "@/components/storefront/account/CustomerAccountPageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PersistentTabs } from "@/components/shared/persistent-tabs";
 import { db } from "@/database/db";
 import { menuItems, restaurantReviews, restaurants, reviews } from "@/database/schema";
 import { getCustomerSession } from "@/lib/auth/customer-session";
@@ -27,14 +28,14 @@ export default async function CustomerReviewsPage() {
       <div><p className="text-sm text-muted-foreground">Reviews shared</p><p className="text-xl font-semibold tabular-nums">{totalReviews}</p></div>
     </CardContent></Card>
 
-    <Tabs defaultValue="restaurants" className="gap-5">
+    <PersistentTabs defaultValue="restaurants" allowedValues={["restaurants", "items"]} className="gap-5">
       <TabsList className="h-11 w-full justify-start gap-5 overflow-x-auto sm:w-auto">
         <TabsTrigger value="restaurants" className="h-11">Restaurants <Badge variant="secondary" className="ml-1">{restaurantRows.length}</Badge></TabsTrigger>
         <TabsTrigger value="items" className="h-11">Menu items <Badge variant="secondary" className="ml-1">{itemRows.length}</Badge></TabsTrigger>
       </TabsList>
       <TabsContent value="restaurants"><ReviewList reviews={restaurantRows} type="restaurant" /></TabsContent>
       <TabsContent value="items"><ReviewList reviews={itemRows} type="item" /></TabsContent>
-    </Tabs>
+    </PersistentTabs>
   </main>;
 }
 

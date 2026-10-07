@@ -22,7 +22,8 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PersistentTabs } from "@/components/shared/persistent-tabs";
 import { cn, formatCurrency } from "@/lib/utils";
 import { closeBillingInvoice, createBillingInvoice, getBillingInvoiceDetail, getBillingInvoices, getBillingOverview, getBillingPayments, getBillingReport, getBillingRestaurantOptions, getBillingSubscriptions, recordBillingPayment, reverseBillingPayment, updateBillingPlan, updateRestaurantSubscription, type BillingInvoiceFilters, type BillingRange } from "@/server/actions/super-admin/billing";
 
@@ -157,7 +158,7 @@ export function BillingClient({ initialTab = "overview", initialRestaurantSearch
   return <div id="billing-page" className="space-y-6">
     <div id="billing-app" className="space-y-6">
       <PageHeader heading="Billing" description="Subscription invoices and payments owed to Eats. Kept separate from restaurant payouts and commerce revenue." />
-      <Tabs value={tab} onValueChange={setTab}>
+      <PersistentTabs defaultValue={initialTab === "invoices" || initialTab === "payments" || initialTab === "trials" ? initialTab : "overview"} allowedValues={["overview", "invoices", "payments", "trials"]} onValueChange={setTab}>
         <TabsList className="max-w-full overflow-x-auto print:hidden">
           <TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="invoices">Invoices</TabsTrigger><TabsTrigger value="payments">Payments</TabsTrigger><TabsTrigger value="trials">Trials & Plans</TabsTrigger>
         </TabsList>
@@ -197,7 +198,7 @@ export function BillingClient({ initialTab = "overview", initialRestaurantSearch
             <Card><CardHeader><CardTitle>Restaurant subscriptions</CardTitle><CardDescription>Manage billing status and future plan prices. Restaurant marketplace activation is separate.</CardDescription></CardHeader><CardContent className="p-0"><div className="overflow-x-auto"><table className="w-full min-w-[950px] text-sm"><thead className="border-y bg-muted/50 text-left text-xs uppercase text-muted-foreground"><tr><th className="p-3">Restaurant</th><th className="p-3">City</th><th className="p-3">Plan</th><th className="p-3 text-right">Monthly price</th><th className="p-3">Trial dates</th><th className="p-3">Next billing</th><th className="p-3">Billing status</th><th className="p-3 text-right">Action</th></tr></thead><tbody className="divide-y">{subscriptions.data.rows.map((row) => <tr key={row.restaurantId}><td className="p-3 font-medium">{row.name}</td><td className="p-3">{row.city}</td><td className="p-3">{row.planName}</td><td className="p-3 text-right tabular-nums">{formatCurrency(row.monthlyPrice)}{row.foundingPrice && <span className="block text-xs text-muted-foreground">Founding price</span>}</td><td className="p-3">{row.trialStartsAt ? `${dateLabel(row.trialStartsAt)} – ${dateLabel(row.trialEndsAt)}` : "—"}</td><td className="p-3">{dateLabel(row.nextBillingAt)}</td><td className="p-3"><StatusBadge value={row.status} />{row.firstMonthFree && <span className="ml-1 text-xs text-muted-foreground">First month free</span>}</td><td className="p-3 text-right"><SubscriptionEditor key={`${row.restaurantId}:${row.status}:${row.planSlug}:${row.monthlyPrice}:${row.trialStartsAt ?? ""}:${row.trialEndsAt ?? ""}:${row.startedAt ?? ""}:${row.nextBillingAt ?? ""}:${row.foundingPrice ?? false}:${row.firstMonthFree ?? false}`} row={row} plans={subscriptions.data.plans} onSaved={invalidate} /></td></tr>)}{!subscriptions.data.rows.length && <tr><td colSpan={8} className="p-10 text-center text-muted-foreground">No restaurants match these filters.</td></tr>}</tbody></table></div><Pagination page={subscriptions.data.page} pageCount={subscriptions.data.pageCount} total={subscriptions.data.total} onPage={setSubscriptionPage} /></CardContent></Card>
           </>}
         </TabsContent>
-      </Tabs>
+      </PersistentTabs>
     </div>
     <div id="billing-print-root" className={printMode || reportPrinting ? "billing-print-document" : "hidden"}>
       {detail && printMode && <PrintInvoice detail={detail} receiptPayment={printPayment} mode={typeof printMode === "object" ? "receipt" : "invoice"} />}

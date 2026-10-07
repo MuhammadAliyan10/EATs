@@ -182,9 +182,9 @@ export default function RootLayout({ children }: LayoutProps) {
           <TooltipProvider>
             <QueryProvider>
               <CrossTabSessionSync />
-              <main id="main-content" className="flex-1">
+              <div id="main-content" className="flex-1">
                 {children}
-              </main>
+              </div>
             </QueryProvider>
           </TooltipProvider>
         </ThemeProvider>

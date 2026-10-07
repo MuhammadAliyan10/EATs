@@ -14,7 +14,8 @@ import { hasPermission } from "@/lib/auth/rbac";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AlertCircle, Calculator, ArrowRight } from "lucide-react";
 import Link from "next/link";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PersistentTabs } from "@/components/shared/persistent-tabs";
 
 export const metadata: Metadata = {
   title: "Finance",
@@ -99,7 +100,7 @@ export default async function FinancePage({
         <FinanceDateFilter key={`${from ?? ""}:${to ?? ""}`} from={from} to={to} />
       </div>
 
-      <Tabs defaultValue="summary" className="space-y-5 print:hidden">
+      <PersistentTabs defaultValue="summary" allowedValues={["summary", "visualization"]} className="space-y-5 print:hidden">
         <TabsList aria-label="Finance views">
           <TabsTrigger value="summary">Summary</TabsTrigger>
           <TabsTrigger value="visualization">Visualization</TabsTrigger>
@@ -164,7 +165,7 @@ export default async function FinancePage({
             />
           </Suspense>
         </TabsContent>
-      </Tabs>
+      </PersistentTabs>
 
       <PrintableLedger dailyRevenue={data.dailyRevenue} stats={data.stats} from={from} to={to} />
     </div>

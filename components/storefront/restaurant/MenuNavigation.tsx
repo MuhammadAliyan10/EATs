@@ -17,7 +17,8 @@ import { getCityDealsPage } from "@/server/actions/city-deals";
 import { CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
 import { CITY_DEALS_PAGE_SIZE, type CityDealSummary, type CityDealsPageResult } from "@/lib/storefront/city-deals-types";
 import { RestaurantSectionHeading } from "@/components/storefront/restaurant/RestaurantSectionHeading";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PersistentTabs } from "@/components/shared/persistent-tabs";
 
 type Props = {
   categories: StorefrontMenuNavigationCategory[];
@@ -126,7 +127,7 @@ export function MenuNavigation({ categories, initialDeals, restaurant, themeColo
     return () => observer.disconnect();
   }, [categories]);
 
-  return <Tabs defaultValue="menu" className="w-full">
+  return <PersistentTabs defaultValue="menu" allowedValues={["menu", "deals"]} className="w-full">
     <TabsList aria-label="Restaurant menu and deals" className="h-11 w-full justify-start gap-6">
       <TabsTrigger value="menu" className="px-1 text-sm font-semibold">Menu</TabsTrigger>
       <TabsTrigger value="deals" className="px-1 text-sm font-semibold">Deals{deals.length ? <span className="ml-1 text-xs text-muted-foreground">{deals.length}{dealQuery.hasNextPage ? "+" : ""}</span> : null}</TabsTrigger>
@@ -160,5 +161,5 @@ export function MenuNavigation({ categories, initialDeals, restaurant, themeColo
       </section>
     </TabsContent>
     <DealConfigurationDrawer key={selectedDeal?.id ?? "restaurant-deal-drawer-closed"} citySlug={restaurant.citySlug} dealId={selectedDeal?.id ?? null} restaurantSlug={selectedDeal?.restaurantSlug ?? restaurant.restaurantSlug} restaurantName={selectedDeal?.restaurantName ?? restaurant.restaurantName} onOpenChange={(open) => { if (!open) setSelectedDeal(null); }} />
-  </Tabs>;
+  </PersistentTabs>;
 }

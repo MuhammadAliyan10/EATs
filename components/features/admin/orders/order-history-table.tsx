@@ -2,10 +2,9 @@
 
 import { useState, useEffect, useTransition } from "react";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { format, parseISO } from "date-fns";
-import { Search, History, Download, MoreHorizontal, Eye, CalendarDays, X } from "lucide-react";
+import { format } from "date-fns";
+import { Search, History, Download, MoreHorizontal, Eye, X } from "lucide-react";
 import { useDebounce } from "use-debounce";
-import type { DateRange } from "react-day-picker";
 import { Checkbox } from "@/components/ui/checkbox";
 
 import {
@@ -36,8 +35,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { exportOrderHistoryCsv, type OrderHistoryRow } from "@/server/actions/order-history";
 import { toast } from "sonner";
-import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { DateRangePicker } from "@/components/shared/date-range-picker";
 
 interface OrderHistoryTableProps {
   orders: OrderHistoryRow[];
@@ -72,7 +70,6 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage,
   const [typeFilter, setTypeFilter] = useState(searchParams.get("type") || "all");
   const [dateFrom, setDateFrom] = useState(searchParams.get("from") || "");
   const [dateTo, setDateTo] = useState(searchParams.get("to") || "");
-  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [selectedOrders, setSelectedOrders] = useState<string[]>([]);
   const [isExporting, setIsExporting] = useState(false);
 
@@ -192,16 +189,6 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage,
   };
 
   const selectedOnPage = orders.filter((order) => selectedOrders.includes(order.id));
-  const selectedDateRange: DateRange | undefined = dateFrom || dateTo
-    ? { from: dateFrom ? parseISO(dateFrom) : undefined, to: dateTo ? parseISO(dateTo) : undefined }
-    : undefined;
-  const formattedDateRange = dateFrom && dateTo
-    ? `${format(parseISO(dateFrom), "MMM d, yyyy")} – ${format(parseISO(dateTo), "MMM d, yyyy")}`
-    : dateFrom
-      ? `From ${format(parseISO(dateFrom), "MMM d, yyyy")}`
-      : dateTo
-        ? `Until ${format(parseISO(dateTo), "MMM d, yyyy")}`
-        : "All dates";
   const hasFilters = Boolean(searchTerm || statusFilter !== "all" || paymentFilter !== "all" || typeFilter !== "all" || dateFrom || dateTo);
   const clearFilters = () => {
     setSearchTerm(""); setStatusFilter("all"); setPaymentFilter("all"); setTypeFilter("all"); setDateFrom(""); setDateTo("");
@@ -245,22 +232,14 @@ export function OrderHistoryTable({ orders, totalCount, totalPages, currentPage,
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
-              <PopoverTrigger asChild>
-                <Button type="button" variant="outline" className="h-9 w-[240px] justify-start text-left font-normal">
-                  <CalendarDays className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
-                  <span className="truncate">{formattedDateRange}</span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="start" className="w-auto p-0">
-                <Calendar mode="range" min={1} resetOnSelect selected={selectedDateRange} numberOfMonths={2} onSelect={(range) => {
-                  setDateFrom(range?.from ? format(range.from, "yyyy-MM-dd") : "");
-                  setDateTo(range?.to ? format(range.to, "yyyy-MM-dd") : "");
-                  if (range?.from && range?.to) setDatePickerOpen(false);
-                }} />
-                {(dateFrom || dateTo) && <div className="flex justify-end border-t p-2"><Button type="button" variant="ghost" size="sm" onClick={() => { setDateFrom(""); setDateTo(""); }}>Clear dates</Button></div>}
-              </PopoverContent>
-            </Popover>
+            <DateRangePicker
+              from={dateFrom}
+              to={dateTo}
+              label="All dates"
+              className="h-9 w-[240px]"
+              allowFuture
+              onChange={(from, to) => { setDateFrom(from); setDateTo(to); }}
+            />
             <div className="flex h-9 items-center gap-2 text-xs text-muted-foreground">
               <span>Rows</span>
               <Select value={String(pageSize)} onValueChange={(value) => {

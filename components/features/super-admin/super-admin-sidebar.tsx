@@ -132,7 +132,7 @@ function getActiveUrl(pathname: string) {
   }, null)?.url;
 }
 
-function GroupNavItem({ group, activeUrl }: { group: NavGroup; activeUrl: string | undefined }) {
+function GroupNavItem({ group, activeUrl, closeOnMobile }: { group: NavGroup; activeUrl: string | undefined; closeOnMobile: () => void }) {
   const active = group.items.some((item) => item.url === activeUrl);
   const [isOpen, setIsOpen] = React.useState(active);
 
@@ -162,7 +162,7 @@ function GroupNavItem({ group, activeUrl }: { group: NavGroup; activeUrl: string
                   isActive={itemActive}
                   className={itemActive ? "text-primary font-medium bg-transparent hover:text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"}
                 >
-                  <Link href={item.url}>
+                  <Link href={item.url} onClick={closeOnMobile}>
                     <item.icon className="size-4 shrink-0" />
                     <span className="truncate">{item.title}</span>
                   </Link>
@@ -181,7 +181,8 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
   const router = useRouter();
   const queryClient = useQueryClient();
   const { setTheme } = useTheme();
-  const { state } = useSidebar();
+  const { state, isMobile, setOpenMobile } = useSidebar();
+  const closeOnMobile = () => { if (isMobile) setOpenMobile(false); };
   
   const activeUrl = getActiveUrl(pathname);
 
@@ -210,7 +211,7 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
                 return (
                   <SidebarMenuItem key={item.url}>
                     <SidebarMenuButton asChild isActive={active} className={`font-medium transition-colors ${active ? "text-primary bg-transparent hover:text-primary" : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"}`}>
-                      <Link href={item.url} className="flex w-full items-center gap-2.5">
+                      <Link href={item.url} onClick={closeOnMobile} className="flex w-full items-center gap-2.5">
                         <item.icon className={`size-4 shrink-0 ${active ? "text-primary" : ""}`} />
                         <span className="truncate">{item.title}</span>
                       </Link>
@@ -225,7 +226,7 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
         <SidebarGroup className="pt-1">
           <SidebarGroupContent>
             <SidebarMenu className="gap-0.5">
-              {superAdminNav.map((group) => <GroupNavItem key={group.title} group={group} activeUrl={activeUrl} />)}
+              {superAdminNav.map((group) => <GroupNavItem key={group.title} group={group} activeUrl={activeUrl} closeOnMobile={closeOnMobile} />)}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -254,7 +255,7 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
                 <DropdownMenuLabel>My Account</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
-                  <Link href="/super-admin/settings" className="w-full cursor-pointer"><Settings className="mr-2 size-4" />Platform Settings</Link>
+                  <Link href="/super-admin/settings" onClick={closeOnMobile} className="w-full cursor-pointer"><Settings className="mr-2 size-4" />Platform Settings</Link>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Theme</DropdownMenuLabel>

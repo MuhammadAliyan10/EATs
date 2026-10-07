@@ -1,5 +1,8 @@
 // app/kitchen/layout.tsx
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 export default async function KitchenLayout({ children }: { children: React.ReactNode }) {
   await verifySessionOrRedirect(["kitchen", "admin"]);

@@ -2,6 +2,9 @@ import { getSession } from "@/lib/auth/session";
 import { verifySessionOrRedirect } from "@/lib/auth/verify-session";
 import { AdminLayoutClient } from "./AdminLayoutClient";
 import { cookies, headers } from "next/headers";
+import type { Metadata } from "next";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
 
 export default async function AdminLayout({
   children,

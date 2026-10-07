@@ -12,9 +12,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PersistentTabs } from "@/components/shared/persistent-tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DatePicker } from "@/components/shared/date-picker";
+import { DateRangePicker } from "@/components/shared/date-range-picker";
 import { formatCurrency } from "@/lib/utils";
 import { getPlatformRevenueStats, type RevenueFilters } from "@/server/actions/super-admin/finance";
 
@@ -23,18 +24,11 @@ const rangeOptions: { value: NonNullable<RevenueFilters["range"]>; label: string
   { value: "30d", label: "30 days" }, { value: "this_month", label: "This month" }, { value: "last_month", label: "Last month" },
   { value: "90d", label: "90 days" }, { value: "this_year", label: "This year" }, { value: "custom", label: "Custom" },
 ];
-type TabName = "overview" | "restaurants" | "cities" | "payments";
-
 function Pkr({ value }: { value: number }) { return <>{formatCurrency(value)}</>; }
 function Percentage({ value }: { value: number | null }) { return <>{value === null ? "No prior-period baseline" : value === 100 ? "New vs zero baseline" : `${value > 0 ? "+" : ""}${value.toFixed(1)}% vs previous period`}</>; }
-function DateFilter({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
-  return <DatePicker label={label} value={value} onChange={onChange} className="h-9 text-sm" displayFormat="dd/MM/yyyy" />;
-}
-
 export function FinanceClient() {
   const [filters, setFilters] = useState<RevenueFilters>({ range: "30d", plan: "all", paymentMethod: "all", fulfillment: "all" });
   const [restaurantInput, setRestaurantInput] = useState("");
-  const [tab, setTab] = useState<TabName>("overview");
   useEffect(() => { const timer = setTimeout(() => setFilters((current) => ({ ...current, restaurant: restaurantInput })), 300); return () => clearTimeout(timer); }, [restaurantInput]);
   const query = useQuery({ queryKey: ["super-admin", "finance", "revenue", filters], queryFn: () => getPlatformRevenueStats(filters), staleTime: 3 * 60_000 });
   const data = query.data;
@@ -55,7 +49,7 @@ export function FinanceClient() {
       </div>
       <div className="flex flex-wrap items-center gap-2 sm:justify-end">
         <Select value={filters.range} onValueChange={(value) => set("range", value)}><SelectTrigger aria-label="Date range" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent>{rangeOptions.map((item) => <SelectItem value={item.value} key={item.value}>{item.label}</SelectItem>)}</SelectContent></Select>
-        {filters.range === "custom" && <><DateFilter label="From" value={filters.from ?? ""} onChange={(value) => set("from", value)} /><DateFilter label="To" value={filters.to ?? ""} onChange={(value) => set("to", value)} /></>}
+        {filters.range === "custom" && <DateRangePicker label="Choose revenue date range" from={filters.from ?? ""} to={filters.to ?? ""} onChange={(from, to) => setFilters((current) => ({ ...current, from, to }))} className="h-9 w-full text-sm sm:w-[270px]" maxDays={400} />}
         <Select value={filters.city || "all"} onValueChange={(value) => set("city", value === "all" ? "" : value)}><SelectTrigger aria-label="City" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue placeholder="All cities" /></SelectTrigger><SelectContent><SelectItem value="all">All cities</SelectItem>{data?.citiesFilter.map((city) => <SelectItem key={city.slug} value={city.slug}>{city.name}</SelectItem>)}</SelectContent></Select>
         <Select value={filters.plan} onValueChange={(value) => set("plan", value)}><SelectTrigger aria-label="Restaurant plan" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-36 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All plans</SelectItem><SelectItem value="starter">Starter</SelectItem><SelectItem value="pro">Pro</SelectItem><SelectItem value="enterprise">Enterprise</SelectItem></SelectContent></Select>
         <Select value={filters.paymentMethod} onValueChange={(value) => set("paymentMethod", value)}><SelectTrigger aria-label="Payment method" className="h-9 data-[size=default]:h-9 w-full sm:w-auto sm:min-w-40 px-3 pr-3 text-sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All payment methods</SelectItem>{["COD", "Cash", "Card", "JazzCash", "EasyPaisa", "Bank"].map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}</SelectContent></Select>
@@ -99,7 +93,7 @@ export function FinanceClient() {
       </section>
       {data.kpis.legacyPaidOrdersMissingEvents > 0 && <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{data.kpis.legacyPaidOrdersMissingEvents} legacy paid orders have no immutable payment event. They are excluded from payment mix and are not fabricated into ledger history.</div>}
       {}
-      <Tabs value={tab} onValueChange={(value) => setTab(value as TabName)}>
+      <PersistentTabs defaultValue="overview" allowedValues={["overview", "restaurants", "cities", "payments"]}>
         <TabsList className="print:hidden"><TabsTrigger value="overview">Overview</TabsTrigger><TabsTrigger value="restaurants">Restaurants</TabsTrigger><TabsTrigger value="cities">Cities</TabsTrigger><TabsTrigger value="payments">Payments</TabsTrigger></TabsList>
         
         <TabsContent value="overview" className="space-y-4 print:!block print:mb-8">
@@ -122,7 +116,7 @@ export function FinanceClient() {
           <div className="hidden print:block border-b border-slate-300 pb-1 mb-2"><h2 className="text-lg font-bold text-black uppercase tracking-widest">4. Payments Mix</h2></div>
           <div className="grid gap-4 lg:grid-cols-2 print:grid-cols-2 print:gap-8"><Card className="print:border-none print:shadow-none"><CardHeader className="print:p-0 print:pb-2"><CardTitle className="print:text-sm print:uppercase print:tracking-wide">Recorded inbound payment mix</CardTitle></CardHeader><CardContent className="print:p-0"><EatsRingChart data={data.payments.map((row) => ({ label: row.method, value: row.amount }))} emptyMessage="No inbound payment events in this range." /></CardContent></Card><Card className="print:border-none print:shadow-none"><CardHeader className="print:p-0 print:pb-2"><CardTitle className="print:text-sm print:uppercase print:tracking-wide">Payment methods</CardTitle></CardHeader><CardContent className="print:p-0"><SimpleTable headers={["Method", "Events", "Amount", "Share"]} rows={data.payments.map((row) => [row.method, row.count.toLocaleString(), formatCurrency(row.amount), `${row.sharePct.toFixed(1)}%`])} /></CardContent></Card></div>
         </TabsContent>
-      </Tabs>
+      </PersistentTabs>
       <p className="text-xs text-muted-foreground print:text-[10px] print:text-black print:mt-4 print:hidden">{data.dataNotes.join(" ")}</p>
       
       <div className="hidden print:flex justify-between items-end mt-24 pt-8 break-inside-avoid">

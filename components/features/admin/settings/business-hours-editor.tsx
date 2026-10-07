@@ -6,6 +6,8 @@ import { saveBusinessHours } from "@/server/actions/settings";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { TimePicker } from "@/components/shared/time-picker";
+import { DatePicker } from "@/components/shared/date-picker";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
@@ -67,9 +69,9 @@ export function BusinessHoursEditor({ initialHours }: { initialHours: BusinessHo
               <span className="text-sm text-muted-foreground">Closed</span>
               <Switch aria-label={`${label} open`} checked={hours.days[key].enabled} onCheckedChange={(enabled) => updateDay(key, "enabled", enabled)} />
               <div className="flex items-center gap-2">
-                <Input aria-label={`${label} opening time`} type="time" className="w-32" value={hours.days[key].opensAt} disabled={!hours.days[key].enabled} onChange={(event) => updateDay(key, "opensAt", event.target.value)} />
+                <TimePicker label={`${label} opening time`} className="w-auto" value={hours.days[key].opensAt} disabled={!hours.days[key].enabled} onChange={(value) => updateDay(key, "opensAt", value)} />
                 <span className="text-muted-foreground">to</span>
-                <Input aria-label={`${label} closing time`} type="time" className="w-32" value={hours.days[key].closesAt} disabled={!hours.days[key].enabled} onChange={(event) => updateDay(key, "closesAt", event.target.value)} />
+                <TimePicker label={`${label} closing time`} className="w-auto" value={hours.days[key].closesAt} disabled={!hours.days[key].enabled} onChange={(value) => updateDay(key, "closesAt", value)} />
               </div>
             </div>
           ))}
@@ -81,7 +83,7 @@ export function BusinessHoursEditor({ initialHours }: { initialHours: BusinessHo
             <p className="text-sm text-muted-foreground">Orders are automatically disabled for these local calendar dates.</p>
           </div>
           <div className="flex max-w-sm gap-2">
-            <Input aria-label="Closed date" type="date" value={holidayDate} onChange={(event) => setHolidayDate(event.target.value)} />
+            <DatePicker label="Closed date" value={holidayDate} onChange={setHolidayDate} className="h-9 min-w-40" />
             <Button type="button" variant="outline" onClick={addClosedDate} disabled={!holidayDate || hours.closedDates.length >= 100}><Plus className="mr-2 h-4 w-4" />Add</Button>
           </div>
           {hours.closedDates.length > 0 && <ul className="space-y-2">

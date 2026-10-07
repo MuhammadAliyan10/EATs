@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { curveMonotoneX } from "@visx/curve";
 import { useQuery } from "@tanstack/react-query";
 import { getMatrixAnalytics, getMatrixTabAnalytics } from "@/server/actions/super-admin/matrix";
@@ -39,7 +39,7 @@ function updateUrl(days: Range, city: string, tab: Tab) {
   params.set("range", String(days));
   if (city === "all") params.delete("city"); else params.set("city", city);
   if (tab === "overview") params.delete("tab"); else params.set("tab", tab);
-  window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params.toString()}` : ""}`);
+  window.history.pushState(null, "", `${window.location.pathname}${params.size ? `?${params.toString()}` : ""}`);
 }
 
 function Kpi({ title, value, comparison, hint, icon: Icon, tone, className }: { title: string; value: string; comparison?: number | null; hint: string; icon: typeof Store; tone: string; className?: string }) {
@@ -57,6 +57,18 @@ export function MatrixClient({ initialRange, initialCity, initialTab }: { initia
   const [range, setRange] = useState<Range>(initialRange);
   const [city, setCity] = useState(initialCity);
   const [tab, setTab] = useState<Tab>(initialTab);
+  useEffect(() => {
+    const restoreFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
+      const days = Number(params.get("range"));
+      setRange(RANGE_OPTIONS.includes(days as Range) ? days as Range : 30);
+      setCity(params.get("city") || "all");
+      const requestedTab = params.get("tab") || "overview";
+      setTab(isTab(requestedTab) ? requestedTab : "overview");
+    };
+    window.addEventListener("popstate", restoreFromUrl);
+    return () => window.removeEventListener("popstate", restoreFromUrl);
+  }, []);
   const input = useMemo(() => queryInput(range, city), [range, city]);
   const summaryKey = ["super-admin", "platform-analytics", "overview", range, city] as const;
   const summary = useQuery({ queryKey: summaryKey, queryFn: () => getMatrixAnalytics(input), staleTime: STALE_TIME, refetchOnWindowFocus: false });

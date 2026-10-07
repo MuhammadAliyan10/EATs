@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Sign In | Eats",
+  title: "Sign in",
   description: "Sign in to manage your restaurant on Eats.",
   robots: { index: false, follow: false },
 };

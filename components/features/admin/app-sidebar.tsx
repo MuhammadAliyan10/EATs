@@ -51,7 +51,7 @@ const adminGroupLabels: Record<string, string> = {
   system: "Administration",
 };
 
-function CmsNavItem({ item, pathname }: { item: NavItem; pathname: string }) {
+function CmsNavItem({ item, pathname, closeOnMobile }: { item: NavItem; pathname: string; closeOnMobile: () => void }) {
   const isActive = pathname === item.url || pathname.startsWith(item.url + "/");
   return (
     <SidebarMenuItem>
@@ -64,7 +64,7 @@ function CmsNavItem({ item, pathname }: { item: NavItem; pathname: string }) {
             : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
         }`}
       >
-        <Link href={item.url} className="flex items-center gap-2.5 w-full">
+        <Link href={item.url} onClick={closeOnMobile} className="flex items-center gap-2.5 w-full">
           <div className="relative flex items-center justify-center">
             <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />
           </div>
@@ -79,7 +79,8 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
   const pathname = usePathname();
   const router = useRouter();
   const { setTheme } = useTheme();
-  const { state } = useSidebar();
+  const { state, isMobile, setOpenMobile } = useSidebar();
+  const closeOnMobile = () => { if (isMobile) setOpenMobile(false); };
   const { restaurantId } = useTenant();
   const queryClient = useQueryClient();
   
@@ -157,7 +158,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                 <SidebarMenu className="gap-0.5">
                   {filteredItems.map((item) => {
                     if (key === "cms") {
-                      return <CmsNavItem key={item.title} item={item} pathname={pathname} />;
+                      return <CmsNavItem key={item.title} item={item} pathname={pathname} closeOnMobile={closeOnMobile} />;
                     }
                     // Exact match for leaf routes to prevent parent/child bleeding
                     // e.g. /admin/orders should NOT activate when on /admin/orders/history
@@ -177,7 +178,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                               : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent"
                           }`}
                         >
-                          <Link href={targetUrl} className="flex items-center gap-2.5 w-full">
+                          <Link href={targetUrl} onClick={closeOnMobile} className="flex items-center gap-2.5 w-full">
                             <div className="relative flex items-center justify-center">
                               <item.icon className={isActive ? "w-4 h-4 text-primary" : "w-4 h-4"} />
                               {item.url === "/admin/orders" && pendingOrdersCount > 0 && state === "collapsed" && (
@@ -233,7 +234,7 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
                 <DropdownMenuLabel>My Account</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
-                  <Link href="/admin/settings" className="w-full cursor-pointer">
+                  <Link href="/admin/settings" onClick={closeOnMobile} className="w-full cursor-pointer">
                     <Settings className="mr-2 h-4 w-4" />
                     Settings
                   </Link>

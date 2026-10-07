@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { markOrderPaidFromHistory } from "@/server/actions/order-history";
 import type { ReceiptSettings, RestaurantInfo } from "@/server/actions/cms";
-import { format } from "date-fns";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ReceiptLayout, type ReceiptOrder } from "./receipt-layout";
 
@@ -143,6 +142,10 @@ interface KitchenPrintItem {
   quantity: number;
   itemName: string;
   roundNumber?: number | null;
+  variantName?: string | null;
+  selectedAddOns?: unknown;
+  specialInstructions?: string | null;
+  dealSelections?: unknown;
 }
 
 interface KitchenPrintOrder {
@@ -166,9 +169,22 @@ export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
   const itemsHtml = tokenItems.map((item) => {
     const isDeal = item.itemName.includes("[DEAL]");
     const dealName = isDeal ? item.itemName.replace(/^\[DEAL\]\s*/, "") : null;
+    const addOns = Array.isArray(item.selectedAddOns) ? item.selectedAddOns.flatMap((entry) =>
+      typeof entry === "object" && entry !== null && "name" in entry && typeof entry.name === "string" ? [entry.name] : [],
+    ) : [];
+    const dealLines = Array.isArray(item.dealSelections) ? item.dealSelections.flatMap((entry) =>
+      typeof entry === "object" && entry !== null && "name" in entry && typeof entry.name === "string" ? [entry.name] : [],
+    ) : [];
+    const note = item.specialInstructions && !item.specialInstructions.startsWith("[DEAL:") ? item.specialInstructions : null;
+    const details = [
+      item.variantName && item.variantName !== "Combo Deal" ? `<div class="kot-detail">${escapeHtml(item.variantName)}</div>` : "",
+      ...dealLines.map((name) => `<div class="kot-detail">• ${escapeHtml(name)}</div>`),
+      ...addOns.map((name) => `<div class="kot-detail">+ ${escapeHtml(name)}</div>`),
+      note ? `<div class="kot-note">Note: ${escapeHtml(note)}</div>` : "",
+    ].filter(Boolean).join("");
     return `<div class="kot-item">
       <div class="kot-quantity">${item.quantity}×</div>
-      <div class="kot-item-name">${escapeHtml(isDeal ? dealName ?? "Deal" : item.itemName)}</div>
+      <div class="kot-item-content"><div class="kot-item-name">${escapeHtml(isDeal ? dealName ?? "Deal" : item.itemName)}</div>${details}</div>
     </div>`;
   }).join("");
 
@@ -179,7 +195,7 @@ export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
   const serviceLabel = isDineIn
     ? `<span class="kot-table-label">TABLE</span><strong class="kot-table-number">${escapeHtml(tableNumber)}</strong>`
     : `<strong>${orderTypeLabel}</strong>`;
-  const time = order.createdAt ? format(new Date(order.createdAt), "hh:mm a") : "";
+  const time = order.createdAt ? new Intl.DateTimeFormat("en-PK", { timeZone: "Asia/Karachi", hour: "numeric", minute: "2-digit" }).format(new Date(order.createdAt)) : "";
 
   const html = `<!doctype html><html><head><meta charset="utf-8"/><meta name="color-scheme" content="light"/><title>KOT ${escapeHtml(order.id)}</title>
     <style>
@@ -197,6 +213,9 @@ export function buildAndPrintKOTFromData(order: KitchenPrintOrder) {
       .kot-item + .kot-item { border-top: 1px dashed #aaa; }
       .kot-quantity { font-size: 22px; line-height: 1; font-weight: 900; }
       .kot-item-name { min-width: 0; font-size: 15px; line-height: 1.2; font-weight: 700; overflow-wrap: anywhere; }
+      .kot-item-content { min-width: 0; overflow-wrap: anywhere; }
+      .kot-detail { margin-top: 1mm; font-size: 12px; line-height: 1.2; overflow-wrap: anywhere; }
+      .kot-note { margin-top: 1mm; font-size: 12px; line-height: 1.2; font-weight: 800; overflow-wrap: anywhere; }
       .kot-time { display: block; margin-top: 3mm; padding-top: 2mm; border-top: 1px dashed #777; text-align: right; font-size: 10px; line-height: 1; color: #333; }
     </style></head><body><main class="kot">
       <div class="kot-id">#${escapeHtml(order.id.toUpperCase())}</div>

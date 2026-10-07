@@ -10,13 +10,14 @@ import { replaceMarketplaceDeals } from "@/components/storefront/home/Marketplac
 export async function generateMetadata({ params }: { params: Promise<{ citySlug: string }> }): Promise<Metadata> {
   const { citySlug } = await params;
   const cityName = citySlug.replace(/eats$/i, "").replaceAll("-", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()).trim();
-  const title = `Food, Restaurants & Deals in ${cityName} | Eats`;
+  const title = `Food, Restaurants & Deals in ${cityName}`;
   const description = `Discover popular food, local restaurant menus, and current deals in ${cityName}. Browse Eats and find your next meal.`;
   return {
     title,
     description,
     alternates: { canonical: `/${encodeURIComponent(citySlug)}` },
     openGraph: { title, description, url: `/${encodeURIComponent(citySlug)}`, siteName: "Eats", type: "website" },
+    twitter: { card: "summary_large_image", title, description, images: ["/og-image.jpg"] },
   };
 }
 
