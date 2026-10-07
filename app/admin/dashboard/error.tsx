@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 
 export default function DashboardError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
-    console.error("Admin dashboard failed to load:", error);
+    console.error("Admin dashboard failed to load.", { digest: error.digest });
   }, [error]);
 
   return (

@@ -4,18 +4,23 @@ import test from "node:test";
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const session = source("../../lib/auth/session.ts");
-const sessionLookup = session.slice(session.indexOf("async function sessionDatabaseLookup"), session.indexOf("export async function getSession"));
+const sessionLookup = session.slice(session.indexOf("async function sessionDatabaseLookup"), session.indexOf("export const getSession"));
 const tenantBillingAction = source("../../server/actions/restaurant-billing.ts");
 const billingReadModel = source("../../server/billing/restaurant-read-model.ts");
 const restaurantAdminPage = source("../../app/admin/accounts/restaurant/page.tsx");
 const drizzleConfig = source("../../drizzle.config.ts");
 const restaurantMenuPage = source("../../app/(storefront)/[citySlug]/[restaurantSlug]/page.tsx");
 
-test("session DB failures are logged safely in development and rethrown", () => {
+test("session DB failures are logged safely and surfaced as serializable operational errors", () => {
   assert.match(sessionLookup, /process\.env\.NODE_ENV === "development"/);
   assert.match(sessionLookup, /console\.error\("\[auth\] session database lookup failed"/);
-  assert.match(sessionLookup, /\/\/ A database outage is an operational failure, never an invalid session\.[\s\S]*throw error;/);
+  assert.match(sessionLookup, /database outages distinct from invalid sessions[\s\S]*throw new Error\("Session verification is temporarily unavailable/);
   assert.doesNotMatch(sessionLookup, /catch\s*\{\s*return null/);
+});
+
+test("session validation is memoized only within the current React request", () => {
+  assert.match(session, /import \{ cache \} from "react"/);
+  assert.match(session, /export const getSession = cache\(async function getSession/);
 });
 
 test("authoritative active-state, session-version, role and tenant checks remain enabled", () => {

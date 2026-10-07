@@ -1,6 +1,7 @@
 // lib/auth/session.ts
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { hasPermission, type RBACMatrix, type RBACDomain, type RBACAction } from "./rbac";
 import { db } from "@/database/db";
 import { activityLog, platformAdmins, restaurants, tenantSettings, users } from "@/database/schema";
@@ -129,12 +130,14 @@ async function sessionDatabaseLookup<T>(scope: string, lookup: () => Promise<T>)
     if (process.env.NODE_ENV === "development") {
       console.error("[auth] session database lookup failed", { scope, ...safeDatabaseFailure(error) });
     }
-    // A database outage is an operational failure, never an invalid session.
-    throw error;
+    // Keep database outages distinct from invalid sessions, while exposing a
+    // serializable error to Server Component boundaries instead of Drizzle's
+    // driver error object (which may contain non-serializable internals).
+    throw new Error("Session verification is temporarily unavailable. Please try again.");
   }
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+export const getSession = cache(async function getSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   // Support both old and new cookie names during migration
   const token = cookieStore.get("cc_session")?.value ?? cookieStore.get("cc_admin_session")?.value;
@@ -206,7 +209,7 @@ export async function getSession(): Promise<SessionPayload | null> {
     ) return null;
   }
   return session;
-}
+});
 
 // ── Server-Action Guards ───────────────────────────────────────────────────────
 
