@@ -271,22 +271,41 @@ function PrintInvoice({ detail, receiptPayment, mode }: { detail: NonNullable<Re
 function PrintTotal({ label, value, strong = false }: { label: string; value: number; strong?: boolean }) { return <p className={`flex justify-between ${strong ? "border-t pt-2 font-semibold" : "text-slate-600"}`}><span>{label}</span><span>{formatCurrency(value)}</span></p>; }
 function PrintReport({ overview, invoices, range }: { overview: Awaited<ReturnType<typeof getBillingOverview>>; invoices: { invoiceNumber: string; restaurantName: string; cityName: string; planName: string; totalAmount: number; amountPaid: number; balance: number; dueAt: string | Date; displayStatus: string }[]; range: BillingRange }) {
   const kpis = overview.kpis;
-  const summary: [string, string][] = [
-    ["MRR", formatCurrency(kpis.mrr)],
-    ["Invoiced", formatCurrency(kpis.invoicedThisPeriod)],
-    ["Received", formatCurrency(kpis.receivedThisMonth)],
-    ["Outstanding", formatCurrency(kpis.outstanding)],
-    ["Pending", formatCurrency(Math.max(0, kpis.outstanding - kpis.overdue))],
-    ["Overdue", formatCurrency(kpis.overdue)],
+  const rangeName: Record<BillingRange, string> = { this_month: "This month", last_month: "Last month", "3_months": "Last 3 months", "6_months": "Last 6 months", this_year: "This year", custom: "Custom period" };
+  const total = invoices.reduce((sum, row) => sum + row.totalAmount, 0);
+  const paid = invoices.reduce((sum, row) => sum + row.amountPaid, 0);
+  const balance = invoices.reduce((sum, row) => sum + row.balance, 0);
+  const moneyItems: [string, string, string][] = [
+    ["Invoiced this period", formatCurrency(kpis.invoicedThisPeriod), "Billing activity"],
+    ["Payments received", formatCurrency(kpis.receivedThisMonth), "Collected this month"],
+    ["Outstanding balance", formatCurrency(kpis.outstanding), "All open invoices"],
+    ["Past due", formatCurrency(kpis.overdue), "Overdue invoices"],
+  ];
+  const portfolioItems: [string, string][] = [
+    ["Monthly recurring revenue", formatCurrency(kpis.mrr)],
     ["Collection rate", kpis.collectionRate == null ? "—" : `${kpis.collectionRate}%`],
     ["Paying restaurants", kpis.payingRestaurants.toLocaleString("en-PK")],
     ["Trials ending soon", kpis.trialsEndingSoon.toLocaleString("en-PK")],
   ];
   return <article className="billing-report mx-auto max-w-5xl p-8 text-black">
-    <h1 className="text-2xl font-bold">Eats billing report</h1>
-    <p className="mt-1 text-sm text-slate-600">{range.replaceAll("_", " ")} · PKT · Generated {dateTimeLabel(new Date())}</p>
-    <div className="mt-5 grid grid-cols-3 gap-3">{summary.map(([label, value]) => <div key={label} className="rounded border p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 font-semibold">{value}</p></div>)}</div>
-    <table className="mt-6 w-full border-collapse text-xs"><thead><tr className="border-y text-left"><th className="py-2">Invoice</th><th>Restaurant</th><th>City</th><th>Plan</th><th className="text-right">Amount</th><th className="text-right">Paid</th><th className="text-right">Balance</th><th>Status</th></tr></thead><tbody>{invoices.map((row) => <tr key={row.invoiceNumber} className="border-b"><td className="py-2">{row.invoiceNumber}</td><td>{row.restaurantName}</td><td>{row.cityName}</td><td>{row.planName}</td><td className="text-right">{formatCurrency(row.totalAmount)}</td><td className="text-right">{formatCurrency(row.amountPaid)}</td><td className="text-right">{formatCurrency(row.balance)}</td><td>{statusLabel(row.displayStatus)}</td></tr>)}</tbody></table>
-    <p className="mt-4 text-xs text-slate-500">Report includes up to 100 invoices matching the selected period and table filters.</p>
+    <header className="billing-report-header">
+      <div className="billing-report-brand"><span className="billing-report-mark">E</span><span>Eats</span><span className="billing-report-brand-caption">PLATFORM BILLING</span></div>
+      <div className="billing-report-heading"><p className="billing-report-eyebrow">Finance · Management report</p><h1>Subscription billing</h1><p className="billing-report-subtitle">Invoice activity, payment collection, and subscription portfolio</p></div>
+      <div className="billing-report-meta"><span>REPORTING PERIOD</span><strong>{rangeName[range]}</strong><small>{dateLabel(overview.period.start)} – {dateLabel(new Date(new Date(overview.period.end).getTime() - 1))}</small><small>Prepared {dateTimeLabel(new Date())} · Pakistan Standard Time</small></div>
+    </header>
+    <section className="billing-report-section">
+      <div className="billing-report-section-heading"><div><p className="billing-report-eyebrow">Executive summary</p><h2>Financial position</h2></div><p>All amounts in Pakistani rupees (PKR)</p></div>
+      <div className="billing-report-kpis">{moneyItems.map(([label, value, note]) => <div key={label} className="billing-report-kpi"><span>{label}</span><strong>{value}</strong><small>{note}</small></div>)}</div>
+    </section>
+    <section className="billing-report-section billing-report-portfolio">
+      <div className="billing-report-section-heading"><div><p className="billing-report-eyebrow">Subscription health</p><h2>Portfolio overview</h2></div></div>
+      <dl>{portfolioItems.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    </section>
+    <section className="billing-report-section billing-report-invoices">
+      <div className="billing-report-section-heading"><div><p className="billing-report-eyebrow">Accounts receivable</p><h2>Invoices in this report</h2></div><p>{invoices.length.toLocaleString("en-PK")} invoices</p></div>
+      <table className="billing-report-table"><thead><tr><th>Invoice / due date</th><th>Restaurant</th><th>City</th><th>Plan</th><th className="numeric">Total</th><th className="numeric">Paid</th><th className="numeric">Balance</th><th>Status</th></tr></thead><tbody>{invoices.map((row) => <tr key={row.invoiceNumber}><td><strong>{row.invoiceNumber}</strong><small>Due {dateLabel(row.dueAt)}</small></td><td>{row.restaurantName}</td><td>{row.cityName}</td><td>{row.planName}</td><td className="numeric">{formatCurrency(row.totalAmount)}</td><td className="numeric">{formatCurrency(row.amountPaid)}</td><td className="numeric">{formatCurrency(row.balance)}</td><td><span className={`billing-report-status billing-report-status-${row.displayStatus}`}>{statusLabel(row.displayStatus)}</span></td></tr>)}</tbody><tfoot><tr><th colSpan={4}>Displayed invoice totals</th><th className="numeric">{formatCurrency(total)}</th><th className="numeric">{formatCurrency(paid)}</th><th className="numeric">{formatCurrency(balance)}</th><th /></tr></tfoot></table>
+      {!invoices.length && <p className="billing-report-empty">No invoices matched the selected period and filters.</p>}
+    </section>
+    <footer className="billing-report-footer"><span>Eats · Confidential management report</span><span>Subscription billing only · Restaurant sales and settlement payouts are excluded</span></footer>
   </article>;
 }

@@ -239,6 +239,68 @@ export async function updateRestaurantProfile(input: unknown) {
   }
 }
 
+/** Save only restaurant profile images, leaving any unsaved text/settings untouched. */
+export async function updateRestaurantProfileImage(input: unknown) {
+  const session = await requireRole(["admin"]);
+  if (!session.restaurantId) return { success: false, error: "No restaurant context." };
+  const parsed = z.object({
+    type: z.enum(["logo", "banner", "menu"]),
+    action: z.enum(["add", "remove", "set"]),
+    url: z.string().url().nullable(),
+  }).safeParse(input);
+  if (!parsed.success) return { success: false, error: "Invalid image update." };
+  const { type, action, url } = parsed.data;
+  if (type === "menu" && (action === "set" || !url)) return { success: false, error: "Invalid menu image update." };
+  if (type !== "menu" && action === "add") return { success: false, error: "Invalid profile image update." };
+  if (url && !isVerifiedTenantAssetUrl(url, session.restaurantId)) {
+    return { success: false, error: "Image must belong to this restaurant's secure image storage." };
+  }
+
+  try {
+    const result = await db.transaction(async (tx) => {
+      const [existing] = await tx.select({ slug: restaurants.slug, logoUrl: restaurants.logoUrl, bannerUrl: restaurants.bannerUrl, menuImages: restaurants.menuImages })
+        .from(restaurants).where(eq(restaurants.id, session.restaurantId!)).limit(1).for("update");
+      if (!existing) return { error: "Restaurant profile not found." } as const;
+      let logoUrl = existing.logoUrl;
+      let bannerUrl = existing.bannerUrl;
+      let menuImages = [...existing.menuImages];
+      if (type === "logo") logoUrl = action === "remove" ? null : url;
+      else if (type === "banner") bannerUrl = action === "remove" ? null : url;
+      else if (action === "add" && url) {
+        if (menuImages.includes(url)) return { error: "This menu image is already in the gallery." } as const;
+        if (menuImages.length >= 3) return { error: "You can upload up to 3 menu images." } as const;
+        menuImages.push(url);
+      } else if (action === "remove" && url) {
+        if (!menuImages.includes(url)) return { error: "This menu image is no longer in the gallery." } as const;
+        menuImages = menuImages.filter((imageUrl) => imageUrl !== url);
+      }
+
+      await tx.update(restaurants).set({ logoUrl, bannerUrl, menuImages }).where(eq(restaurants.id, session.restaurantId!));
+      return { slug: existing.slug, logoUrl, bannerUrl, menuImages, removedUrl: action === "remove" ? url : type === "logo" ? existing.logoUrl : type === "banner" ? existing.bannerUrl : null } as const;
+    });
+    if ("error" in result) return { success: false, error: result.error };
+
+    let cleanupWarning = false;
+    if (result.removedUrl) {
+      try {
+        await deleteTenantAssetIfUnused(session.restaurantId, result.removedUrl);
+      } catch (error) {
+        cleanupWarning = true;
+        console.error("Failed to clean up removed restaurant image:", error);
+      }
+    }
+    updateTag("restaurants");
+    updateTag(`restaurant-theme-${session.restaurantId}`);
+    updateTag(`restaurant-slug-${result.slug}`);
+    revalidatePath("/", "layout");
+    revalidatePath("/admin/accounts/restaurant");
+    return { success: true, cleanupWarning, logoUrl: result.logoUrl, bannerUrl: result.bannerUrl, menuImages: result.menuImages };
+  } catch (error) {
+    console.error("Failed to update restaurant profile image:", error);
+    return { success: false, error: error instanceof Error ? error.message : "Could not update restaurant image." };
+  }
+}
+
 export async function updateAdminProfile(data: {
   name: string;
   phone: string;

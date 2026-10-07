@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { updateRestaurantProfile } from "@/server/actions/settings";
+import { updateRestaurantProfile, updateRestaurantProfileImage } from "@/server/actions/settings";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -158,6 +158,23 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
     }
   };
 
+  const removeProfileImage = async (type: "logo" | "banner" | "menu", url: string) => {
+    const toastId = `remove-profile-image-${type}`;
+    toast.loading("Removing image…", { id: toastId });
+    try {
+      const result = await updateRestaurantProfileImage({ type, action: "remove", url });
+      if (!result.success) throw new Error(result.error || "Could not remove image.");
+      if (type === "logo") form.resetField("logoUrl", { defaultValue: result.logoUrl });
+      else if (type === "banner") form.resetField("bannerUrl", { defaultValue: result.bannerUrl });
+      else form.resetField("menuImages", { defaultValue: result.menuImages });
+      router.refresh();
+      if (result.cleanupWarning) toast.warning("Image removed from the profile, but storage cleanup could not be confirmed.", { id: toastId });
+      else toast.success("Image removed.", { id: toastId });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not remove image.", { id: toastId });
+    }
+  };
+
   const uploadImage = async (file: File, type: "logo" | "banner" | "menu") => {
     const currentMenuImages = form.getValues("menuImages");
     if (type === "menu" && (menuUploadLock.current || currentMenuImages.length >= 3)) {
@@ -178,7 +195,7 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
     }
 
     let uploadedPublicUrl: string | null = null;
-    let profileSaved = false;
+    let profileImageSaved = false;
     try {
       const setUploading = type === "logo" ? setIsUploadingLogo : type === "banner" ? setIsUploadingBanner : setIsUploadingMenuImage;
       setUploading(true);
@@ -200,24 +217,20 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
 
       toast.loading("Uploading...", { id: `upload-${type}` });
       toast.loading("Saving image to restaurant profile...", { id: `upload-${type}` });
-      const values = form.getValues();
-      const newValues: RestaurantFormValues = type === "menu"
-        ? { ...values, menuImages: [...values.menuImages, publicUrl] }
-        : type === "logo"
-          ? { ...values, logoUrl: publicUrl }
-          : { ...values, bannerUrl: publicUrl };
-      const saved = await updateRestaurantProfile(newValues);
+      const saved = await updateRestaurantProfileImage({ type, action: type === "menu" ? "add" : "set", url: publicUrl });
       if (!saved.success) throw new Error(saved.error || "Could not save image to restaurant profile.");
-      profileSaved = true;
+      profileImageSaved = true;
 
-      form.reset(newValues);
+      if (type === "menu") form.resetField("menuImages", { defaultValue: saved.menuImages });
+      else if (type === "logo") form.resetField("logoUrl", { defaultValue: saved.logoUrl });
+      else form.resetField("bannerUrl", { defaultValue: saved.bannerUrl });
       router.refresh();
       toast.success(`${label[0]?.toUpperCase()}${label.slice(1)} uploaded successfully.`, { id: `upload-${type}` });
 
       return publicUrl;
     } catch (error) {
       console.error(error);
-      if (uploadedPublicUrl && !profileSaved) {
+      if (uploadedPublicUrl && !profileImageSaved) {
         try {
           await discardUnattachedRestaurantProfileImage(uploadedPublicUrl);
         } catch (cleanupError) {
@@ -298,7 +311,7 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
                 <Camera className="w-4 h-4 mr-2" />
               {bannerUrl ? "Edit Cover Photo" : "Add Cover Photo"}
               </Button>
-              {bannerUrl ? <ImageRemovalConfirm label="cover photo" description="The cover photo will be removed when you save your profile. Its R2 file is deleted if no other record uses it." onConfirm={() => form.setValue("bannerUrl", null, { shouldDirty: true })} trigger={<Button type="button" variant="destructive" size="sm"><X className="mr-1 size-4" />Remove</Button>} /> : null}
+              {bannerUrl ? <ImageRemovalConfirm label="cover photo" description="This removes the cover photo immediately. Its R2 file is deleted if no other record uses it." onConfirm={() => removeProfileImage("banner", bannerUrl)} trigger={<Button type="button" variant="destructive" size="sm"><X className="mr-1 size-4" />Remove</Button>} /> : null}
             </div>
           </div>
 
@@ -344,7 +357,7 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
                     e.target.value = ''; // Reset input
                   }} />
                 </label>
-                {logoUrl ? <div className="absolute bottom-1 right-1 z-10"><ImageRemovalConfirm label="restaurant logo" description="The logo will be removed when you save your profile. Its R2 file is deleted if no other record uses it." onConfirm={() => form.setValue("logoUrl", null, { shouldDirty: true })} trigger={<Button type="button" variant="destructive" size="icon" className="size-7 rounded-full" aria-label="Remove restaurant logo"><X className="size-4" /></Button>} /></div> : null}
+                {logoUrl ? <div className="absolute bottom-1 right-1 z-10"><ImageRemovalConfirm label="restaurant logo" description="This removes the logo immediately. Its R2 file is deleted if no other record uses it." onConfirm={() => removeProfileImage("logo", logoUrl)} trigger={<Button type="button" variant="destructive" size="icon" className="size-7 rounded-full" aria-label="Remove restaurant logo"><X className="size-4" /></Button>} /></div> : null}
               </div>
 
               {/* Title & Headline */}
@@ -478,8 +491,8 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
                                 <div className="absolute right-1 top-1 opacity-100 shadow-sm sm:opacity-0 sm:group-hover:opacity-100">
                                   <ImageRemovalConfirm
                                     label={`menu image ${index + 1}`}
-                                    description="This menu image will be removed when you save your profile. Its R2 file is deleted if no other record uses it."
-                                    onConfirm={() => field.onChange(field.value.filter((_, imageIndex) => imageIndex !== index))}
+                                    description="This menu image is removed immediately. Its R2 file is deleted if no other record uses it."
+                                    onConfirm={() => removeProfileImage("menu", url)}
                                     trigger={<Button type="button" variant="destructive" size="icon" aria-label={`Remove menu image ${index + 1}`} className="size-7 rounded-full"><X className="size-4" /></Button>}
                                   />
                                 </div>

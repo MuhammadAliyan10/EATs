@@ -529,7 +529,278 @@
     color: #111827 !important;
     background: #fff !important;
     font-family: Arial, Helvetica, sans-serif;
+    font-size: 9pt;
+    line-height: 1.4;
     print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  body:has(#billing-page) {
+    margin: 0 !important;
+    background: #fff !important;
+  }
+
+  body:has(#billing-page) #billing-print-root,
+  body:has(#billing-page) #billing-print-root * {
+    box-sizing: border-box;
+  }
+
+  body:has(#billing-page) .billing-report {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: #172033 !important;
+  }
+
+  .billing-report-header {
+    display: grid;
+    grid-template-columns: 1fr 1.6fr 1fr;
+    align-items: start;
+    gap: 20pt;
+    padding-bottom: 18pt;
+    border-bottom: 2pt solid #e5e7eb;
+  }
+
+  .billing-report-brand {
+    display: flex;
+    align-items: center;
+    gap: 7pt;
+    color: #172033;
+    font-size: 19pt;
+    font-weight: 800;
+    letter-spacing: -0.7pt;
+  }
+
+  .billing-report-mark {
+    display: inline-flex;
+    width: 27pt;
+    height: 27pt;
+    align-items: center;
+    justify-content: center;
+    border-radius: 7pt;
+    background: #ff542f;
+    color: #fff;
+    font-size: 15pt;
+    letter-spacing: 0;
+  }
+
+  .billing-report-brand-caption {
+    position: absolute;
+    margin-top: 34pt;
+    margin-left: 34pt;
+    color: #6b7280;
+    font-size: 6.5pt;
+    font-weight: 700;
+    letter-spacing: 1pt;
+  }
+
+  .billing-report-heading h1 {
+    margin: 2pt 0 4pt;
+    color: #111827;
+    font-size: 23pt;
+    font-weight: 750;
+    letter-spacing: -0.7pt;
+    line-height: 1.1;
+  }
+
+  .billing-report-eyebrow {
+    margin: 0;
+    color: #ef5536;
+    font-size: 7pt;
+    font-weight: 700;
+    letter-spacing: 1.2pt;
+    text-transform: uppercase;
+  }
+
+  .billing-report-subtitle {
+    margin: 0;
+    color: #667085;
+    font-size: 8.5pt;
+  }
+
+  .billing-report-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3pt;
+    padding: 9pt 10pt;
+    border: 0.7pt solid #e5e7eb;
+    border-radius: 5pt;
+    background: #f8fafc;
+    font-size: 8pt;
+  }
+
+  .billing-report-meta span {
+    color: #667085;
+    font-size: 6pt;
+    font-weight: 700;
+    letter-spacing: 0.8pt;
+  }
+
+  .billing-report-meta strong {
+    color: #172033;
+    font-size: 10pt;
+  }
+
+  .billing-report-meta small {
+    color: #667085;
+    font-size: 7pt;
+  }
+
+  .billing-report-section {
+    margin-top: 19pt;
+    break-inside: avoid;
+  }
+
+  .billing-report-section-heading {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 12pt;
+    margin-bottom: 8pt;
+  }
+
+  .billing-report-section-heading h2 {
+    margin: 2pt 0 0;
+    color: #172033;
+    font-size: 13pt;
+    font-weight: 700;
+  }
+
+  .billing-report-section-heading > p {
+    margin: 0 0 1pt;
+    color: #667085;
+    font-size: 7.5pt;
+  }
+
+  .billing-report-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8pt;
+  }
+
+  .billing-report-kpi {
+    display: flex;
+    min-height: 65pt;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4pt;
+    padding: 9pt 10pt;
+    border: 0.7pt solid #e5e7eb;
+    border-top: 2pt solid #ff6546;
+    border-radius: 4pt;
+    background: #fff;
+  }
+
+  .billing-report-kpi span,
+  .billing-report-kpi small {
+    color: #667085;
+    font-size: 7pt;
+  }
+
+  .billing-report-kpi strong {
+    color: #172033;
+    font-size: 13pt;
+    font-weight: 750;
+    letter-spacing: -0.25pt;
+  }
+
+  .billing-report-portfolio dl {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0;
+    border: 0.7pt solid #e5e7eb;
+    border-radius: 4pt;
+  }
+
+  .billing-report-portfolio dl > div {
+    padding: 9pt 10pt;
+    border-right: 0.7pt solid #e5e7eb;
+  }
+
+  .billing-report-portfolio dl > div:last-child { border-right: 0; }
+  .billing-report-portfolio dt { color: #667085; font-size: 7pt; }
+  .billing-report-portfolio dd { margin: 3pt 0 0; color: #172033; font-size: 10pt; font-weight: 700; }
+
+  .billing-report-invoices {
+    break-inside: auto;
+  }
+
+  .billing-report-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 7pt;
+  }
+
+  .billing-report-table thead { display: table-header-group; }
+  .billing-report-table tfoot { display: table-footer-group; }
+  .billing-report-table tr { break-inside: avoid; }
+
+  .billing-report-table th {
+    padding: 7pt 5pt;
+    border-top: 0.8pt solid #d0d5dd;
+    border-bottom: 1pt solid #98a2b3;
+    background: #f4f6f8;
+    color: #475467;
+    font-size: 6.5pt;
+    font-weight: 700;
+    text-align: left;
+    text-transform: uppercase;
+    letter-spacing: 0.35pt;
+  }
+
+  .billing-report-table td {
+    padding: 6pt 5pt;
+    border-bottom: 0.5pt solid #e5e7eb;
+    color: #344054;
+    vertical-align: top;
+  }
+
+  .billing-report-table .numeric { text-align: right; white-space: nowrap; }
+  .billing-report-table td:first-child { white-space: nowrap; }
+  .billing-report-table td strong { display: block; color: #172033; font-weight: 700; }
+  .billing-report-table td small { display: block; margin-top: 2pt; color: #667085; font-size: 6.5pt; }
+
+  .billing-report-table tfoot th {
+    border-top: 1pt solid #98a2b3;
+    border-bottom: 2pt solid #d0d5dd;
+    background: #f8fafc;
+    color: #172033;
+    font-size: 7pt;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .billing-report-status {
+    display: inline-block;
+    padding: 2pt 5pt;
+    border: 0.6pt solid #d0d5dd;
+    border-radius: 10pt;
+    color: #475467;
+    font-size: 6.5pt;
+    white-space: nowrap;
+  }
+
+  .billing-report-status-paid { border-color: #a6f4c5; background: #ecfdf3; color: #067647; }
+  .billing-report-status-overdue { border-color: #fecdca; background: #fef3f2; color: #b42318; }
+  .billing-report-status-partially_paid { border-color: #fedf89; background: #fffaeb; color: #b54708; }
+
+  .billing-report-empty {
+    padding: 18pt;
+    border: 0.7pt solid #e5e7eb;
+    color: #667085;
+    text-align: center;
+  }
+
+  .billing-report-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 12pt;
+    margin-top: 18pt;
+    padding-top: 7pt;
+    border-top: 0.7pt solid #d0d5dd;
+    color: #667085;
+    font-size: 6.5pt;
   }
 
   body:has(.analytics-print-report) {
