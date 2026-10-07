@@ -10,6 +10,9 @@ export type RestaurantBillingDTO = {
     standardMonthlyPrice: number;
     effectiveMonthlyPrice: number;
     setupFee: number;
+    setupFeeOverride: number | null;
+    defaultSetupFee: number;
+    setupFeeApplied: boolean;
   };
   subscription: null | {
     status: "trial" | "active" | "past_due" | "cancelled";
@@ -75,7 +78,10 @@ export async function loadRestaurantBillingDTO(restaurantId: string): Promise<Re
       planName: billingPlans.name,
       standardMonthlyPrice: billingPlans.monthlyPrice,
       monthlyPriceOverride: restaurantSubscriptions.monthlyPriceOverride,
-      setupFee: sql<number>`case when ${restaurantSubscriptions.setupFeeApplied} then 0 else coalesce(${restaurantSubscriptions.setupFeeOverride}, ${billingPlans.setupFee})::int end`,
+      setupFee: sql<number>`case when exists (select 1 from billing_invoices where restaurant_id = ${restaurantSubscriptions.restaurantId} and setup_fee_amount > 0 and status not in ('draft', 'cancelled', 'waived')) then 0 else coalesce(${restaurantSubscriptions.setupFeeOverride}, ${billingPlans.setupFee})::int end`,
+      setupFeeOverride: restaurantSubscriptions.setupFeeOverride,
+      defaultSetupFee: billingPlans.setupFee,
+      setupFeeApplied: sql<boolean>`exists (select 1 from billing_invoices where restaurant_id = ${restaurantSubscriptions.restaurantId} and setup_fee_amount > 0 and status not in ('draft', 'cancelled', 'waived'))`,
     }).from(restaurantSubscriptions)
       .innerJoin(billingPlans, eq(billingPlans.slug, restaurantSubscriptions.planSlug))
       .where(eq(restaurantSubscriptions.restaurantId, restaurantId)).limit(1),
@@ -127,6 +133,9 @@ export async function loadRestaurantBillingDTO(restaurantId: string): Promise<Re
       standardMonthlyPrice: safeAmount(current.standardMonthlyPrice, "standard plan price"),
       effectiveMonthlyPrice: safeAmount(current.monthlyPriceOverride ?? current.standardMonthlyPrice, "effective monthly price"),
       setupFee: safeAmount(current.setupFee, "setup fee"),
+      setupFeeOverride: current.setupFeeOverride,
+      defaultSetupFee: safeAmount(current.defaultSetupFee, "default setup fee"),
+      setupFeeApplied: current.setupFeeApplied,
     } : null,
     subscription: current ? {
       status: current.status,

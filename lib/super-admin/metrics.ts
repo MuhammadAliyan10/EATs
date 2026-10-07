@@ -22,6 +22,26 @@ export function signedSubscriptionPayment(kind: SQLWrapper, amount: SQLWrapper) 
   return sql<number>`case when ${kind} = 'reversal' then -${amount} else ${amount} end`;
 }
 
+/** Payment recognition always uses the payment's own timestamp and a half-open range. */
+export function subscriptionPaymentDateFilter(paidAt: SQLWrapper, start: Date, end: Date) {
+  return sql`${paidAt} >= ${start} and ${paidAt} < ${end}`;
+}
+
+export function calculatePeriodSubscriptionRevenue(
+  payments: readonly { amount: number; kind: "payment" | "reversal"; paidAt: Date | string }[],
+  start: Date,
+  end: Date,
+) {
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end) {
+    throw new Error("Subscription revenue period must be a valid half-open date range.");
+  }
+  return calculateSubscriptionRevenue(payments.filter((payment) => {
+    const paidAt = payment.paidAt instanceof Date ? payment.paidAt : new Date(payment.paidAt);
+    if (!Number.isFinite(paidAt.getTime())) throw new Error("Subscription payment date must be valid.");
+    return paidAt >= start && paidAt < end;
+  }));
+}
+
 export function isPlacedOrderStatus(status: string) {
   return status !== "cancelled" && status !== "rejected";
 }

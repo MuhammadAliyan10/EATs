@@ -95,7 +95,7 @@ export function FinanceClient() {
         <Kpi title="Completed orders" value={data.kpis.completedOrders.toLocaleString()} detail="Delivered orders in selected period" icon={<Activity className="h-4 w-4 text-blue-600" />} />
         <Kpi title="Average order value" value={data.kpis.averageOrderValue === null ? "—" : <Pkr value={data.kpis.averageOrderValue} />} detail="GMV ÷ delivered orders, integer PKR" icon={<TrendingUp className="h-4 w-4 text-violet-600" />} />
         <Kpi title="Refunds recorded" value={<Pkr value={data.kpis.refunds} />} detail={`${data.kpis.adjustmentIn.toLocaleString()} PKR adjustment in · ${data.kpis.adjustmentOut.toLocaleString()} PKR out`} icon={<Banknote className="h-4 w-4 text-rose-600" />} />
-        <Kpi title="Revenue-generating restaurants" value={data.kpis.activeRevenueRestaurants.toLocaleString()} detail="Distinct restaurants with delivered orders" icon={<Building2 className="h-4 w-4 text-slate-600" />} />
+        <Kpi title="Restaurants with delivered orders" value={data.kpis.activeRevenueRestaurants.toLocaleString()} detail="Restaurant commerce activity; does not measure Eats revenue" icon={<Building2 className="h-4 w-4 text-slate-600" />} />
       </section>
       {data.kpis.legacyPaidOrdersMissingEvents > 0 && <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{data.kpis.legacyPaidOrdersMissingEvents} legacy paid orders have no immutable payment event. They are excluded from payment mix and are not fabricated into ledger history.</div>}
       {}

@@ -5,8 +5,8 @@ import { billingInvoices, billingPayments, orders, restaurants } from "@/databas
 import { getSession } from "@/lib/auth/session";
 import { and, count, desc, eq, gte, lt, notInArray, sql, type SQLWrapper } from "drizzle-orm";
 import { z } from "zod";
-import { subMonths } from "date-fns";
-import { completedOrderFilter, placedOrderFilter, signedSubscriptionPayment } from "@/lib/super-admin/metrics";
+import { completedOrderFilter, placedOrderFilter, signedSubscriptionPayment, subscriptionPaymentDateFilter } from "@/lib/super-admin/metrics";
+import { resolveRollingFinancePeriod } from "@/lib/super-admin/finance";
 const excludedStatuses = ["cancelled", "rejected"] as const;
 
 const rangeSchema = z.object({
@@ -43,20 +43,18 @@ function orderWhere(start: Date, end: Date, city?: string) {
 }
 
 function subscriptionPaymentWhere(start: Date, end: Date, city?: string) {
-  const conditions = [gte(billingPayments.paidAt, start), lt(billingPayments.paidAt, end)];
+  const conditions = [subscriptionPaymentDateFilter(billingPayments.paidAt, start, end)];
   if (city) conditions.push(eq(restaurants.citySlug, city));
   return and(...conditions);
 }
 
 function rangeDates(days: number) {
-  const end = new Date();
-  const start = days === 365 ? subMonths(end, 12) : new Date(end.getTime() - days * 86_400_000);
-  const previousStart = new Date(start.getTime() - (end.getTime() - start.getTime()));
+  const { start, end, previousStart } = resolveRollingFinancePeriod(days as 7 | 30 | 90 | 365);
   return { start, end, previousStart };
 }
 
 function dateBucket(days: number, column: SQLWrapper) {
-  const zoned = sql`(${column} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Karachi')`;
+  const zoned = sql`(${column} AT TIME ZONE 'Asia/Karachi')`;
   if (days <= 30) return sql`date_trunc('day', ${zoned})`;
   if (days <= 90) return sql`date_trunc('week', ${zoned})`;
   return sql`date_trunc('month', ${zoned})`;

@@ -68,6 +68,24 @@ export function resolveFinancePeriod(
   };
 }
 
+/** Rolling analytics windows follow full Pakistan calendar days, including today. */
+export function resolveRollingFinancePeriod(days: 7 | 30 | 90 | 365, now = new Date()) {
+  const today = dateKey(now);
+  const startKey = shiftDateKey(today, 1 - days);
+  const endKey = shiftDateKey(today, 1);
+  const start = fromDateKey(startKey);
+  const end = fromDateKey(endKey);
+  const duration = end.getTime() - start.getTime();
+  return {
+    start,
+    end,
+    previousStart: new Date(start.getTime() - duration),
+    previousEnd: start,
+    startKey,
+    endKeyExclusive: endKey,
+  };
+}
+
 /** Convert a database integer representation without silently rounding money. */
 export function safeFinanceInteger(value: number | string | bigint | null | undefined): number {
   if (value == null) return 0;

@@ -1,6 +1,6 @@
 "use server";
 
-import { and, asc, desc, eq, gte, ilike, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, gt, ilike, inArray, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -9,9 +9,13 @@ import { activityLog, billingAuditLog, billingInvoices, billingPayments, billing
 import { getSession } from "@/lib/auth/session";
 import { consumeAdminAttempt } from "@/lib/auth/rate-limit";
 import { calculateBillingBalance, calculateCollectionRate, calculateInvoiceTotal, calculateMrr, displayInvoiceStatus, validateBillingPaymentDate } from "@/lib/super-admin/billing";
+import { signedSubscriptionPayment, subscriptionPaymentDateFilter } from "@/lib/super-admin/metrics";
 import { resolveFinancePeriod, safeFinanceInteger } from "@/lib/super-admin/finance";
 
 const BILLING_PATH = "/super-admin/finance/billing";
+function revalidateSubscriptionRevenueSurfaces() {
+  for (const path of [BILLING_PATH, "/super-admin", "/super-admin/matrix", "/super-admin/finance"]) revalidatePath(path);
+}
 const planSlugs = ["starter", "pro", "enterprise"] as const;
 const ranges = ["this_month", "last_month", "3_months", "6_months", "this_year", "custom"] as const;
 const methods = ["cash", "bank_transfer", "jazzcash", "easypaisa", "other"] as const;
@@ -71,7 +75,7 @@ export async function getBillingOverview(input: { range?: BillingRange; from?: s
   const payTotals = paymentAggregate();
   const [planRows, monthPaid, monthInvoices, balances, paying, trials, statusTotals, trendInvoices, trendPayments, cityOptions, planOptions] = await Promise.all([
     db.select({ status: restaurantSubscriptions.status, monthlyPrice: sql<string>`coalesce(${restaurantSubscriptions.monthlyPriceOverride}, ${billingPlans.monthlyPrice})::text` }).from(restaurantSubscriptions).innerJoin(billingPlans, eq(billingPlans.slug, restaurantSubscriptions.planSlug)),
-    db.select({ received: sql<string>`coalesce(sum(case when ${billingPayments.kind} = 'reversal' then -${billingPayments.amount} else ${billingPayments.amount} end), 0)::text` }).from(billingPayments).where(and(gte(billingPayments.paidAt, period.start), lt(billingPayments.paidAt, period.end))),
+    db.select({ received: sql<string>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::text` }).from(billingPayments).where(subscriptionPaymentDateFilter(billingPayments.paidAt, period.start, period.end)),
     db.select({ amount: sql<string>`coalesce(sum(${billingInvoices.totalAmount}), 0)::text`, count: sql<string>`count(*)::text` }).from(billingInvoices).where(and(gte(billingInvoices.issuedAt, period.start), lt(billingInvoices.issuedAt, period.end), sql`${billingInvoices.status} not in ('draft', 'cancelled', 'waived')`)),
     db.select({
       outstanding: sql<string>`coalesce(sum(${billingInvoices.totalAmount} - coalesce(${payTotals.netPaid}::bigint, 0)) filter (where ${billingInvoices.status} not in ('draft', 'cancelled', 'waived') and ${billingInvoices.totalAmount} > coalesce(${payTotals.netPaid}::bigint, 0)), 0)::text`,
@@ -87,7 +91,7 @@ export async function getBillingOverview(input: { range?: BillingRange; from?: s
       overdue: sql<string>`coalesce(sum(case when ${billingInvoices.dueAt} < ${now} and ${billingInvoices.totalAmount} > coalesce(${payTotals.netPaid}::bigint, 0) then ${billingInvoices.totalAmount} - coalesce(${payTotals.netPaid}::bigint, 0) else 0 end), 0)::text`,
     }).from(billingInvoices).leftJoin(payTotals, eq(payTotals.invoiceId, billingInvoices.id)).where(sql`${billingInvoices.status} not in ('cancelled', 'waived', 'draft')`),
     db.select({ month: sql<string>`to_char(date_trunc('month', ${billingInvoices.issuedAt} at time zone 'Asia/Karachi'), 'YYYY-MM')`, amount: sql<string>`coalesce(sum(${billingInvoices.totalAmount}), 0)::text` }).from(billingInvoices).where(and(gte(billingInvoices.issuedAt, period.start), lt(billingInvoices.issuedAt, period.end), sql`${billingInvoices.status} not in ('cancelled', 'waived', 'draft')`)).groupBy(sql`date_trunc('month', ${billingInvoices.issuedAt} at time zone 'Asia/Karachi')`).orderBy(asc(sql`date_trunc('month', ${billingInvoices.issuedAt} at time zone 'Asia/Karachi')`)),
-    db.select({ month: sql<string>`to_char(date_trunc('month', ${billingPayments.paidAt} at time zone 'Asia/Karachi'), 'YYYY-MM')`, amount: sql<string>`coalesce(sum(case when ${billingPayments.kind} = 'reversal' then -${billingPayments.amount} else ${billingPayments.amount} end), 0)::text` }).from(billingPayments).where(and(gte(billingPayments.paidAt, period.start), lt(billingPayments.paidAt, period.end))).groupBy(sql`date_trunc('month', ${billingPayments.paidAt} at time zone 'Asia/Karachi')`).orderBy(asc(sql`date_trunc('month', ${billingPayments.paidAt} at time zone 'Asia/Karachi')`)),
+    db.select({ month: sql<string>`to_char(date_trunc('month', ${billingPayments.paidAt} at time zone 'Asia/Karachi'), 'YYYY-MM')`, amount: sql<string>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::text` }).from(billingPayments).where(subscriptionPaymentDateFilter(billingPayments.paidAt, period.start, period.end)).groupBy(sql`date_trunc('month', ${billingPayments.paidAt} at time zone 'Asia/Karachi')`).orderBy(asc(sql`date_trunc('month', ${billingPayments.paidAt} at time zone 'Asia/Karachi')`)),
     db.select({ name: cities.name, slug: cities.slug }).from(cities).orderBy(asc(cities.name)),
     db.select({ slug: billingPlans.slug, name: billingPlans.name, monthlyPrice: billingPlans.monthlyPrice, setupFee: billingPlans.setupFee, isActive: billingPlans.isActive }).from(billingPlans).orderBy(asc(billingPlans.name)),
   ]);
@@ -153,7 +157,9 @@ export async function getBillingPayments(input: { page?: number; pageSize?: numb
   const parsed = z.object({ search: z.string().max(100).optional(), city: z.string().max(120).optional(), method: z.enum(["all", ...methods]).default("all"), from: dateKey.optional(), to: dateKey.optional() }).parse(input);
   validateDateRange(parsed.from, parsed.to);
   const search = safeSearch(parsed.search).replace(/[\\%_]/g, "\\$&");
-  const where = and(parsed.city && parsed.city !== "all" ? eq(restaurants.citySlug, parsed.city) : undefined, parsed.method !== "all" ? eq(billingPayments.method, parsed.method) : undefined, parsed.from ? gte(billingPayments.paidAt, new Date(`${parsed.from}T00:00:00+05:00`)) : undefined, parsed.to ? lt(billingPayments.paidAt, new Date(`${parsed.to}T23:59:59.999+05:00`)) : undefined, search ? or(ilike(billingInvoices.invoiceNumber, `%${search}%`), ilike(restaurants.name, `%${search}%`), ilike(billingPayments.reference, `%${search}%`)) : undefined);
+  const paymentStart = parsed.from ? new Date(`${parsed.from}T00:00:00+05:00`) : undefined;
+  const paymentEnd = parsed.to ? new Date(new Date(`${parsed.to}T00:00:00+05:00`).getTime() + 86_400_000) : undefined;
+  const where = and(parsed.city && parsed.city !== "all" ? eq(restaurants.citySlug, parsed.city) : undefined, parsed.method !== "all" ? eq(billingPayments.method, parsed.method) : undefined, paymentStart ? gte(billingPayments.paidAt, paymentStart) : undefined, paymentEnd ? lt(billingPayments.paidAt, paymentEnd) : undefined, search ? or(ilike(billingInvoices.invoiceNumber, `%${search}%`), ilike(restaurants.name, `%${search}%`), ilike(billingPayments.reference, `%${search}%`)) : undefined);
   const base = db.select({ id: billingPayments.id, kind: billingPayments.kind, invoiceId: billingInvoices.id, invoiceNumber: billingInvoices.invoiceNumber, restaurantName: restaurants.name, cityName: cities.name, amount: billingPayments.amount, method: billingPayments.method, paidAt: billingPayments.paidAt, reference: billingPayments.reference, note: billingPayments.note, recordedByName: platformAdmins.name, recordedAt: billingPayments.recordedAt })
     .from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(restaurants.id, billingInvoices.restaurantId)).innerJoin(cities, eq(cities.slug, restaurants.citySlug)).leftJoin(platformAdmins, eq(platformAdmins.id, billingPayments.recordedBy));
   const [rows, totalRows] = await Promise.all([base.where(where).orderBy(desc(billingPayments.paidAt), desc(billingPayments.id)).limit(page.pageSize).offset((page.page - 1) * page.pageSize), db.select({ total: sql<number>`count(*)::int` }).from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId)).innerJoin(restaurants, eq(restaurants.id, billingInvoices.restaurantId)).where(where)]);
@@ -183,16 +189,16 @@ export async function getBillingSubscriptions(input: { page?: number; pageSize?:
   const search = safeSearch(parsed.search).replace(/[\\%_]/g, "\\$&");
   const effectiveStatus = sql<string>`case when ${restaurantSubscriptions.status} = 'trial' and ${restaurantSubscriptions.trialEndsAt} < now() then 'past_due' else ${restaurantSubscriptions.status}::text end`;
   const where = and(parsed.city && parsed.city !== "all" ? eq(restaurants.citySlug, parsed.city) : undefined, parsed.plan !== "all" ? sql`coalesce(${restaurantSubscriptions.planSlug}, ${restaurants.subscriptionTier}::text) = ${parsed.plan}` : undefined, parsed.status === "unconfigured" ? sql`${restaurantSubscriptions.id} IS NULL` : parsed.status !== "all" ? eq(effectiveStatus, parsed.status) : undefined, search ? or(ilike(restaurants.name, `%${search}%`), ilike(cities.name, `%${search}%`)) : undefined);
-  const base = db.select({ restaurantId: restaurants.id, name: restaurants.name, city: cities.name, citySlug: cities.slug, restaurantPlanSlug: restaurants.subscriptionTier, subscriptionId: restaurantSubscriptions.id, planSlug: restaurantSubscriptions.planSlug, planName: billingPlans.name, monthlyPrice: sql<number>`coalesce(${restaurantSubscriptions.monthlyPriceOverride}, ${billingPlans.monthlyPrice})::int`, status: effectiveStatus, trialStartsAt: restaurantSubscriptions.trialStartsAt, trialEndsAt: restaurantSubscriptions.trialEndsAt, startedAt: restaurantSubscriptions.startedAt, nextBillingAt: restaurantSubscriptions.nextBillingAt, foundingPrice: restaurantSubscriptions.foundingPrice, firstMonthFree: restaurantSubscriptions.firstMonthFree })
+  const base = db.select({ restaurantId: restaurants.id, name: restaurants.name, city: cities.name, citySlug: cities.slug, restaurantPlanSlug: restaurants.subscriptionTier, subscriptionId: restaurantSubscriptions.id, planSlug: restaurantSubscriptions.planSlug, planName: billingPlans.name, monthlyPrice: sql<number>`coalesce(${restaurantSubscriptions.monthlyPriceOverride}, ${billingPlans.monthlyPrice})::int`, setupFeeOverride: restaurantSubscriptions.setupFeeOverride, setupFeeApplied: sql<boolean>`exists (select 1 from billing_invoices where restaurant_id = ${restaurants.id} and setup_fee_amount > 0 and status not in ('draft', 'cancelled', 'waived'))`, defaultSetupFee: billingPlans.setupFee, status: effectiveStatus, trialStartsAt: restaurantSubscriptions.trialStartsAt, trialEndsAt: restaurantSubscriptions.trialEndsAt, startedAt: restaurantSubscriptions.startedAt, nextBillingAt: restaurantSubscriptions.nextBillingAt, foundingPrice: restaurantSubscriptions.foundingPrice, firstMonthFree: restaurantSubscriptions.firstMonthFree })
     .from(restaurants).innerJoin(cities, eq(cities.slug, restaurants.citySlug)).leftJoin(restaurantSubscriptions, eq(restaurantSubscriptions.restaurantId, restaurants.id)).leftJoin(billingPlans, eq(billingPlans.slug, restaurantSubscriptions.planSlug));
   const [rows, totalRows, plans] = await Promise.all([base.where(where).orderBy(asc(restaurants.name), asc(restaurants.id)).limit(page.pageSize).offset((page.page - 1) * page.pageSize), db.select({ total: sql<number>`count(*)::int` }).from(restaurants).innerJoin(cities, eq(cities.slug, restaurants.citySlug)).leftJoin(restaurantSubscriptions, eq(restaurantSubscriptions.restaurantId, restaurants.id)).leftJoin(billingPlans, eq(billingPlans.slug, restaurantSubscriptions.planSlug)).where(where), db.select({ slug: billingPlans.slug, name: billingPlans.name, monthlyPrice: billingPlans.monthlyPrice, setupFee: billingPlans.setupFee, isActive: billingPlans.isActive }).from(billingPlans).orderBy(asc(billingPlans.name))]);
-  return { rows: rows.map((row) => ({ ...row, status: row.status ?? "unconfigured", monthlyPrice: row.monthlyPrice ?? 0, planSlug: row.planSlug ?? row.restaurantPlanSlug, planName: row.planName ?? row.restaurantPlanSlug })), total: totalRows[0]?.total ?? 0, page: page.page, pageSize: page.pageSize, pageCount: Math.max(1, Math.ceil((totalRows[0]?.total ?? 0) / page.pageSize)), plans };
+  return { rows: rows.map((row) => ({ ...row, status: row.status ?? "unconfigured", monthlyPrice: row.monthlyPrice ?? 0, setupFeeOverride: row.setupFeeOverride ?? null, setupFeeApplied: row.setupFeeApplied ?? false, defaultSetupFee: row.defaultSetupFee ?? 0, planSlug: row.planSlug ?? row.restaurantPlanSlug, planName: row.planName ?? row.restaurantPlanSlug })), total: totalRows[0]?.total ?? 0, page: page.page, pageSize: page.pageSize, pageCount: Math.max(1, Math.ceil((totalRows[0]?.total ?? 0) / page.pageSize)), plans };
 }
 
 export async function getBillingRestaurantOptions(searchInput = "") {
   await requireSuperAdmin();
   const search = safeSearch(z.string().max(100).parse(searchInput)).replace(/[\\%_]/g, "\\$&");
-  return db.select({ id: restaurants.id, name: restaurants.name, city: cities.name, citySlug: cities.slug, planSlug: restaurantSubscriptions.planSlug, planName: billingPlans.name, monthlyPrice: sql<number>`coalesce(${restaurantSubscriptions.monthlyPriceOverride}, ${billingPlans.monthlyPrice})::int`, setupFee: sql<number>`case when ${restaurantSubscriptions.setupFeeApplied} then 0 else coalesce(${restaurantSubscriptions.setupFeeOverride}, ${billingPlans.setupFee})::int end`, firstMonthFree: restaurantSubscriptions.firstMonthFree, firstMonthFreeApplied: restaurantSubscriptions.firstMonthFreeApplied })
+  return db.select({ id: restaurants.id, name: restaurants.name, city: cities.name, citySlug: cities.slug, planSlug: restaurantSubscriptions.planSlug, planName: billingPlans.name, monthlyPrice: sql<number>`coalesce(${restaurantSubscriptions.monthlyPriceOverride}, ${billingPlans.monthlyPrice})::int`, setupFee: sql<number>`case when exists (select 1 from billing_invoices where restaurant_id = ${restaurants.id} and setup_fee_amount > 0 and status not in ('draft', 'cancelled', 'waived')) then 0 else coalesce(${restaurantSubscriptions.setupFeeOverride}, ${billingPlans.setupFee})::int end`, firstMonthFree: restaurantSubscriptions.firstMonthFree, firstMonthFreeApplied: restaurantSubscriptions.firstMonthFreeApplied })
     .from(restaurants).innerJoin(cities, eq(cities.slug, restaurants.citySlug)).innerJoin(restaurantSubscriptions, eq(restaurantSubscriptions.restaurantId, restaurants.id)).innerJoin(billingPlans, eq(billingPlans.slug, restaurantSubscriptions.planSlug))
     .where(and(inArray(restaurantSubscriptions.status, ["active", "past_due"]), search ? ilike(restaurants.name, `%${search}%`) : undefined)).orderBy(asc(restaurants.name)).limit(50);
 }
@@ -229,6 +235,28 @@ export async function updateRestaurantSubscription(input: { restaurantId: string
   revalidatePath(BILLING_PATH); revalidatePath(`/super-admin/restaurants/${parsed.restaurantId}`); return { success: true };
 }
 
+export async function updateRestaurantSetupFeeOverride(input: { restaurantId: string; setupFeeOverride: number | null }) {
+  const actor = await requireSuperAdmin();
+  await checkWrite(actor.id);
+  const parsed = z.object({ restaurantId: z.string().uuid(), setupFeeOverride: positiveAmount.nullable() }).parse(input);
+  await db.transaction(async (tx) => {
+    const [subscription] = await tx.select().from(restaurantSubscriptions)
+      .where(eq(restaurantSubscriptions.restaurantId, parsed.restaurantId)).limit(1).for("update");
+    if (!subscription) throw new Error("Set up this restaurant's subscription before changing its setup fee.");
+    await tx.update(restaurantSubscriptions).set({ setupFeeOverride: parsed.setupFeeOverride, updatedAt: new Date() })
+      .where(eq(restaurantSubscriptions.restaurantId, parsed.restaurantId));
+    await tx.insert(activityLog).values({
+      action: "platform.billing.setup_fee_override_updated",
+      targetType: "restaurant_subscription",
+      targetId: parsed.restaurantId,
+      metadata: { actorPlatformAdminId: actor.id, before: subscription.setupFeeOverride, after: parsed.setupFeeOverride },
+    });
+  });
+  revalidatePath(BILLING_PATH);
+  revalidatePath(`/super-admin/restaurants/${parsed.restaurantId}`);
+  return { success: true };
+}
+
 export async function createBillingInvoice(input: { restaurantId: string; periodStart: string; periodEnd: string; dueAt: string; discountAmount: number; internalNote?: string }) {
   const actor = await requireSuperAdmin(); await checkWrite(actor.id);
   const parsed = z.object({ restaurantId: z.string().uuid(), periodStart: dateKey, periodEnd: dateKey, dueAt: dateTime, discountAmount: positiveAmount, internalNote: z.string().trim().max(1000).optional() }).parse(input);
@@ -238,19 +266,22 @@ export async function createBillingInvoice(input: { restaurantId: string; period
   const invoiceNumber = `EATS-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
   try {
     return await db.transaction(async (tx) => {
-      const [snapshot] = await tx.select({ planSlug: restaurantSubscriptions.planSlug, planName: billingPlans.name, monthlyPrice: sql<number>`coalesce(${restaurantSubscriptions.monthlyPriceOverride}, ${billingPlans.monthlyPrice})::int`, setupFee: sql<number>`case when ${restaurantSubscriptions.setupFeeApplied} then 0 else coalesce(${restaurantSubscriptions.setupFeeOverride}, ${billingPlans.setupFee})::int end`, status: restaurantSubscriptions.status, firstMonthFree: restaurantSubscriptions.firstMonthFree, firstMonthFreeApplied: restaurantSubscriptions.firstMonthFreeApplied })
+      const [snapshot] = await tx.select({ planSlug: restaurantSubscriptions.planSlug, planName: billingPlans.name, monthlyPrice: sql<number>`coalesce(${restaurantSubscriptions.monthlyPriceOverride}, ${billingPlans.monthlyPrice})::int`, setupFeeOverride: restaurantSubscriptions.setupFeeOverride, defaultSetupFee: billingPlans.setupFee, status: restaurantSubscriptions.status, firstMonthFree: restaurantSubscriptions.firstMonthFree, firstMonthFreeApplied: restaurantSubscriptions.firstMonthFreeApplied })
         .from(restaurantSubscriptions).innerJoin(billingPlans, eq(billingPlans.slug, restaurantSubscriptions.planSlug)).where(eq(restaurantSubscriptions.restaurantId, parsed.restaurantId)).limit(1).for("update");
       if (!snapshot) throw new Error("Set up this restaurant's subscription before creating an invoice.");
       if (snapshot.status !== "active" && snapshot.status !== "past_due") throw new Error("Only active paid subscriptions can be invoiced.");
+      const [priorSetupFeeInvoice] = await tx.select({ id: billingInvoices.id }).from(billingInvoices)
+        .where(and(eq(billingInvoices.restaurantId, parsed.restaurantId), gt(billingInvoices.setupFeeAmount, 0), notInArray(billingInvoices.status, ["draft", "cancelled", "waived"]))).limit(1);
+      const setupFee = priorSetupFeeInvoice ? 0 : snapshot.setupFeeOverride ?? snapshot.defaultSetupFee;
       const appliedFreeMonth = snapshot.firstMonthFree && !snapshot.firstMonthFreeApplied ? snapshot.monthlyPrice : 0;
       const discount = parsed.discountAmount + appliedFreeMonth;
       if (!Number.isSafeInteger(discount)) throw new Error("Discount exceeds the supported safe integer range.");
-      const totalAmount = calculateInvoiceTotal(snapshot.monthlyPrice, snapshot.setupFee, discount);
+      const totalAmount = calculateInvoiceTotal(snapshot.monthlyPrice, setupFee, discount);
       if (totalAmount > 2_147_483_647 || discount > 2_147_483_647) throw new Error("Invoice amount exceeds the supported PKR limit.");
-      const [invoice] = await tx.insert(billingInvoices).values({ invoiceNumber, restaurantId: parsed.restaurantId, planSlug: snapshot.planSlug, planNameSnapshot: snapshot.planName, billingPeriodStart: parsed.periodStart, billingPeriodEnd: parsed.periodEnd, dueAt, subscriptionAmount: snapshot.monthlyPrice, setupFeeAmount: snapshot.setupFee, discountAmount: discount, totalAmount, status: "pending", internalNote: parsed.internalNote || null, createdBy: actor.id }).returning({ id: billingInvoices.id, invoiceNumber: billingInvoices.invoiceNumber });
-      await tx.insert(billingAuditLog).values({ restaurantId: parsed.restaurantId, invoiceId: invoice.id, actorId: actor.id, action: "invoice.created", details: { invoiceNumber, planName: snapshot.planName, subscriptionAmount: snapshot.monthlyPrice, setupFeeAmount: snapshot.setupFee, discountAmount: discount, totalAmount, periodStart: parsed.periodStart, periodEnd: parsed.periodEnd } });
+      const [invoice] = await tx.insert(billingInvoices).values({ invoiceNumber, restaurantId: parsed.restaurantId, planSlug: snapshot.planSlug, planNameSnapshot: snapshot.planName, billingPeriodStart: parsed.periodStart, billingPeriodEnd: parsed.periodEnd, dueAt, subscriptionAmount: snapshot.monthlyPrice, setupFeeAmount: setupFee, discountAmount: discount, totalAmount, status: "pending", internalNote: parsed.internalNote || null, createdBy: actor.id }).returning({ id: billingInvoices.id, invoiceNumber: billingInvoices.invoiceNumber });
+      await tx.insert(billingAuditLog).values({ restaurantId: parsed.restaurantId, invoiceId: invoice.id, actorId: actor.id, action: "invoice.created", details: { invoiceNumber, planName: snapshot.planName, subscriptionAmount: snapshot.monthlyPrice, setupFeeAmount: setupFee, discountAmount: discount, totalAmount, periodStart: parsed.periodStart, periodEnd: parsed.periodEnd } });
       await tx.insert(activityLog).values({ action: "platform.billing.invoice_created", targetType: "billing_invoice", targetId: invoice.id, metadata: { actorPlatformAdminId: actor.id, restaurantId: parsed.restaurantId, invoiceNumber, totalAmount } });
-      if (appliedFreeMonth > 0 || snapshot.setupFee > 0) await tx.update(restaurantSubscriptions).set({ ...(appliedFreeMonth > 0 ? { firstMonthFreeApplied: true } : {}), ...(snapshot.setupFee > 0 ? { setupFeeApplied: true } : {}), updatedAt: now }).where(eq(restaurantSubscriptions.restaurantId, parsed.restaurantId));
+      if (appliedFreeMonth > 0 || setupFee > 0) await tx.update(restaurantSubscriptions).set({ ...(appliedFreeMonth > 0 ? { firstMonthFreeApplied: true } : {}), ...(setupFee > 0 ? { setupFeeApplied: true } : {}), updatedAt: now }).where(eq(restaurantSubscriptions.restaurantId, parsed.restaurantId));
       return { success: true, ...invoice };
     });
   } catch (error) {
@@ -286,7 +317,7 @@ export async function recordBillingPayment(input: { invoiceId: string; amount: n
     await tx.insert(activityLog).values({ action: "platform.billing.payment_recorded", targetType: "billing_invoice", targetId: invoice.id, metadata: { actorPlatformAdminId: actor.id, paymentId: payment.id, amount: parsed.amount, method: parsed.method, idempotencyKey: parsed.idempotencyKey } });
     return { paymentId: payment.id, replayed: false };
   });
-  revalidatePath(BILLING_PATH); return { success: true, ...outcome };
+  revalidateSubscriptionRevenueSurfaces(); return { success: true, ...outcome };
 }
 
 export async function reverseBillingPayment(input: { paymentId: string; reason: string; idempotencyKey: string }) {
@@ -317,13 +348,18 @@ export async function reverseBillingPayment(input: { paymentId: string; reason: 
     await tx.insert(activityLog).values({ action: "platform.billing.payment_reversed", targetType: "billing_invoice", targetId: invoice.id, metadata: { actorPlatformAdminId: actor.id, originalPaymentId: original.id, reversalPaymentId: reversal.id, amount: remaining, reason: parsed.reason } });
     return { replayed: false, reversalId: reversal.id };
   });
-  revalidatePath(BILLING_PATH); return { success: true, ...outcome };
+  revalidateSubscriptionRevenueSurfaces(); return { success: true, ...outcome };
 }
 
 export async function closeBillingInvoice(input: { invoiceId: string; action: "waive" | "cancel"; reason: string }) {
   const actor = await requireSuperAdmin(); await checkWrite(actor.id);
   const parsed = z.object({ invoiceId: z.string().uuid(), action: z.enum(["waive", "cancel"]), reason: z.string().trim().min(5).max(500) }).parse(input);
   await db.transaction(async (tx) => {
+    const [invoiceContext] = await tx.select({ restaurantId: billingInvoices.restaurantId }).from(billingInvoices).where(eq(billingInvoices.id, parsed.invoiceId)).limit(1);
+    if (!invoiceContext) throw new Error("Invoice not found.");
+    // Invoice creation locks the subscription first. Keep the same lock order
+    // here so cancelling an invoice cannot race with the next invoice issue.
+    await tx.select({ id: restaurantSubscriptions.id }).from(restaurantSubscriptions).where(eq(restaurantSubscriptions.restaurantId, invoiceContext.restaurantId)).limit(1).for("update");
     const [invoice] = await tx.select().from(billingInvoices).where(eq(billingInvoices.id, parsed.invoiceId)).limit(1).for("update");
     if (!invoice || invoice.status === "paid" || invoice.status === "cancelled" || invoice.status === "waived") throw new Error("This invoice cannot be changed in its current state.");
     if (parsed.action === "cancel") {
@@ -333,6 +369,11 @@ export async function closeBillingInvoice(input: { invoiceId: string; action: "w
     }
     const newStatus = parsed.action === "waive" ? "waived" : "cancelled";
     await tx.update(billingInvoices).set({ status: newStatus, closedBy: actor.id, closedAt: new Date(), closeReason: parsed.reason }).where(eq(billingInvoices.id, invoice.id));
+    if (parsed.action === "cancel" && invoice.setupFeeAmount > 0) {
+      const [anotherIssuedSetupFee] = await tx.select({ id: billingInvoices.id }).from(billingInvoices)
+        .where(and(eq(billingInvoices.restaurantId, invoice.restaurantId), ne(billingInvoices.id, invoice.id), gt(billingInvoices.setupFeeAmount, 0), notInArray(billingInvoices.status, ["draft", "cancelled", "waived"]))).limit(1);
+      await tx.update(restaurantSubscriptions).set({ setupFeeApplied: Boolean(anotherIssuedSetupFee), updatedAt: new Date() }).where(eq(restaurantSubscriptions.restaurantId, invoice.restaurantId));
+    }
     const actionName = parsed.action === "waive" ? "waived" : "cancelled";
     await tx.insert(billingAuditLog).values({ restaurantId: invoice.restaurantId, invoiceId: invoice.id, actorId: actor.id, action: `invoice.${actionName}`, reason: parsed.reason });
     await tx.insert(activityLog).values({ action: `platform.billing.invoice_${actionName}`, targetType: "billing_invoice", targetId: invoice.id, metadata: { actorPlatformAdminId: actor.id, reason: parsed.reason, invoiceNumber: invoice.invoiceNumber } });

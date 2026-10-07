@@ -5,7 +5,7 @@ import { db } from "@/database/db";
 import { billingInvoices, billingPayments, cities, financialEvents, orders, restaurants } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { exactAverage, percentageChange, resolveFinancePeriod, safeFinanceInteger, type FinanceRange } from "@/lib/super-admin/finance";
-import { completedOrderFilter, signedSubscriptionPayment } from "@/lib/super-admin/metrics";
+import { completedOrderFilter, signedSubscriptionPayment, subscriptionPaymentDateFilter } from "@/lib/super-admin/metrics";
 
 async function requireSuperAdmin() {
   const session = await getSession();
@@ -49,7 +49,7 @@ function orderFilters(start: Date, end: Date, filters: ReturnType<typeof validat
 }
 
 function subscriptionPaymentFilters(start: Date, end: Date, filters: ReturnType<typeof validateFilters>): SQL[] {
-  const clauses: SQL[] = [gte(billingPayments.paidAt, start), lt(billingPayments.paidAt, end)];
+  const clauses: SQL[] = [subscriptionPaymentDateFilter(billingPayments.paidAt, start, end)];
   if (filters.city) clauses.push(eq(restaurants.citySlug, filters.city));
   if (filters.restaurant) clauses.push(ilike(restaurants.name, `%${filters.restaurant.replace(/[\\%_]/g, "\\$&")}%`));
   if (filters.plan !== "all") clauses.push(eq(restaurants.subscriptionTier, filters.plan));

@@ -5,7 +5,7 @@ import { billingInvoices, billingPayments, orders, outboundMessages, restaurants
 import { getSession } from "@/lib/auth/session";
 import { and, count, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { loadPlatformRestaurantReadiness } from "@/lib/super-admin/restaurant-readiness";
-import { placedOrderFilter, signedSubscriptionPayment } from "@/lib/super-admin/metrics";
+import { placedOrderFilter, signedSubscriptionPayment, subscriptionPaymentDateFilter } from "@/lib/super-admin/metrics";
 
 const BUSINESS_TIME_ZONE = "Asia/Karachi";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -118,9 +118,9 @@ export async function getDashboardMetrics(): Promise<SuperAdminOverviewData> {
       return row?.value ?? 0;
     }),
     read("platform revenue", 0, async () => {
-      const [row] = await db.select({ value: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::int` })
+      const [row] = await db.select({ value: sql<string>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::text` })
         .from(billingPayments).innerJoin(billingInvoices, eq(billingInvoices.id, billingPayments.invoiceId))
-        .where(and(gte(billingPayments.paidAt, revenueStart), lt(billingPayments.paidAt, tomorrowStart)));
+        .where(subscriptionPaymentDateFilter(billingPayments.paidAt, revenueStart, tomorrowStart));
       return Number(row?.value ?? 0);
     }),
     read("failed messages", 0, async () => {
@@ -128,16 +128,16 @@ export async function getDashboardMetrics(): Promise<SuperAdminOverviewData> {
       return row?.value ?? 0;
     }),
     read("orders trend", [] as { date: string; value: number }[], async () => {
-      const day = sql<string>`to_char(date_trunc('day', ${orders.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Karachi'), 'YYYY-MM-DD')`;
+      const day = sql<string>`to_char(date_trunc('day', ${orders.createdAt} AT TIME ZONE 'Asia/Karachi'), 'YYYY-MM-DD')`;
       return db.select({ date: day, value: count() }).from(orders)
         .where(and(gte(orders.createdAt, chartStart), lt(orders.createdAt, tomorrowStart), placedOrderFilter(orders.status)))
         .groupBy(sql`1`).orderBy(sql`1`);
     }),
-    read("revenue trend", [] as { date: string; value: number }[], async () => {
+    read("revenue trend", [] as { date: string; value: string }[], async () => {
       const day = sql<string>`to_char(date_trunc('day', ${billingPayments.paidAt} at time zone 'Asia/Karachi'), 'YYYY-MM-DD')`;
-      return db.select({ date: day, value: sql<number>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::int` })
+      return db.select({ date: day, value: sql<string>`coalesce(sum(${signedSubscriptionPayment(billingPayments.kind, billingPayments.amount)}), 0)::text` })
         .from(billingPayments)
-        .where(and(gte(billingPayments.paidAt, chartStart), lt(billingPayments.paidAt, tomorrowStart)))
+        .where(subscriptionPaymentDateFilter(billingPayments.paidAt, chartStart, tomorrowStart))
         .groupBy(sql`1`).orderBy(sql`1`);
     }),
     read("launch readiness", { active: 0, inactive: 0, ready: 0, needsSetup: 0, attentionCount: 0, tenants: [] as ReadinessTenant[] }, async () => {
@@ -176,7 +176,7 @@ export async function getDashboardMetrics(): Promise<SuperAdminOverviewData> {
           WHERE r.is_active = true AND o.created_at >= ${todayStart} AND o.created_at < ${tomorrowStart} AND o.status NOT IN ('cancelled', 'rejected')
           GROUP BY r.city_slug
         ), revenue_by_city AS (
-          SELECT r.city_slug, coalesce(sum(CASE WHEN p.kind = 'reversal' THEN -p.amount ELSE p.amount END), 0)::int AS platform_revenue_30d
+          SELECT r.city_slug, coalesce(sum(CASE WHEN p.kind = 'reversal' THEN -p.amount ELSE p.amount END), 0)::text AS platform_revenue_30d
           FROM billing_payments p INNER JOIN billing_invoices i ON i.id = p.invoice_id INNER JOIN restaurants r ON r.id = i.restaurant_id
           WHERE p.paid_at >= ${revenueStart} AND p.paid_at < ${tomorrowStart}
           GROUP BY r.city_slug

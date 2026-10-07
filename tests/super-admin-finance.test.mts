@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node's strip-types test runner needs the explicit .ts extension.
-import { exactAverage, percentageChange, resolveFinancePeriod, safeFinanceInteger } from "../lib/super-admin/finance.ts";
+import { exactAverage, percentageChange, resolveFinancePeriod, resolveRollingFinancePeriod, safeFinanceInteger } from "../lib/super-admin/finance.ts";
 
 test("finance periods use Karachi calendar dates around UTC midnight", () => {
   const now = new Date("2026-10-01T20:00:00.000Z"); // Oct 2 in Pakistan
@@ -22,6 +22,19 @@ test("finance periods correctly cross month boundaries and compare equal duratio
   assert.equal(lastMonth.end.getTime() - lastMonth.start.getTime(), 28 * 86_400_000);
   assert.equal(lastMonth.previousEnd.getTime(), lastMonth.start.getTime());
   assert.equal(lastMonth.start.getTime() - lastMonth.previousStart.getTime(), lastMonth.end.getTime() - lastMonth.start.getTime());
+});
+
+test("rolling analytics periods cover complete PKT calendar days and equal prior windows", () => {
+  const now = new Date("2026-10-01T20:00:00.000Z"); // Oct 2 in Pakistan
+  for (const days of [7, 30, 90, 365] as const) {
+    const period = resolveRollingFinancePeriod(days, now);
+    assert.equal(period.endKeyExclusive, "2026-10-03");
+    assert.equal(period.start.getTime(), new Date(`${period.startKey}T00:00:00+05:00`).getTime());
+    assert.equal(period.end.getTime(), new Date("2026-10-03T00:00:00+05:00").getTime());
+    assert.equal(period.end.getTime() - period.start.getTime(), days * 86_400_000);
+    assert.equal(period.previousEnd.getTime(), period.start.getTime());
+    assert.equal(period.start.getTime() - period.previousStart.getTime(), period.end.getTime() - period.start.getTime());
+  }
 });
 
 test("finance periods cap custom ranges and reject invalid dates", () => {
