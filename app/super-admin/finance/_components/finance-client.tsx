@@ -35,7 +35,7 @@ export function FinanceClient() {
   const trendChartData = data ? buildTrendChartData(data.chartData, data.period) : [];
   const set = (key: keyof RevenueFilters, value: string) => setFilters((current) => ({ ...current, [key]: value, ...(key === "range" && value !== "custom" ? { from: undefined, to: undefined } : {}) }));
   if (query.isLoading) return <FinanceSkeleton />;
-  return <div className="space-y-5 print:space-y-4 print:bg-white print:text-black">
+  return <div className="analytics-print-report space-y-5 print:space-y-4 print:bg-white print:text-black">
     <div className="flex flex-wrap items-start justify-between gap-3 print:hidden">
       <div><PageHeader heading="Revenue" description="Delivered restaurant GMV and recorded subscription revenue received by Eats." /></div>
       <div className="flex gap-2">
