@@ -13,6 +13,7 @@ import type { StorefrontMenuNavigationItem } from "@/lib/storefront/menu-navigat
 import { RestaurantMenuGallery } from "@/components/storefront/restaurant/RestaurantMenuGallery";
 import { RestaurantSectionHeading } from "@/components/storefront/restaurant/RestaurantSectionHeading";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
+import { isValidPakistaniMobile, normalizePakistaniMobile } from "@/lib/phone-validation";
 
 type PublicRestaurant = Pick<StorefrontCapabilities,
   | "restaurantId" | "restaurantName" | "restaurantSlug" | "citySlug" | "location" | "latitude" | "longitude"
@@ -51,6 +52,9 @@ function safeExternalUrl(value: string | undefined, provider: string): string | 
   const rawValue = value.trim();
   if (provider === "whatsapp" && /^[+\d\s().-]+$/.test(rawValue)) {
     const digits = rawValue.replace(/\D/g, "");
+    if (isValidPakistaniMobile(rawValue)) {
+      return `https://wa.me/${normalizePakistaniMobile(rawValue)}`;
+    }
     return digits.length >= 8 ? `https://wa.me/${digits}` : null;
   }
   const username = rawValue.match(/^@([\w.]{2,})$/);

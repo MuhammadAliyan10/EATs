@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
+import { isValidPakistaniMobile } from "@/lib/phone-validation";
 
 const payoutAccountSchema = z.object({
   enabled: z.boolean(),
@@ -65,10 +66,20 @@ const httpUrlOrEmpty = z.string().trim().max(500).refine((value) => {
   try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; }
 }, "Enter a valid http or https URL.");
 
+const whatsappContactOrUrl = z.string().trim().max(500).refine((value) => {
+  if (!value) return true;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol);
+  } catch {
+    return /^[+\d\s().-]+$/.test(value) && isValidPakistaniMobile(value);
+  }
+}, "Enter a Pakistani WhatsApp number, such as 03026767428, or a valid http or https link.");
+
 export const socialLinksSchema = z.object({
   facebook: httpUrlOrEmpty.optional(),
   instagram: httpUrlOrEmpty.optional(),
-  whatsapp: httpUrlOrEmpty.optional(),
+  whatsapp: whatsappContactOrUrl.optional(),
   tiktok: httpUrlOrEmpty.optional(),
 }).strict();
 

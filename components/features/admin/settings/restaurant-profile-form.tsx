@@ -21,12 +21,14 @@ import { Loader2, Camera, MapPin, Phone, Mail, Star, MessageSquare, Wallet, Land
 import { IconBrandFacebook, IconBrandInstagram, IconBrandWhatsapp, IconBrandTiktok } from "@tabler/icons-react";
 import Image from "next/image";
 import { ImageRemovalConfirm } from "@/components/shared/image-removal-confirm";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { normalizeRestaurantKeyword, restaurantProfileSchema, type RestaurantProfileInput } from "@/lib/validations/restaurant-profile";
 import { RestaurantBillingPanel } from "@/components/features/admin/settings/restaurant-billing-panel";
 import type { RestaurantBillingDTO } from "@/server/billing/restaurant-read-model";
 
 type RestaurantFormValues = RestaurantProfileInput;
+const RESTAURANT_PROFILE_TABS = ["profile", "menu", "contact", "ordering", "hours", "brand", "reputation", "subscription"] as const;
+type RestaurantProfileTab = (typeof RESTAURANT_PROFILE_TABS)[number];
 const FEATURE_KEYS: Array<keyof RestaurantFormValues["features"]> = ["qr", "dineIn", "delivery", "pickup", "whatsapp", "onlineStore"];
 
 // @ts-expect-error - React Hook Form / Zod Resolver type mismatch in library definitions
@@ -70,6 +72,14 @@ interface Props {
 
 export function RestaurantProfileForm({ initialData, initialHours, initialBilling }: Props) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [activeTab, setActiveTab] = useState<RestaurantProfileTab>(() => {
+    const requestedTab = searchParams.get("tab");
+    return RESTAURANT_PROFILE_TABS.includes(requestedTab as RestaurantProfileTab)
+      ? requestedTab as RestaurantProfileTab
+      : "profile";
+  });
   const [isSaving, setIsSaving] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [isUploadingBanner, setIsUploadingBanner] = useState(false);
@@ -116,6 +126,18 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
   const themeColor = useWatch({ control: form.control, name: "themeColor" });
   const bannerUrl = useWatch({ control: form.control, name: "bannerUrl" });
   const logoUrl = useWatch({ control: form.control, name: "logoUrl" });
+
+  const handleTabChange = (value: string) => {
+    if (!RESTAURANT_PROFILE_TABS.includes(value as RestaurantProfileTab)) return;
+    const nextTab = value as RestaurantProfileTab;
+    setActiveTab(nextTab);
+
+    const params = new URLSearchParams(searchParams.toString());
+    if (nextTab === "profile") params.delete("tab");
+    else params.set("tab", nextTab);
+    const query = params.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  };
 
 
   const onSubmit = async (data: RestaurantFormValues) => {
@@ -347,8 +369,8 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
               </div>
             </div>
 
-            <Tabs defaultValue="profile" className="w-full">
-              <div className="mb-8 w-full overflow-x-auto border-b border-border">
+            <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
+              <div className="mb-8 w-full overflow-x-auto">
                 <TabsList className="flex h-12 w-full justify-start gap-6 rounded-none bg-transparent p-0 -mb-px">
                   <TabsTrigger value="profile" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Profile</TabsTrigger>
                   <TabsTrigger value="menu" className="inline-flex h-12 items-center justify-center whitespace-nowrap rounded-none border-x-0 border-t-0 border-b-2 border-transparent bg-transparent px-1 py-1 font-medium text-muted-foreground shadow-none transition-none focus-visible:ring-0 focus-visible:outline-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent hover:text-foreground gap-2 after:hidden">Menu & discovery</TabsTrigger>
@@ -561,8 +583,9 @@ export function RestaurantProfileForm({ initialData, initialHours, initialBillin
                           <IconBrandWhatsapp className="w-4 h-4 text-green-500" stroke={2} />
                         </div>
                         <FormControl>
-                          <Input placeholder="WhatsApp Number / Link" className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1" {...field} value={field.value as string || ""} />
+                          <Input type="tel" inputMode="tel" autoComplete="tel" placeholder="03026767428 or WhatsApp link" className="border-0 bg-transparent px-2 py-0 h-8 shadow-none focus-visible:ring-1 focus-visible:bg-muted/30 hover:bg-muted/30 transition-colors flex-1" {...field} value={field.value as string || ""} />
                         </FormControl>
+                        <FormDescription className="sr-only">Enter a Pakistani WhatsApp number such as 03026767428, or paste a WhatsApp link.</FormDescription>
                       </FormItem>
                     )} />
                     <FormField control={form.control} name="socialLinks.tiktok" render={({ field }) => (
