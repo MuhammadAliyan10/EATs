@@ -159,9 +159,8 @@ export default function RootLayout({ children }: LayoutProps) {
             __html: `
               if ('serviceWorker' in navigator) {
                 var registerServiceWorker = function() {
-                  navigator.serviceWorker.register('/sw.js').then(
-                    function(registration) { console.log('SW registered'); },
-                    function(err) { console.log('SW registration failed: ', err); }
+                  navigator.serviceWorker.register('/sw.js').catch(
+                    function(err) { console.error('SW registration failed: ', err); }
                   );
                 };
                 if (document.readyState === 'complete') registerServiceWorker();
