@@ -55,6 +55,7 @@ export const checkoutSchema = z.object({
   longitude: z.number().finite().min(-180).max(180).optional(),
   paymentMethod: z.enum(["COD", "JazzCash", "EasyPaisa", "Bank"]),
   couponCode: z.string().trim().max(50).regex(/^[A-Za-z0-9_-]*$/).optional(),
+  marketingOptIn: z.boolean().default(false),
 }).strict().superRefine((data, ctx) => {
   if (data.orderType === "delivery") {
     if (!data.deliveryAddress || data.deliveryAddress.length < 5) {
@@ -76,6 +77,7 @@ export const publicCheckoutRequestSchema = z.object({
   // A display-only snapshot used to reject a stale cart. Never used for charging.
   expectedUnitPrices: z.array(z.number().int().min(0).max(1_000_000)).min(1).max(50),
   idempotencyKey: uuidSchema,
+  legalAccepted: z.boolean().default(false),
   analytics: z.object({ visitorId: uuidSchema, sessionId: uuidSchema, source: analyticsSourceSchema, campaignId: uuidSchema.optional() }).strict().optional(),
   qrToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
 }).strict().superRefine((request, ctx) => {
@@ -97,4 +99,5 @@ export const publicCheckoutRequestSchema = z.object({
 });
 
 export type CheckoutValues = z.infer<typeof checkoutSchema>;
+export type CheckoutFormInput = z.input<typeof checkoutSchema>;
 export type PublicCheckoutRequest = z.infer<typeof publicCheckoutRequestSchema>;

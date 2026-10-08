@@ -1,6 +1,7 @@
 import { Pool } from "@neondatabase/serverless";
 import { drizzle } from "drizzle-orm/neon-serverless";
 import * as schema from "./schema";
+import * as reputationSchema from "./reputation-schema";
 
 if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL must be defined in the environment.");
@@ -31,4 +32,4 @@ const pool = globalForDb.pool ?? new Pool({
 
 if (process.env.NODE_ENV !== "production") globalForDb.pool = pool;
 
-export const db = drizzle({ client: pool, schema });
+export const db = drizzle({ client: pool, schema: { ...schema, ...reputationSchema } });

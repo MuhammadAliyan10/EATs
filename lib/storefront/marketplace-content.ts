@@ -9,6 +9,7 @@ import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import type { CityHomeProduct, CityHomeRestaurant } from "@/lib/storefront/city-home-data";
 import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import type { StorefrontMenuNavigationItem } from "@/lib/storefront/menu-navigation-types";
+import { isPubliclyVisibleReview } from "@/lib/reviews/visibility";
 
 export type MarketplaceHomeEntity =
   | { type: "restaurant"; id: string; restaurant: CityHomeRestaurant }
@@ -155,7 +156,7 @@ async function readMarketplaceHome(citySlug: string): Promise<MarketplaceHomePay
     itemRows.length ? db.select({ id: itemAddOns.id, menuItemId: itemAddOns.menuItemId, name: itemAddOns.name, price: itemAddOns.price })
       .from(itemAddOns).where(and(inArray(itemAddOns.menuItemId, itemRows.map(({ id }) => id)), eq(itemAddOns.isAvailable, true), eq(itemAddOns.isArchived, false))).orderBy(asc(itemAddOns.name), asc(itemAddOns.id)) : Promise.resolve([]),
     itemRows.length ? db.select({ menuItemId: reviews.menuItemId, rating: sql<number>`round(avg(${reviews.rating})::numeric, 1)::real`, reviewCount: sql<number>`count(*)::int` })
-      .from(reviews).where(and(inArray(reviews.menuItemId, itemRows.map(({ id }) => id)), eq(reviews.verifiedPurchase, true), sql`${reviews.rating} between 1 and 5`)).groupBy(reviews.menuItemId) : Promise.resolve([]),
+      .from(reviews).where(and(inArray(reviews.menuItemId, itemRows.map(({ id }) => id)), eq(reviews.verifiedPurchase, true), await isPubliclyVisibleReview(reviews.id), sql`${reviews.rating} between 1 and 5`)).groupBy(reviews.menuItemId) : Promise.resolve([]),
   ]);
   const availability = await getBatchStoreAvailability([...new Map([
     ...restaurantRows.map((row) => [row.id, { id: row.id, isActive: true }] as const),

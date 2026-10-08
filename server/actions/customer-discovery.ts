@@ -84,7 +84,7 @@ export async function getCustomerCheckoutDefaults(rawCitySlug: unknown) {
 
 export async function saveCustomerInterests(rawTags: unknown) {
   const customer = await getCustomerSession();
-  if (!customer) return { success: false, error: "Sign in to update your interests." };
+  if (!customer) return { success: false, unauthenticated: true as const, error: "Sign in to sync your interests across devices." };
   const parsed = z.array(tagSchema).max(MAX_CUSTOMER_EXPLICIT_INTERESTS).safeParse(rawTags);
   if (!parsed.success || new Set(parsed.data ?? []).size !== (parsed.data ?? []).length) return { success: false, error: "Choose up to 10 unique interests." };
   try {
@@ -96,6 +96,21 @@ export async function saveCustomerInterests(rawTags: unknown) {
     return { success: true };
   } catch {
     return { success: false, error: "Could not save interests. Please try again." };
+  }
+}
+
+/** Load only the explicit taste selection before opening the lightweight feed editor. */
+export async function getCustomerExplicitInterests() {
+  const customer = await getCustomerSession();
+  if (!customer) return { success: false as const, unauthenticated: true as const, interests: [] as string[] };
+  try {
+    const rows = await db.select({ tag: customerExplicitInterests.tagSlug })
+      .from(customerExplicitInterests)
+      .where(eq(customerExplicitInterests.customerAccountId, customer.id))
+      .limit(MAX_CUSTOMER_EXPLICIT_INTERESTS);
+    return { success: true as const, interests: rows.map(({ tag }) => tag) };
+  } catch {
+    return { success: false as const, unauthenticated: false as const, interests: [] as string[] };
   }
 }
 

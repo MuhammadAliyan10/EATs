@@ -1,7 +1,7 @@
 "use server";
 
 import { db } from "@/database/db";
-import { orders, outboundMessages, users } from "@/database/schema";
+import { outboundMessages, whatsappMarketingPreferences } from "@/database/schema";
 import { requireManagerPermission } from "@/lib/auth/session";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -12,12 +12,6 @@ import { dispatchOutbox } from "@/server/services/dispatch-outbox";
 const paginationSchema = z.object({ page: z.coerce.number().int().min(1).max(1_000_000).default(1), limit: z.coerce.number().int().min(1).max(100).default(20) });
 const broadcastSchema = z.object({ text: z.string().trim().min(1).max(4_096), mediaUrl: z.string().url().optional(), channel: z.enum(["whatsapp", "sms"]).default("whatsapp") }).strict();
 const MAX_BROADCAST_RECIPIENTS = 10_000;
-
-function normalizePhone(phone: string | null): string | null {
-  if (!phone) return null;
-  const normalized = phone.replace(/\D/g, "");
-  return normalized.length >= 10 && normalized.length <= 15 ? normalized : null;
-}
 
 export type OutboxMessage = { id: string; phone: string; status: string; attempts: number; lastError: string | null; createdAt: Date | null; nextRetryAt: Date | null };
 
@@ -66,15 +60,13 @@ export async function queueBroadcast(input: unknown) {
     return { success: false, error: "Broadcast limit reached. Try again later." } as const;
   }
   try {
-    const [customers, guestOrders] = await Promise.all([
-      db.select({ phone: users.phone }).from(users).where(and(eq(users.restaurantId, session.restaurantId), eq(users.role, "customer"))).limit(MAX_BROADCAST_RECIPIENTS + 1),
-      db.selectDistinct({ phone: orders.customerPhone }).from(orders).where(eq(orders.restaurantId, session.restaurantId)).limit(MAX_BROADCAST_RECIPIENTS + 1),
-    ]);
-    const phones = new Set<string>();
-    for (const row of [...customers, ...guestOrders]) { const phone = normalizePhone(row.phone); if (phone) phones.add(phone); if (phones.size > MAX_BROADCAST_RECIPIENTS) break; }
+    const optedInRecipients = await db.select({ phone: whatsappMarketingPreferences.phone }).from(whatsappMarketingPreferences)
+      .where(and(eq(whatsappMarketingPreferences.restaurantId, session.restaurantId), eq(whatsappMarketingPreferences.optedIn, true)))
+      .limit(MAX_BROADCAST_RECIPIENTS + 1);
+    const phones = new Set(optedInRecipients.map(({ phone }) => phone));
     if (phones.size > MAX_BROADCAST_RECIPIENTS) return { success: false, error: `Broadcast audience exceeds the ${MAX_BROADCAST_RECIPIENTS.toLocaleString()} recipient safety limit.` } as const;
     const targetPhones = [...phones];
-    if (!targetPhones.length) return { success: false, error: "No target customers found." } as const;
+    if (!targetPhones.length) return { success: false, error: "No customers have opted in to this restaurant’s WhatsApp offers." } as const;
     const now = new Date();
     for (let index = 0; index < targetPhones.length; index += 500) {
       await db.insert(outboundMessages).values(targetPhones.slice(index, index + 500).map((phone) => ({ restaurantId: session.restaurantId, phone, payload: { type: "text", text: { body: parsed.data.text } }, status: "pending" as const, createdAt: now })));

@@ -212,7 +212,6 @@ export async function upsertMenuItem(data: MenuItemValues, itemId?: string) {
       })));
     });
     if (obsoleteImageUrl) await deleteTenantAssetIfUnused(session.restaurantId, obsoleteImageUrl);
-
     revalidatePath("/admin/menu");
     await invalidatePublicMenu(session.restaurantId!);
     return { success: true };

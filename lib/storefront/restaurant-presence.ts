@@ -2,9 +2,10 @@ import "server-only";
 
 import { unstable_cache } from "next/cache";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { customerAccounts, itemVariants, menuItems, restaurantReviews, categories, reviews } from "@/database/schema";
+import { customerAccounts, itemVariants, menuItems, orders, restaurantReviews, restaurantTableSessions, categories, reviews } from "@/database/schema";
 import { db } from "@/database/db";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
+import { isPubliclyVisibleReview } from "@/lib/reviews/visibility";
 
 export interface RestaurantPresenceItem {
   id: string;
@@ -28,6 +29,17 @@ export interface RestaurantPresenceData {
 
 const emptyData: RestaurantPresenceData = { featuredItems: [], reviewSummary: { rating: 0, count: 0 }, recentReviews: [] };
 
+function publicReviewerName(name: string) {
+  const parts = name.trim().replace(/\s+/g, " ").split(" ").filter(Boolean);
+  return parts.length > 1 ? `${parts[0]} ${parts[1]?.slice(0, 1)}.` : parts[0] || "Customer";
+}
+
+const verifiedDineInReview = and(
+  eq(orders.orderType, "dine_in"), eq(orders.status, "delivered"),
+  sql`EXISTS (SELECT 1 FROM ${restaurantTableSessions} closed_session WHERE closed_session.id = ${orders.tableSessionId} AND closed_session.is_open = false)`,
+  sql`(${orders.customerAccountId} = ${restaurantReviews.customerAccountId} OR regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g') = ${customerAccounts.phone})`,
+);
+
 function getCachedRestaurantPresence(restaurantId: string) {
   return unstable_cache(async (): Promise<RestaurantPresenceData> => {
     const [featuredRows, reviewSummaryRows, reviewRows] = await Promise.all([
@@ -46,10 +58,11 @@ function getCachedRestaurantPresence(restaurantId: string) {
         ))
         .orderBy(asc(menuItems.name), asc(menuItems.id)).limit(6),
       db.select({ rating: sql<number>`coalesce(round(avg(${restaurantReviews.rating})::numeric, 1), 0)::real`, count: sql<number>`count(*)::int` })
-        .from(restaurantReviews).where(eq(restaurantReviews.restaurantId, restaurantId)),
+        .from(restaurantReviews).innerJoin(orders, eq(orders.id, restaurantReviews.orderId)).innerJoin(customerAccounts, eq(customerAccounts.id, restaurantReviews.customerAccountId))
+        .where(and(eq(restaurantReviews.restaurantId, restaurantId), verifiedDineInReview)),
       db.select({ rating: restaurantReviews.rating, comment: restaurantReviews.comment, reviewerName: customerAccounts.fullName, createdAt: restaurantReviews.createdAt })
-        .from(restaurantReviews).innerJoin(customerAccounts, eq(customerAccounts.id, restaurantReviews.customerAccountId))
-        .where(and(eq(restaurantReviews.restaurantId, restaurantId), eq(customerAccounts.status, "active"), sql`nullif(trim(${restaurantReviews.comment}), '') is not null`))
+        .from(restaurantReviews).innerJoin(customerAccounts, eq(customerAccounts.id, restaurantReviews.customerAccountId)).innerJoin(orders, eq(orders.id, restaurantReviews.orderId))
+        .where(and(eq(restaurantReviews.restaurantId, restaurantId), eq(customerAccounts.status, "active"), verifiedDineInReview, sql`nullif(trim(${restaurantReviews.comment}), '') is not null`))
         .orderBy(desc(restaurantReviews.createdAt), desc(restaurantReviews.id)).limit(5),
     ]);
 
@@ -65,7 +78,7 @@ function getCachedRestaurantPresence(restaurantId: string) {
         itemId: reviews.menuItemId,
         rating: sql<number>`round(avg(${reviews.rating})::numeric, 1)::real`,
         count: sql<number>`count(*)::int`,
-      }).from(reviews).where(and(inArray(reviews.menuItemId, featuredIds), eq(reviews.verifiedPurchase, true)))
+      }).from(reviews).where(and(inArray(reviews.menuItemId, featuredIds), eq(reviews.verifiedPurchase, true), await isPubliclyVisibleReview(reviews.id)))
         .groupBy(reviews.menuItemId),
     ]) : [[], []];
 
@@ -86,7 +99,7 @@ function getCachedRestaurantPresence(restaurantId: string) {
         };
       }),
       reviewSummary: { rating: Number(reviewSummaryRows[0]?.rating ?? 0), count: Number(reviewSummaryRows[0]?.count ?? 0) },
-      recentReviews: reviewRows.map((row) => ({ rating: row.rating, comment: row.comment, reviewerName: row.reviewerName, createdAt: row.createdAt.toISOString() })),
+      recentReviews: reviewRows.map((row) => ({ rating: row.rating, comment: row.comment, reviewerName: publicReviewerName(row.reviewerName), createdAt: row.createdAt.toISOString() })),
     };
   }, [`public-restaurant-presence-${restaurantId}`], { revalidate: 60, tags: [`public-restaurant-${restaurantId}`, `public-menu-${restaurantId}`, `restaurant-deals-${restaurantId}`] });
 }

@@ -28,6 +28,7 @@ import {
   orderItems,
   deals,
   storeSettings,
+  whatsappMarketingPreferences,
 } from "@/database/schema";
 import { eq, sql, inArray, desc } from "drizzle-orm";
 import {
@@ -41,6 +42,7 @@ import { transcribeVoiceNote } from "./ai-helper";
 import { createOrderFromWhatsApp } from "@/server/actions/whatsapp-orders";
 import { cancelLiveOrder } from "@/server/actions/live-orders";
 import { STORE_CONSTANTS } from "@/lib/constants";
+import { normalizePakistaniPhone } from "@/lib/phone";
 
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
@@ -471,6 +473,12 @@ export async function processWhatsAppMessage(
     input.includes("alerts off") || input === "alert off" || input === "stop alerts" ||
     input === "stop" || input === "unsubscribe" || input === "alert_no"
   ) {
+    const marketingPhone = normalizePakistaniPhone(phone);
+    if (/^923[0-9]{9}$/.test(marketingPhone)) {
+      const optedOutAt = new Date();
+      await db.update(whatsappMarketingPreferences).set({ optedIn: false, optedOutAt, updatedAt: optedOutAt })
+        .where(eq(whatsappMarketingPreferences.phone, marketingPhone));
+    }
     const newTemp: TempData = { ...tempData, alertsSubscribed: false };
     await updateSessionState(session.id, session.state, (session.cart ?? []) as CartItem[], newTemp);
     await sendWhatsAppText(phone, lang === "ur"

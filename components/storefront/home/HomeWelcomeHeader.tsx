@@ -10,9 +10,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { searchCityHome } from "@/server/actions/city-home-search";
-import { ItemCustomizationDrawer, type CustomizationProduct } from "@/components/storefront/menu/ItemCustomizationDrawer";
 import type { CityHomeProduct } from "@/lib/storefront/city-home-data";
 import { trackSearchPerformed } from "@/lib/analytics/client";
+import { recordAnonymousSearchQuery } from "@/lib/customer/anonymous-profile";
 
 function getGreeting(date: Date): string {
   const hour = date.getHours();
@@ -22,6 +22,7 @@ function getGreeting(date: Date): string {
 const subscribeToClock = () => () => {};
 const getClientGreeting = () => getGreeting(new Date());
 const getServerGreeting = () => "Good morning";
+const OPEN_DECISION_KEY = "eats.discovery.open-decision-once";
 
 function ResultGroup({ title, children }: { title: string; children: ReactNode }) {
   return <section aria-label={title} className="py-1.5">
@@ -34,7 +35,6 @@ export function HomeWelcomeHeader({ citySlug, luckyProducts }: { citySlug: strin
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [focused, setFocused] = useState(false);
-  const [luckyProduct, setLuckyProduct] = useState<CustomizationProduct | null>(null);
   const [debouncedSearch] = useDebounce(search.trim(), 300);
   const query = useQuery({
     queryKey: ["city-home-search-v1", citySlug, debouncedSearch],
@@ -50,6 +50,7 @@ export function HomeWelcomeHeader({ citySlug, luckyProducts }: { citySlug: strin
     if (!focused || normalized.length < 2 || query.isFetching || !query.data || lastSearchTracked.current === normalized) return;
     lastSearchTracked.current = normalized;
     trackSearchPerformed(citySlug, normalized, query.data.products.length + query.data.restaurants.length + query.data.deals.length);
+    recordAnonymousSearchQuery(normalized, citySlug);
   }, [citySlug, debouncedSearch, focused, query.data, query.isFetching]);
   const greeting = useSyncExternalStore(subscribeToClock, getClientGreeting, getServerGreeting);
   const results = search.trim() === debouncedSearch ? query.data : undefined;
@@ -59,22 +60,6 @@ export function HomeWelcomeHeader({ citySlug, luckyProducts }: { citySlug: strin
 
   const resultLinkClass = "flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm outline-none transition-colors hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
   const closeSearch = () => setFocused(false);
-  const openLuckyItem = () => {
-    const candidates = luckyProducts.filter(({ canOrder, item }) => canOrder && item.isAvailable && item.displayPrice !== null);
-    if (!candidates.length) return;
-    const selected = candidates[Math.floor(Math.random() * candidates.length)];
-    if (!selected) return;
-    setLuckyProduct({
-      id: selected.item.id,
-      name: selected.item.name,
-      description: selected.item.description ?? "",
-      price: selected.item.displayPrice ?? selected.item.basePrice,
-      imageUrl: selected.item.imageUrl ?? "",
-      ...selected.restaurant,
-      categoryName: selected.categoryName,
-    });
-  };
-
   return <>
     <section className="mx-auto w-full max-w-7xl px-4 pb-1 pt-4 sm:px-6 sm:pt-6 lg:px-8">
     <div className="w-full">
@@ -83,9 +68,9 @@ export function HomeWelcomeHeader({ citySlug, luckyProducts }: { citySlug: strin
           <h1 className="text-[1.35rem] font-bold leading-tight tracking-tight text-foreground sm:text-2xl">{greeting}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">What are you craving today?</p>
         </div>
-        <Button type="button" variant="outline" size="sm" disabled={!luckyProducts.some(({ canOrder, item }) => canOrder && item.isAvailable && item.displayPrice !== null)} onClick={openLuckyItem} className="mt-0.5 shrink-0 gap-1.5 rounded-full border-primary/40 px-3 text-primary hover:bg-primary/10 hover:text-primary">
+        <Button type="button" variant="outline" size="sm" disabled={!luckyProducts.some(({ canOrder, item }) => canOrder && item.isAvailable && item.displayPrice !== null)} onClick={() => { try { sessionStorage.setItem(OPEN_DECISION_KEY, "1"); } catch { /* The feed control also listens for the immediate event. */ } window.dispatchEvent(new Event("eats:open-decision-drawer")); }} className="mt-0.5 min-h-10 shrink-0 gap-1.5 rounded-full border-primary/40 px-3 text-primary hover:bg-primary/10 hover:text-primary">
           <Sparkles className="size-4" aria-hidden="true" />
-          <span>Feeling lucky</span>
+          <span>Can’t decide?</span>
         </Button>
       </div>
       <Popover open={focused} onOpenChange={setFocused}>
@@ -130,6 +115,5 @@ export function HomeWelcomeHeader({ citySlug, luckyProducts }: { citySlug: strin
       </Popover>
     </div>
     </section>
-    {luckyProduct ? <ItemCustomizationDrawer product={luckyProduct} open onOpenChange={(open) => { if (!open) setLuckyProduct(null); }} /> : null}
   </>;
 }

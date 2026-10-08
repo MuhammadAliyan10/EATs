@@ -25,7 +25,9 @@ const publicPolicies: Record<PublicRateLimitScope, { ip: number; windowMs: numbe
   search: { ip: 120, windowMs: WINDOW_MS },
   geo: { ip: 60, windowMs: WINDOW_MS },
   coupon: { ip: 40, windowMs: WINDOW_MS },
-  analytics: { ip: 600, windowMs: WINDOW_MS },
+  // Analytics is optional and batched client-side. Keep a generous burst while
+  // bounding public identity/aggregate writes from a single address.
+  analytics: { ip: 120, windowMs: WINDOW_MS },
 };
 
 const developmentWindows = new Map<string, { count: number; resetAt: number }>();
@@ -252,8 +254,18 @@ export async function consumePublicAttempt(scope: PublicRateLimitScope): Promise
   return (await consumePublicAttemptDecision(scope)).allowed;
 }
 
+/** Review writes are limited by both network address and signed-in customer. */
+export async function consumeReviewAttempt(customerAccountId: string): Promise<boolean> {
+  const ip = await requestAddress();
+  const policy = publicPolicies.review;
+  return (await consumeDimensions("public:review", [
+    { name: "ip", value: ip, limit: policy.ip },
+    { name: "customer", value: customerAccountId, limit: policy.ip },
+  ], policy.windowMs)).allowed;
+}
+
 export async function consumeAdminAttemptDecision(
-  scope: "ocr" | "broadcast" | "upload" | "billing",
+  scope: "ocr" | "broadcast" | "upload" | "billing" | "reviews",
   restaurantId: string,
   userId: string,
   limit: number,
@@ -265,7 +277,7 @@ export async function consumeAdminAttemptDecision(
 }
 
 export async function consumeAdminAttempt(
-  scope: "ocr" | "broadcast" | "upload" | "billing",
+  scope: "ocr" | "broadcast" | "upload" | "billing" | "reviews",
   restaurantId: string,
   userId: string,
   limit: number,

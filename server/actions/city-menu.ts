@@ -11,6 +11,7 @@ import { canShowDrinkUpsell } from "@/lib/store/drink-addons";
 import type { CityMenuCustomization, CityMenuFilters, CityMenuPageResult, CityMenuSmartOptions, CityMenuTag } from "@/lib/storefront/city-menu-types";
 import { CITY_MENU_MAX_PAGE_SIZE, CITY_MENU_PAGE_SIZE } from "@/lib/storefront/city-menu-types";
 import { discoveryTagsFromSearch, type DiscoveryTag } from "@/lib/discovery/taxonomy";
+import { isPubliclyVisibleReview } from "@/lib/reviews/visibility";
 
 const smartFiltersSchema = z.object({
   product: z.object({
@@ -154,6 +155,7 @@ async function queryCityCatalog(filters: CityMenuFilters): Promise<CityMenuPageR
       eq(restaurants.citySlug, filters.citySlug), eq(restaurants.isActive, true),
       eq(menuItems.isArchived, false), eq(categories.isActive, true), eq(categories.isArchived, false),
       eq(reviews.verifiedPurchase, true),
+      await isPubliclyVisibleReview(reviews.id),
       sql`${reviews.rating} between 1 and 5`,
     ))
     .groupBy(reviews.menuItemId)
@@ -491,6 +493,7 @@ async function queryProductReviews(restaurantId: string, itemId: string, page: n
       eq(menuItems.isAvailable, true),
       eq(menuItems.isArchived, false),
       eq(reviews.verifiedPurchase, true),
+      await isPubliclyVisibleReview(reviews.id),
       sql`${reviews.rating} between 1 and 5`,
     ))
     .orderBy(desc(reviews.createdAt), desc(reviews.id))
@@ -556,6 +559,7 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
       eq(menuItems.restaurantId, tenant.restaurantId),
       eq(menuItems.isAvailable, true),
       eq(menuItems.isArchived, false),
+      await isPubliclyVisibleReview(reviews.id),
       sql`${reviews.rating} between 1 and 5`,
     ))
     .groupBy(reviews.menuItemId)
@@ -581,7 +585,7 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
     db.select({
       rating: sql<number | null>`round(avg(${reviews.rating})::numeric, 1)::real`,
       reviewCount: sql<number>`count(*)::int`,
-    }).from(reviews).where(and(eq(reviews.menuItemId, item.id), eq(reviews.verifiedPurchase, true), sql`${reviews.rating} between 1 and 5`)),
+    }).from(reviews).where(and(eq(reviews.menuItemId, item.id), eq(reviews.verifiedPurchase, true), await isPubliclyVisibleReview(reviews.id), sql`${reviews.rating} between 1 and 5`)),
     queryProductReviews(tenant.restaurantId, item.id, 0),
     (async () => {
       const stats = db.select({
@@ -590,7 +594,7 @@ export async function getCityMenuCustomization(input: unknown): Promise<CityMenu
         reviewCount: sql<number>`count(*)::int`.as("review_count"),
       }).from(reviews)
         .innerJoin(menuItems, eq(menuItems.id, reviews.menuItemId))
-        .where(and(eq(menuItems.restaurantId, tenant.restaurantId), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(reviews.verifiedPurchase, true), sql`${reviews.rating} between 1 and 5`))
+        .where(and(eq(menuItems.restaurantId, tenant.restaurantId), eq(menuItems.isAvailable, true), eq(menuItems.isArchived, false), eq(reviews.verifiedPurchase, true), await isPubliclyVisibleReview(reviews.id), sql`${reviews.rating} between 1 and 5`))
         .groupBy(reviews.menuItemId)
         .as("product_recommendation_stats");
       const rows = await db.select({

@@ -28,6 +28,8 @@ import { DEFAULT_RBAC_MATRIX, type RBACMatrix } from "@/lib/auth/rbac";
 // -----------------------------------------------------------------------------
 export const subscriptionTierEnum = pgEnum("subscription_tier", ["starter", "pro", "enterprise"]);
 export const ledgerEntryTypeEnum  = pgEnum("ledger_entry_type",  ["commission", "fixed_fee", "settlement", "refund", "adjustment"]);
+export const legalAcceptanceContextEnum = pgEnum("legal_acceptance_context", ["customer_signup", "checkout", "restaurant_admin"]);
+export const legalAcceptanceActionEnum = pgEnum("legal_acceptance_action", ["accepted", "acknowledged"]);
 
 // -----------------------------------------------------------------------------
 // Cities (Public marketplace locations)
@@ -887,6 +889,36 @@ export const orderItems = pgTable(
     priceCheck: check("order_items_price_nonneg",   sql`"unit_price" >= 0`),
   })
 );
+
+// Immutable evidence for a particular published document version. subjectId is
+// retained as a non-FK audit key so deleting an account/order does not erase
+// evidence; nullable foreign keys are convenience links and are never updated.
+export const legalAcceptances = pgTable("legal_acceptances", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  documentKey: varchar("document_key", { length: 60 }).notNull(),
+  documentVersion: varchar("document_version", { length: 40 }).notNull(),
+  contentHash: varchar("content_hash", { length: 64 }).notNull(),
+  action: legalAcceptanceActionEnum("action").notNull(),
+  context: legalAcceptanceContextEnum("context").notNull(),
+  subjectId: varchar("subject_id", { length: 140 }).notNull(),
+  customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "set null" }),
+  orderId: varchar("order_id", { length: 12 }).references(() => orders.id, { onDelete: "set null" }),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "set null" }),
+  acceptedByUserId: uuid("accepted_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  subjectDocumentUnique: uniqueIndex("legal_acceptances_subject_document_uq").on(table.subjectId, table.documentKey, table.documentVersion, table.context, table.action),
+  customerContextIdx: index("legal_acceptances_customer_context_idx").on(table.customerAccountId, table.context, table.acceptedAt),
+  restaurantContextIdx: index("legal_acceptances_restaurant_context_idx").on(table.restaurantId, table.context, table.acceptedAt),
+  orderContextIdx: index("legal_acceptances_order_context_idx").on(table.orderId, table.context),
+  hashCheck: check("legal_acceptances_sha256_check", sql`${table.contentHash} ~ '^[0-9a-f]{64}$'`),
+  versionCheck: check("legal_acceptances_version_nonempty", sql`length(trim(${table.documentVersion})) > 0`),
+  contextLinksCheck: check("legal_acceptances_context_links_check", sql`(
+    (${table.context} = 'customer_signup' AND ${table.orderId} IS NULL AND ${table.restaurantId} IS NULL AND ${table.acceptedByUserId} IS NULL)
+    OR (${table.context} = 'checkout' AND ${table.orderId} IS NOT NULL AND ${table.restaurantId} IS NULL AND ${table.acceptedByUserId} IS NULL)
+    OR (${table.context} = 'restaurant_admin' AND ${table.orderId} IS NULL AND ${table.customerAccountId} IS NULL)
+  )`),
+}));
 export const storeSettings = pgTable("store_settings", {
   key:          varchar("key", { length: 100 }).primaryKey(),
   restaurantId: uuid("restaurant_id").references(() => restaurants.id).notNull(),
@@ -1093,6 +1125,22 @@ export const outboundMessages = pgTable(
     tenantStatusIdx: index("outbound_messages_tenant_status_idx").on(table.restaurantId, table.status, table.nextRetryAt),
   })
 );
+
+// Marketing permission is separate from order updates and legal acceptance.
+// Store only explicit restaurant-specific WhatsApp opt-ins and later withdrawals.
+export const whatsappMarketingPreferences = pgTable("whatsapp_marketing_preferences", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  restaurantId: uuid("restaurant_id").references(() => restaurants.id, { onDelete: "cascade" }).notNull(),
+  phone: varchar("phone", { length: 20 }).notNull(),
+  optedIn: boolean("opted_in").default(true).notNull(),
+  optedInAt: timestamp("opted_in_at", { withTimezone: true }).defaultNow().notNull(),
+  optedOutAt: timestamp("opted_out_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  restaurantPhoneUnique: uniqueIndex("whatsapp_marketing_preferences_restaurant_phone_uq").on(table.restaurantId, table.phone),
+  optedInAudienceIdx: index("whatsapp_marketing_preferences_audience_idx").on(table.restaurantId, table.optedIn, table.optedInAt),
+  stateCheck: check("whatsapp_marketing_preferences_state_check", sql`(${table.optedIn} = true AND ${table.optedOutAt} IS NULL) OR (${table.optedIn} = false AND ${table.optedOutAt} IS NOT NULL)`),
+}));
 
 export const tenantBillingLedger = pgTable("tenant_billing_ledger", {
   id:           uuid("id").defaultRandom().primaryKey(),

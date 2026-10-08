@@ -1,13 +1,14 @@
 import "server-only";
 
 import { unstable_cache } from "next/cache";
-import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql, type SQLWrapper } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "@/database/db";
-import { menuItems, restaurantReviews, restaurants, reviews } from "@/database/schema";
+import { customerAccounts, menuItems, orders, restaurantReviews, restaurantTableSessions, restaurants, reviews } from "@/database/schema";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
 import { getBatchStoreAvailability } from "@/lib/storefront/store-availability";
+import { isPubliclyVisibleReview } from "@/lib/reviews/visibility";
 
 const PAGE_SIZE = 12;
 const CANDIDATE_BATCH_SIZE = 40;
@@ -97,7 +98,7 @@ function buildConditions(input: RestaurantDiscoveryInput) {
   return and(...conditions);
 }
 
-function buildRestaurantRatings(citySlug: string) {
+function buildRestaurantRatings(citySlug: string, visibleReviewFilter: SQLWrapper) {
   const cityRestaurantIds = sql`select ${restaurants.id} from ${restaurants} where ${restaurants.citySlug} = ${citySlug} and ${restaurants.isActive} = true`;
   const verifiedItemReviews = db.select({
     restaurantId: menuItems.restaurantId,
@@ -105,14 +106,19 @@ function buildRestaurantRatings(citySlug: string) {
     reviewCount: sql<number>`count(*)::int`.as("review_count"),
   }).from(menuItems)
     .innerJoin(reviews, eq(reviews.menuItemId, menuItems.id))
-    .where(and(eq(reviews.verifiedPurchase, true), sql`${menuItems.restaurantId} in (${cityRestaurantIds})`))
+    .where(and(eq(reviews.verifiedPurchase, true), visibleReviewFilter, sql`${menuItems.restaurantId} in (${cityRestaurantIds})`))
     .groupBy(menuItems.restaurantId)
   const verifiedRestaurantReviews = db.select({
     restaurantId: restaurantReviews.restaurantId,
     ratingTotal: sql<number>`sum(${restaurantReviews.rating})::real`.as("rating_total"),
     reviewCount: sql<number>`count(*)::int`.as("review_count"),
-  }).from(restaurantReviews)
-    .where(sql`${restaurantReviews.restaurantId} in (${cityRestaurantIds})`)
+  }).from(restaurantReviews).innerJoin(orders, eq(orders.id, restaurantReviews.orderId)).innerJoin(customerAccounts, eq(customerAccounts.id, restaurantReviews.customerAccountId))
+    .where(and(
+      sql`${restaurantReviews.restaurantId} in (${cityRestaurantIds})`,
+      eq(orders.orderType, "dine_in"), eq(orders.status, "delivered"),
+      sql`EXISTS (SELECT 1 FROM ${restaurantTableSessions} closed_session WHERE closed_session.id = ${orders.tableSessionId} AND closed_session.is_open = false)`,
+      sql`(${orders.customerAccountId} = ${restaurantReviews.customerAccountId} OR regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g') = ${customerAccounts.phone})`,
+    ))
     .groupBy(restaurantReviews.restaurantId);
   const allVerifiedReviews = unionAll(verifiedItemReviews, verifiedRestaurantReviews).as("all_verified_restaurant_reviews");
   return db.select({
@@ -123,7 +129,8 @@ function buildRestaurantRatings(citySlug: string) {
 }
 
 async function getCandidateBatch(input: RestaurantDiscoveryInput, cursor: number, limit: number) {
-  const ratingStats = buildRestaurantRatings(input.citySlug);
+  const visibleReviewFilter = await isPubliclyVisibleReview(reviews.id);
+  const ratingStats = buildRestaurantRatings(input.citySlug, visibleReviewFilter);
   const where = buildConditions(input);
   const latitude = input.latitude;
   const longitude = input.longitude;

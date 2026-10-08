@@ -5,12 +5,14 @@ import { and, asc, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/database/db";
 import {
   categories,
+  customerAccounts,
   itemAddOns,
   itemVariants,
   menuItems,
   orderItems,
   orders,
   restaurantReviews,
+  restaurantTableSessions,
   restaurants,
   reviews,
   tenantSettings,
@@ -18,6 +20,7 @@ import {
 import type { StorefrontMenuNavigationItem } from "@/lib/storefront/menu-navigation-types";
 import { businessHoursSchema, isWithinBusinessHours } from "@/lib/store-hours";
 import { restaurantFeaturesSchema } from "@/lib/restaurant-features";
+import { isPubliclyVisibleReview } from "@/lib/reviews/visibility";
 
 const PRODUCT_LIMIT = 12;
 const RESTAURANT_LIMIT = 10;
@@ -163,14 +166,18 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
       reviewCount: sql<number>`count(*)::int`,
     }).from(menuItems)
       .innerJoin(reviews, eq(reviews.menuItemId, menuItems.id))
-      .where(and(inArray(menuItems.restaurantId, reviewedRestaurantIds), eq(reviews.verifiedPurchase, true)))
+      .where(and(inArray(menuItems.restaurantId, reviewedRestaurantIds), eq(reviews.verifiedPurchase, true), await isPubliclyVisibleReview(reviews.id)))
       .groupBy(menuItems.restaurantId),
     db.select({
       restaurantId: restaurantReviews.restaurantId,
       rating: sql<number>`avg(${restaurantReviews.rating})::real`,
       reviewCount: sql<number>`count(*)::int`,
-    }).from(restaurantReviews)
-      .where(inArray(restaurantReviews.restaurantId, reviewedRestaurantIds))
+    }).from(restaurantReviews).innerJoin(orders, eq(orders.id, restaurantReviews.orderId)).innerJoin(customerAccounts, eq(customerAccounts.id, restaurantReviews.customerAccountId))
+      .where(and(
+        inArray(restaurantReviews.restaurantId, reviewedRestaurantIds), eq(orders.orderType, "dine_in"), eq(orders.status, "delivered"),
+        sql`EXISTS (SELECT 1 FROM ${restaurantTableSessions} closed_session WHERE closed_session.id = ${orders.tableSessionId} AND closed_session.is_open = false)`,
+        sql`(${orders.customerAccountId} = ${restaurantReviews.customerAccountId} OR regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g') = ${customerAccounts.phone})`,
+      ))
       .groupBy(restaurantReviews.restaurantId),
   ]) : [[], []];
   const restaurantRatingTotals = new Map<string, { total: number; count: number }>();
@@ -253,7 +260,7 @@ async function getCityHomeBase(citySlug: string): Promise<CityHomeBase> {
     itemIds.length ? db.select({ menuItemId: menuItems.id, rating: sql<number>`avg(${reviews.rating})::real`, reviewCount: sql<number>`count(*)::int` })
       .from(menuItems)
       .innerJoin(reviews, eq(reviews.menuItemId, menuItems.id))
-      .where(and(inArray(menuItems.id, itemIds), eq(reviews.verifiedPurchase, true)))
+      .where(and(inArray(menuItems.id, itemIds), eq(reviews.verifiedPurchase, true), await isPubliclyVisibleReview(reviews.id)))
       .groupBy(menuItems.id) : Promise.resolve([]),
   ]);
 

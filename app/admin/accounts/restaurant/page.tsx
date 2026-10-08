@@ -11,6 +11,8 @@ import { PageHeader } from "@/components/shared/page-header";
 import { getBusinessHours } from "@/server/actions/settings";
 import { RestaurantBillingPanel } from "@/components/features/admin/settings/restaurant-billing-panel";
 import { loadRestaurantBillingDTO } from "@/server/billing/restaurant-read-model";
+import { RestaurantTermsAcceptanceCard } from "@/components/features/admin/settings/restaurant-terms-acceptance-card";
+import { getRestaurantPartnerTermsAcceptance } from "@/server/actions/legal-acceptance";
 
 export const dynamic = "force-dynamic";
 
@@ -35,8 +37,8 @@ export default async function RestaurantProfilePage() {
 
   if (session.role === "manager") {
     if (!hasPermission(session, "finance", "read")) redirect("/admin/dashboard");
-    const billing = await loadRestaurantBillingDTO(session.restaurantId);
-    return <RestaurantBillingPanel data={billing} />;
+    const [billing, termsAcceptance] = await Promise.all([loadRestaurantBillingDTO(session.restaurantId), getRestaurantPartnerTermsAcceptance(session.restaurantId)]);
+    return <div className="space-y-6"><RestaurantTermsAcceptanceCard data={termsAcceptance} /><RestaurantBillingPanel data={billing} /></div>;
   }
 
   const [restaurant, initialHours, initialBilling] = await Promise.all([
@@ -57,12 +59,14 @@ export default async function RestaurantProfilePage() {
     reviewCount: restaurant.reviewCount || 0,
   };
   
+  const termsAcceptance = await getRestaurantPartnerTermsAcceptance(session.restaurantId);
   return (
     <div className="space-y-6">
       <PageHeader
         heading="Restaurant Profile"
         description="Manage your restaurant details, branding, delivery settings, and more."
       />
+      <RestaurantTermsAcceptanceCard data={termsAcceptance} />
       <RestaurantProfileForm initialData={initialData} initialHours={initialHours} initialBilling={initialBilling} />
     </div>
   );

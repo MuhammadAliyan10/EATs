@@ -6,6 +6,7 @@ import { EatsBrand } from "@/components/branding/EatsBrand";
 import { LandingCoverageSection } from "@/components/landing/LandingCoverageSection";
 import { LandingLatestSearch } from "@/components/landing/LandingLatestSearch";
 import type { LandingDiscoveryData } from "@/lib/storefront/landing-discovery-types";
+import { legalDocuments } from "@/lib/legal/documents";
 
 interface SupportedCity {
   slug: string;
@@ -146,12 +147,12 @@ export function LandingFooter() {
           </Button>
         </div>
 
-        <div className="grid gap-9 py-9 sm:grid-cols-2 sm:py-11 lg:grid-cols-[1.6fr_1fr_1fr_1fr] lg:gap-12">
+        <div className="grid gap-9 py-9 sm:grid-cols-2 sm:py-11 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr] lg:gap-10">
           <div className="max-w-sm">
             <Link href="/" aria-label="Eats home" className="inline-flex rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
               <EatsBrand markSize={34} wordmarkClassName="text-white" />
             </Link>
-            <p className="mt-4 text-sm leading-6 text-white/60">Your guide to the neighborhood’s best bites. Discover independent restaurants and what’s cooking in your city.</p>
+            <p className="mt-4 text-sm leading-6 text-white/60">Discover independent restaurants and what’s cooking in your city.</p>
           </div>
 
           <nav aria-label="Discover Eats" className="flex flex-col items-start gap-3 text-sm">
@@ -172,6 +173,13 @@ export function LandingFooter() {
             <h3 className="mb-1 text-xs font-bold uppercase tracking-[.16em] text-white/45">For restaurants</h3>
             <Link href="/partner" className="text-white/75 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Join Eats</Link>
             <Link href="mailto:aliyannadeem10@gmail.com" className="inline-flex items-center gap-2 text-white/75 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><Mail className="size-4 text-primary" aria-hidden="true" />Contact our team</Link>
+          </nav>
+
+          <nav aria-label="Policies and support" className="flex flex-col items-start gap-3 text-sm">
+            <h3 className="mb-1 text-xs font-bold uppercase tracking-[.16em] text-white/45">Policies</h3>
+            <Link href="/legal" className="text-white/75 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Legal Center</Link>
+            {legalDocuments.map((document) => <Link key={document.key} href={`/legal/${document.slug}`} className="text-white/75 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">{document.title}</Link>)}
+            <Link href="mailto:aliyannadeem10@gmail.com" className="text-white/75 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Contact / Support</Link>
           </nav>
         </div>
 

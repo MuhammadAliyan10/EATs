@@ -71,7 +71,7 @@ test("context resolves local dayparts and ranking is deterministic, eligible, an
   assert.equal(DISCOVERY_RANKING_VERSION, "context-v1");
   assert.equal(DISCOVERY_RANKING_WEIGHTS.explicitPreference, 1.3);
   assert.equal(resolveDaypart(7), "breakfast");
-  assert.equal(resolveDaypart(18), "dinner");
+  assert.equal(resolveDaypart(18), "evening");
   const context = createDiscoveryContext({ citySlug: "sillanwalieats", now: new Date("2026-10-04T02:00:00.000Z") });
   assert.equal(context.localHour, 7);
   const ranked = rankCandidates([

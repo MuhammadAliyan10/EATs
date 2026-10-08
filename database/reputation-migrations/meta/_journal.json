@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1791474789054,
+      "tag": "0000_plain_norman_osborn",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1791475499957,
+      "tag": "0001_skinny_avengers",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1791476172683,
+      "tag": "0002_remove_unused_menu_embeddings",
+      "breakpoints": true
+    }
+  ]
+}

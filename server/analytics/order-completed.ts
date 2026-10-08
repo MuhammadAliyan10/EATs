@@ -3,7 +3,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/database/db";
-import { analyticsDailyAggregates, analyticsDailyIdentities, analyticsEvents, analyticsVisitors, marketplaceContent } from "@/database/schema";
+import { analyticsDailyAggregates, analyticsDailyIdentities, analyticsEvents, marketplaceContent } from "@/database/schema";
 import { hashAnalyticsIdentity } from "@/server/analytics/ingest";
 import type { AnalyticsClientEvent } from "@/lib/analytics/events";
 
@@ -35,10 +35,6 @@ export async function recordAuthoritativeOrderAnalytics(input: {
       { day, ...scope, identityType: "visitor", source: input.source, identityHash: visitorHash },
       { day, ...scope, identityType: "session", source: input.source, identityHash: sessionHash },
     ])).onConflictDoNothing();
-    await tx.insert(analyticsVisitors).values({ visitorHash, firstSeenAt: input.occurredAt, lastSeenAt: input.occurredAt }).onConflictDoUpdate({
-      target: analyticsVisitors.visitorHash,
-      set: { lastSeenAt: sql`greatest(${analyticsVisitors.lastSeenAt}, excluded.last_seen_at)` },
-    });
     await tx.update(analyticsEvents).set({ aggregatedAt: input.occurredAt }).where(eq(analyticsEvents.eventId, eventId));
   });
 }

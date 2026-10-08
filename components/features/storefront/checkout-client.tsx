@@ -16,8 +16,9 @@ import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { useCartStore, type CartItem } from "@/lib/store/cart-store";
 import { ItemCustomizationDrawer, type CustomizationProduct } from "@/components/storefront/menu/ItemCustomizationDrawer";
-import { checkoutSchema, type CheckoutValues } from "@/lib/validations/checkout";
+import { checkoutSchema, type CheckoutFormInput, type CheckoutValues } from "@/lib/validations/checkout";
 import { submitOrder } from "@/server/actions/checkout";
+import { areLegalDocumentsEffective } from "@/lib/legal/documents";
 import { getCustomerCheckoutDefaults } from "@/server/actions/customer-discovery";
 import { getPublicCheckoutContext, getPublicDeliveryQuote, type PublicCheckoutContext } from "@/server/actions/public-checkout";
 import { addRecentOrder } from "@/lib/storefront/recent-orders";
@@ -112,6 +113,8 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
   const [quote, setQuote] = useState<DeliveryQuoteState>({ status: "idle" });
   const [success, setSuccess] = useState<CheckoutSuccess | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [legalAccepted, setLegalAccepted] = useState(false);
+  const checkoutTermsAreEffective = areLegalDocumentsEffective(["consumer-terms", "refunds", "privacy"]);
   const [isEditingOrder, setIsEditingOrder] = useState(false);
   const firstErrorRef = useRef<HTMLDivElement>(null);
   const customerDefaultsLoadedFor = useRef<string | null>(null);
@@ -136,7 +139,7 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
     restaurantSlug: editingCartItem.restaurantSlug, citySlug: editingCartItem.citySlug,
   } : null;
 
-  const form = useForm<CheckoutValues>({
+  const form = useForm<CheckoutFormInput, unknown, CheckoutValues>({
     resolver: zodResolver(checkoutSchema),
     mode: "onTouched",
     defaultValues: {
@@ -145,6 +148,7 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
       customerPhone: "",
       deliveryAddress: "",
       deliveryNotes: "",
+      marketingOptIn: false,
       paymentMethod: "COD",
       couponCode: "",
     },
@@ -299,6 +303,10 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
 
   const onSubmit = async (values: CheckoutValues) => {
     setSubmitError(null);
+    if (checkoutTermsAreEffective && !legalAccepted) {
+      setSubmitError("Please accept the current order terms before placing your order.");
+      return;
+    }
     if (!context || !restaurant || !cartMatchesTenant) {
       setSubmitError("Your order needs attention. Return to the menu and check the items in your bucket.");
       return;
@@ -338,6 +346,7 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
             }),
         expectedUnitPrices: items.map((item) => Math.round(item.unitPrice)),
         idempotencyKey,
+        legalAccepted,
         ...(getAnalyticsContext() ? { analytics: getAnalyticsContext()! } : {}),
         ...(qrToken ? { qrToken } : {}),
       });
@@ -537,6 +546,12 @@ export function CheckoutClient({ citySlug, qrToken }: { citySlug: string; qrToke
       </details>
 
       {submitError ? <div ref={firstErrorRef} tabIndex={-1} role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{submitError}</div> : null}
+
+      <section aria-label="Legal information" className="rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground">
+        <p>Before placing your order, review our <Link href="/legal/terms" className="font-medium text-primary underline underline-offset-2">Terms of Service</Link> and <Link href="/legal/refunds-cancellations" className="font-medium text-primary underline underline-offset-2">Refund &amp; Cancellation Policy</Link>. See the <Link href="/legal/privacy" className="font-medium text-primary underline underline-offset-2">Privacy Policy</Link> to understand how order and delivery information is used. These documents are review drafts and are not yet effective.</p>
+        {checkoutTermsAreEffective ? <label className="mt-3 flex items-start gap-2 text-foreground"><input type="checkbox" className="mt-1 size-4 accent-primary" checked={legalAccepted} onChange={(event) => setLegalAccepted(event.target.checked)} /><span>By placing this order, I accept the Terms of Service and Refund &amp; Cancellation Policy and acknowledge the Privacy Policy.</span></label> : null}
+        <label className="mt-3 flex items-start gap-2 text-foreground"><input type="checkbox" className="mt-1 size-4 accent-primary" {...form.register("marketingOptIn")} /><span>Optional: Send me occasional offers from this restaurant on WhatsApp. This choice is separate from order updates, and I can reply STOP to opt out.</span></label>
+      </section>
 
       <div className="fixed inset-x-0 bottom-0 z-[1100] border-t bg-background/95 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur sm:static sm:z-auto sm:border-0 sm:bg-transparent sm:p-0 sm:pb-0 sm:backdrop-blur-none">
         <div className="mx-auto flex max-w-2xl items-center gap-3">

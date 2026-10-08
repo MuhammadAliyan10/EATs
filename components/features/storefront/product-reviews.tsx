@@ -36,7 +36,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 const reviewSchema = z.object({
   orderItemId: z.string().uuid("Choose a completed order."),
   rating: z.number().min(1).max(5),
-  comment: z.string().min(5, "Comment must be at least 5 characters"),
+  comment: z.string().trim().max(2000).optional(),
 });
 
 interface ProductReviewsProps {

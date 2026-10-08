@@ -1,11 +1,12 @@
 import Image from "next/image";
 import Link from "next/link";
+import { Suspense } from "react";
 import { ArrowRight, Store } from "lucide-react";
 import type { CityHomeCategory, CityHomeData } from "@/lib/storefront/city-home-data";
 import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import { HomeWelcomeHeader } from "@/components/storefront/home/HomeWelcomeHeader";
-import { HomeDealsRail } from "@/components/storefront/home/HomeDealsRail";
-import { HomeDiscoveryRails } from "@/components/storefront/home/HomeDiscoveryRails";
+import type { PublicHomeFeed } from "@/lib/storefront/personalized-home-feed";
+import { PersonalizedHomeDealsServer, PersonalizedHomeFeedServer } from "@/components/storefront/home/PersonalizedHomeFeedServer";
 import { MarketplaceAnnouncementsTop, MarketplaceHero, MarketplaceHomeContent, MarketplacePromotions } from "@/components/storefront/home/MarketplaceHomeContent";
 import type { MarketplaceHomeSection } from "@/lib/storefront/marketplace-content";
 
@@ -60,20 +61,15 @@ function HomeRestaurantLogoRail({ restaurants, citySlug }: { restaurants: CityHo
   </DiscoveryRail>;
 }
 
-export function CityHomeDiscovery({ data, citySlug, deals, marketplace, failed }: {
+export function CityHomeDiscovery({ data, feedPromise, citySlug, deals, marketplace, failed }: {
   data: CityHomeData;
+  feedPromise: Promise<PublicHomeFeed>;
   citySlug: string;
   deals: CityDealSummary[];
   marketplace: MarketplaceHomeSection[];
   failed: { discovery: boolean; deals: boolean; marketplace: boolean };
 }) {
-  const popularIds = new Set(data.popular.map((product) => product.item.id));
-  const featuredFallback = data.featured.filter((product) => !popularIds.has(product.item.id));
-  const primaryProducts = data.popular.length ? data.popular : featuredFallback;
   const luckyProducts = [...new Map([...data.popular, ...data.featured].map((product) => [product.item.id, product])).values()];
-  const primaryTitle = data.popular.length ? "Popular right now" : "Menu picks";
-  const primarySubtitle = data.popular.length ? "Most ordered in your city over the past 30 days" : "A selection from restaurants in your city";
-
   return <div className="w-full min-w-0">
     <MarketplaceAnnouncementsTop sections={marketplace} />
     <MarketplaceHero sections={marketplace} />
@@ -81,9 +77,13 @@ export function CityHomeDiscovery({ data, citySlug, deals, marketplace, failed }
     <main className="mx-auto flex w-full max-w-[1440px] flex-col gap-6 px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-4 sm:gap-8 sm:px-6 sm:pb-12 lg:gap-9 lg:px-8">
       <HomeRestaurantLogoRail restaurants={data.restaurants} citySlug={citySlug} />
       <QuickCategoryRail categories={data.categories} citySlug={citySlug} />
-      <HomeDiscoveryRails citySlug={citySlug} products={primaryProducts} restaurants={data.restaurants} productTitle={primaryTitle} productSubtitle={primarySubtitle} />
+      <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted/50" aria-label="Loading local food picks" />}>
+        <PersonalizedHomeFeedServer citySlug={citySlug} feed={feedPromise} />
+      </Suspense>
       <MarketplacePromotions sections={marketplace} />
-      {deals.length ? <DiscoveryRail title="Deals worth checking" subtitle="Current offers you can order" seeAllHref={`/${citySlug}/deals`}><HomeDealsRail deals={deals.slice(0, 6)} inset="parent" /></DiscoveryRail> : null}
+      <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-muted/50" aria-label="Loading local deals" />}>
+        <PersonalizedHomeDealsServer citySlug={citySlug} deals={deals} feed={feedPromise} />
+      </Suspense>
       {!data.popular.length && !data.featured.length && !data.restaurants.length ? <section className="rounded-xl border border-dashed bg-card px-5 py-10 text-center" role="status">
         <h2 className="text-lg font-bold">No restaurants in {citySlug.replace(/eats$/i, "").replaceAll("-", " ")} yet</h2>
         <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">We’re getting your local food options ready. Please check back soon.</p>

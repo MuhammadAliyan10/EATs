@@ -11,6 +11,7 @@ import {
   CreditCard,
   ClipboardList,
   FileClock,
+  Flag,
   LayoutDashboard,
   LogOut,
   Map,
@@ -107,6 +108,7 @@ const superAdminNav: NavGroup[] = [
     items: [
       { title: "Activity Logs", url: "/super-admin/activity", icon: Activity },
       { title: "Failed Message Delivery", url: "/super-admin/operations/failed-message-delivery", icon: MessageCircleWarning },
+      { title: "Review Moderation", url: "/super-admin/reviews", icon: Flag },
     ],
   },
   {

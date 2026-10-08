@@ -8,6 +8,8 @@ export const ANONYMOUS_LIMITS = {
   recentSearches: 20,
   recentRestaurants: 20,
   recentItems: 30,
+  recentCartItems: 20,
+  recentImpressions: 30,
   favoriteRestaurants: 50,
   favoriteItems: 50,
   inferredTags: 12,
@@ -30,6 +32,8 @@ export const anonymousDiscoveryProfileSchema = z.object({
   recentSearches: z.array(searchSchema).max(ANONYMOUS_LIMITS.recentSearches),
   recentRestaurantIds: z.array(uuidSchema).max(ANONYMOUS_LIMITS.recentRestaurants),
   recentItemIds: z.array(uuidSchema).max(ANONYMOUS_LIMITS.recentItems),
+  recentCartItemIds: z.array(uuidSchema).max(ANONYMOUS_LIMITS.recentCartItems).optional(),
+  recentImpressionItems: z.array(z.object({ itemId: uuidSchema, citySlug: slugSchema, lastImpressedAt: z.string().datetime(), count: z.number().int().min(1).max(10) }).strict()).max(ANONYMOUS_LIMITS.recentImpressions).optional(),
   favoriteRestaurantIds: z.array(uuidSchema).max(ANONYMOUS_LIMITS.favoriteRestaurants),
   favoriteItemIds: z.array(uuidSchema).max(ANONYMOUS_LIMITS.favoriteItems),
   inferredPreferenceSummary: z.array(weightedTagSchema).max(ANONYMOUS_LIMITS.inferredTags),
@@ -46,6 +50,8 @@ function createEmptyProfile(anonymousVisitorId = crypto.randomUUID()): Anonymous
     recentSearches: [],
     recentRestaurantIds: [],
     recentItemIds: [],
+    recentCartItemIds: [],
+    recentImpressionItems: [],
     favoriteRestaurantIds: [],
     favoriteItemIds: [],
     inferredPreferenceSummary: [],
@@ -80,6 +86,8 @@ function normalizeProfile(value: unknown): AnonymousDiscoveryProfile | null {
     recentSearches: uniqueNewest(searches, (search) => `${search.citySlug}:${search.query}`, ANONYMOUS_LIMITS.recentSearches),
     recentRestaurantIds: uniqueNewest(data.recentRestaurantIds, (id) => id, ANONYMOUS_LIMITS.recentRestaurants),
     recentItemIds: uniqueNewest(data.recentItemIds, (id) => id, ANONYMOUS_LIMITS.recentItems),
+    recentCartItemIds: uniqueNewest(data.recentCartItemIds ?? [], (id) => id, ANONYMOUS_LIMITS.recentCartItems),
+    recentImpressionItems: uniqueNewest(data.recentImpressionItems ?? [], (impression) => `${impression.citySlug}:${impression.itemId}`, ANONYMOUS_LIMITS.recentImpressions),
     favoriteRestaurantIds: uniqueNewest(data.favoriteRestaurantIds, (id) => id, ANONYMOUS_LIMITS.favoriteRestaurants),
     favoriteItemIds: uniqueNewest(data.favoriteItemIds, (id) => id, ANONYMOUS_LIMITS.favoriteItems),
     inferredPreferenceSummary: uniqueNewest(data.inferredPreferenceSummary, (tag) => tag.slug, ANONYMOUS_LIMITS.inferredTags),
@@ -175,6 +183,35 @@ export function recordAnonymousEntityView(type: "restaurant" | "item", id: strin
     writeAnonymousDiscoveryProfile(recordAnonymousEntity(profile, type, id));
   } catch {
     // Anonymous discovery is optional and must never block browsing.
+  }
+}
+
+/** Remember a small local cart-interest signal for guests; the cart stays the source of truth. */
+export function recordAnonymousCartItem(id: string): void {
+  try {
+    if (document.cookie.split(";").some((cookie) => cookie.trim() === "eats_customer_mode=1")) return;
+    if (!uuidSchema.safeParse(id).success) return;
+    const profile = readAnonymousDiscoveryProfile();
+    writeAnonymousDiscoveryProfile(normalizeProfile({ ...profile, recentCartItemIds: [id, ...(profile.recentCartItemIds ?? [])] }) ?? profile);
+  } catch {
+    // Anonymous taste signals are optional and must never block cart use.
+  }
+}
+
+/** Keep a bounded local record of meaningfully visible food cards for guest suppression. */
+export function recordAnonymousItemImpression(itemId: string, citySlug: string, now = new Date()): void {
+  try {
+    if (document.cookie.split(";").some((cookie) => cookie.trim() === "eats_customer_mode=1")) return;
+    if (!uuidSchema.safeParse(itemId).success || !slugSchema.safeParse(citySlug).success) return;
+    const profile = readAnonymousDiscoveryProfile();
+    const existing = profile.recentImpressionItems?.find((entry) => entry.itemId === itemId && entry.citySlug === citySlug);
+    const impression = { itemId, citySlug, lastImpressedAt: now.toISOString(), count: Math.min(10, (existing?.count ?? 0) + 1) };
+    writeAnonymousDiscoveryProfile(normalizeProfile({
+      ...profile,
+      recentImpressionItems: [impression, ...(profile.recentImpressionItems ?? []).filter((entry) => entry.itemId !== itemId || entry.citySlug !== citySlug)],
+    }) ?? profile);
+  } catch {
+    // Impression history is optional and must never block browsing.
   }
 }
 

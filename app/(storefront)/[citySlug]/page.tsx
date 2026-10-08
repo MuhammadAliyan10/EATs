@@ -6,6 +6,8 @@ import type { CityDealSummary } from "@/lib/storefront/city-deals-types";
 import type { CityMenuSmartFilters } from "@/lib/storefront/city-menu-types";
 import { getMarketplaceHomeContent } from "@/lib/storefront/marketplace-content";
 import { replaceMarketplaceDeals } from "@/components/storefront/home/MarketplaceHomeContent";
+import { getCustomerSession } from "@/lib/auth/customer-session";
+import { getPersonalizedHomeFeed } from "@/lib/storefront/personalized-home-feed";
 
 export async function generateMetadata({ params }: { params: Promise<{ citySlug: string }> }): Promise<Metadata> {
   const { citySlug } = await params;
@@ -22,6 +24,7 @@ export async function generateMetadata({ params }: { params: Promise<{ citySlug:
 }
 
 const EMPTY_HOME: CityHomeData = { categories: [], popular: [], featured: [], restaurants: [] };
+const EMPTY_FEED = { epoch: "cold-start", sections: [], dealIds: [], dealTitle: "Deals worth checking" };
 const defaultSmartFilters: CityMenuSmartFilters = {
   product: { spicy: false, sweet: false, vegetarian: false, drinks: false, featured: false, popular: false, isNew: false },
   fulfillment: { delivery: false, pickup: false, dineIn: false },
@@ -31,6 +34,14 @@ const defaultSmartFilters: CityMenuSmartFilters = {
 
 export default async function CityPortalPage({ params }: { params: Promise<{ citySlug: string }> }) {
   const { citySlug } = await params;
+  const customerPromise = getCustomerSession();
+  const feedPromise = customerPromise.then((customer) => getPersonalizedHomeFeed({
+    citySlug,
+    customer: customer ? { customerAccountId: customer.id } : null,
+  })).catch((error) => {
+    console.error("[storefront] Personalized home feed could not be loaded", error);
+    return EMPTY_FEED;
+  });
   const [discoveryResult, dealsResult, marketplaceResult] = await Promise.allSettled([
     getCityHomeData(citySlug, null),
     getCityDealsPage({ citySlug, search: "", types: [], smartFilters: defaultSmartFilters, cursor: null, limit: 6 }),
@@ -60,6 +71,7 @@ export default async function CityPortalPage({ params }: { params: Promise<{ cit
   const marketplace = replaceMarketplaceDeals(cmsPayload.sections, cmsDealById);
   return <CityHomeDiscovery
     data={data}
+    feedPromise={feedPromise}
     citySlug={citySlug}
     deals={deals}
     marketplace={marketplace}

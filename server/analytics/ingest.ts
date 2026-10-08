@@ -4,8 +4,9 @@ import { createHmac } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/database/db";
-import { analyticsDailyAggregates, analyticsDailyIdentities, analyticsEvents, analyticsVisitors, cities, marketplaceContent, menuItems, restaurants } from "@/database/schema";
+import { analyticsDailyAggregates, analyticsDailyIdentities, cities, marketplaceContent, menuItems, restaurants } from "@/database/schema";
 import { analyticsClientEventSchema, normalizeSearchQuery, type AnalyticsClientEvent } from "@/lib/analytics/events";
+import { discoveryTagsFromSearch } from "@/lib/discovery/taxonomy";
 
 const MAX_BATCH_EVENTS = 20;
 const RAW_QUERY_RETENTION_DAYS = 30;
@@ -32,8 +33,7 @@ function metadataFor(event: AnalyticsClientEvent): Record<string, string | numbe
   const utm = Object.fromEntries([["utmSource", event.utmSource], ["utmMedium", event.utmMedium], ["utmCampaign", event.utmCampaign]].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   switch (event.type) {
     case "search_performed": {
-      const query = normalizeSearchQuery(event.query);
-      return query ? { ...utm, query, resultCount: event.resultCount } : utm;
+      return { ...utm, resultCount: event.resultCount };
     }
     case "checkout_started": return event.orderType ? { ...utm, orderType: event.orderType } : utm;
     case "social_clicked": return { ...utm, network: event.network };
@@ -53,6 +53,12 @@ export async function ingestAnalyticsBatch(input: unknown, userAgent: string) {
   const parsedBatch = z.object({ events: z.array(analyticsClientEventSchema).min(1).max(MAX_BATCH_EVENTS) }).safeParse(input);
   if (!parsedBatch.success) return { accepted: 0, rejected: "invalid_batch" as const };
   const events = parsedBatch.data.events;
+  // A client flush represents one browser visitor and one browsing session.
+  // Reject mixed identities so a single public request cannot multiply durable
+  // daily identity rows by supplying a different UUID on every event.
+  if (new Set(events.map((event) => event.visitorId)).size !== 1 || new Set(events.map((event) => event.sessionId)).size !== 1) {
+    return { accepted: 0, rejected: "mixed_batch_identity" as const };
+  }
   const deviceClass = getDeviceClass(userAgent);
   if (deviceClass === "other" && /bot|crawler|spider|headless/i.test(userAgent)) return { accepted: 0, rejected: "automated_client" as const };
 
@@ -70,7 +76,10 @@ export async function ingestAnalyticsBatch(input: unknown, userAgent: string) {
   const restaurantCity = new Map(validRestaurants.map((row) => [row.id, row.citySlug]));
   const itemRestaurant = new Map(validItems.map((row) => [row.id, row.restaurantId]));
   const campaignsById = new Map(validCampaigns.map((row) => [row.id, row.citySlug]));
+  const seenEventIds = new Set<string>();
   const validEvents = events.filter((event) => {
+    if (seenEventIds.has(event.eventId)) return false;
+    seenEventIds.add(event.eventId);
     if (!citySet.has(event.citySlug)) return false;
     if ("restaurantId" in event && event.restaurantId && restaurantCity.get(event.restaurantId) !== event.citySlug) return false;
     if ("itemId" in event && itemRestaurant.get(event.itemId) !== event.restaurantId) return false;
@@ -80,70 +89,57 @@ export async function ingestAnalyticsBatch(input: unknown, userAgent: string) {
   if (!validEvents.length) return { accepted: 0, rejected: "unavailable_context" as const };
 
   const occurredAt = new Date();
-  const rows = validEvents.map((event) => {
-    const metadata = metadataFor(event);
-    return {
-      eventId: event.eventId,
-      type: event.type,
-      occurredAt,
-      visitorHash: hashAnalyticsIdentity(event.visitorId),
-      sessionHash: hashAnalyticsIdentity(event.sessionId),
-      citySlug: event.citySlug,
-      restaurantId: "restaurantId" in event ? event.restaurantId ?? null : null,
-      itemId: "itemId" in event ? event.itemId : null,
-      campaignId: event.campaignId ?? null,
-      source: event.source,
-      deviceClass,
-      metadata,
-      isDevelopment: false,
-    };
-  });
-
   await db.transaction(async (tx) => {
-    const inserted = await tx.insert(analyticsEvents).values(rows).onConflictDoNothing().returning();
-    if (!inserted.length) return;
     const aggregateGroups = new Map<string, typeof analyticsDailyAggregates.$inferInsert>();
-    for (const row of inserted) {
-      const searchTerm = row.type === "search_performed" && typeof row.metadata.query === "string" ? row.metadata.query : "";
-      const key = [dayInKarachi(row.occurredAt), row.citySlug, row.restaurantId ?? "", row.itemId ?? "", row.campaignId ?? "", searchTerm, row.type, row.source, row.deviceClass].join("|");
+    const identityGroups = new Map<string, typeof analyticsDailyIdentities.$inferInsert>();
+    const day = dayInKarachi(occurredAt);
+    for (const event of validEvents) {
+      const metadata = metadataFor(event);
+      const restaurantId = "restaurantId" in event ? event.restaurantId ?? "" : "";
+      const itemId = "itemId" in event ? event.itemId : "";
+      const campaignId = event.campaignId ?? "";
+      const normalizedQuery = event.type === "search_performed" ? normalizeSearchQuery(event.query) : null;
+      const searchTerm = normalizedQuery
+        ? discoveryTagsFromSearch(normalizedQuery).sort().reduce((value, tag) => {
+            const next = value ? `${value},${tag}` : tag;
+            return next.length <= 80 ? next : value;
+          }, "")
+        : "";
+      const key = [day, event.citySlug, restaurantId, itemId, campaignId, searchTerm, event.type, event.source, deviceClass].join("|");
       const existing = aggregateGroups.get(key);
-      const engagedSeconds = row.type === "engagement_summary" && typeof row.metadata.engagedSeconds === "number" ? row.metadata.engagedSeconds : 0;
-      const zeroResultCount = row.type === "search_performed" && row.metadata.resultCount === 0 ? 1 : 0;
+      const engagedSeconds = event.type === "engagement_summary" && typeof metadata.engagedSeconds === "number" ? metadata.engagedSeconds : 0;
+      const zeroResultCount = event.type === "search_performed" && metadata.resultCount === 0 ? 1 : 0;
       if (existing) {
         existing.eventCount = (existing.eventCount ?? 0) + 1;
         existing.zeroResultCount = (existing.zeroResultCount ?? 0) + zeroResultCount;
         existing.engagedSeconds = (existing.engagedSeconds ?? 0) + engagedSeconds;
       } else {
-        aggregateGroups.set(key, { day: dayInKarachi(row.occurredAt), citySlug: row.citySlug, restaurantId: row.restaurantId ?? "", itemId: row.itemId ?? "", campaignId: row.campaignId ?? "", searchTerm, type: row.type, source: row.source, deviceClass: row.deviceClass, eventCount: 1, zeroResultCount, engagedSeconds });
+        aggregateGroups.set(key, { day, citySlug: event.citySlug, restaurantId, itemId, campaignId, searchTerm, type: event.type, source: event.source, deviceClass, eventCount: 1, zeroResultCount, engagedSeconds });
       }
-    }
-    await tx.insert(analyticsDailyAggregates).values([...aggregateGroups.values()]).onConflictDoUpdate({
-      target: [analyticsDailyAggregates.day, analyticsDailyAggregates.citySlug, analyticsDailyAggregates.restaurantId, analyticsDailyAggregates.itemId, analyticsDailyAggregates.campaignId, analyticsDailyAggregates.searchTerm, analyticsDailyAggregates.type, analyticsDailyAggregates.source, analyticsDailyAggregates.deviceClass],
-      set: {
-        eventCount: sql`${analyticsDailyAggregates.eventCount} + excluded.event_count`,
-        zeroResultCount: sql`${analyticsDailyAggregates.zeroResultCount} + excluded.zero_result_count`,
-        engagedSeconds: sql`${analyticsDailyAggregates.engagedSeconds} + excluded.engaged_seconds`,
-      },
-    });
-    const day = dayInKarachi(occurredAt);
-    const identities = inserted.flatMap((row) => {
+
+      const visitorHash = hashAnalyticsIdentity(event.visitorId);
+      const sessionHash = hashAnalyticsIdentity(event.sessionId);
       const scopes = [
         { citySlug: "", restaurantId: "" },
-        { citySlug: row.citySlug, restaurantId: "" },
-        ...(row.restaurantId ? [{ citySlug: row.citySlug, restaurantId: row.restaurantId }] : []),
+        { citySlug: event.citySlug, restaurantId: "" },
+        ...(restaurantId ? [{ citySlug: event.citySlug, restaurantId }] : []),
       ];
-      return scopes.flatMap((scope) => [
-        ...(row.visitorHash ? [{ day, ...scope, identityType: "visitor", source: row.source, identityHash: row.visitorHash }] : []),
-        ...(row.sessionHash ? [{ day, ...scope, identityType: "session", source: row.source, identityHash: row.sessionHash }] : []),
-      ]);
-    });
-    if (identities.length) await tx.insert(analyticsDailyIdentities).values(identities).onConflictDoNothing();
-    const visitorRows = [...new Map(inserted.filter((row) => row.visitorHash).map((row) => [row.visitorHash!, { visitorHash: row.visitorHash!, firstSeenAt: row.occurredAt, lastSeenAt: row.occurredAt }])).values()];
-    if (visitorRows.length) await tx.insert(analyticsVisitors).values(visitorRows).onConflictDoUpdate({
-      target: analyticsVisitors.visitorHash,
-      set: { firstSeenAt: sql`least(${analyticsVisitors.firstSeenAt}, excluded.first_seen_at)`, lastSeenAt: sql`greatest(${analyticsVisitors.lastSeenAt}, excluded.last_seen_at)` },
-    });
-    await tx.update(analyticsEvents).set({ aggregatedAt: occurredAt }).where(inArray(analyticsEvents.eventId, inserted.map((row) => row.eventId)));
+      for (const scope of scopes) {
+        for (const [identityType, identityHash] of [["visitor", visitorHash], ["session", sessionHash]] as const) {
+          const identity = { day, ...scope, identityType, source: event.source, identityHash };
+          identityGroups.set([day, scope.citySlug, scope.restaurantId, identityType, event.source, identityHash].join("|"), identity);
+        }
+      }
+    }
+    if (aggregateGroups.size) await tx.insert(analyticsDailyAggregates).values([...aggregateGroups.values()]).onConflictDoUpdate({
+        target: [analyticsDailyAggregates.day, analyticsDailyAggregates.citySlug, analyticsDailyAggregates.restaurantId, analyticsDailyAggregates.itemId, analyticsDailyAggregates.campaignId, analyticsDailyAggregates.searchTerm, analyticsDailyAggregates.type, analyticsDailyAggregates.source, analyticsDailyAggregates.deviceClass],
+        set: {
+          eventCount: sql`${analyticsDailyAggregates.eventCount} + excluded.event_count`,
+          zeroResultCount: sql`${analyticsDailyAggregates.zeroResultCount} + excluded.zero_result_count`,
+          engagedSeconds: sql`${analyticsDailyAggregates.engagedSeconds} + excluded.engaged_seconds`,
+        },
+      });
+    if (identityGroups.size) await tx.insert(analyticsDailyIdentities).values([...identityGroups.values()]).onConflictDoNothing();
   });
   return { accepted: validEvents.length, rejected: validEvents.length === events.length ? null : "invalid_context" as const };
 }

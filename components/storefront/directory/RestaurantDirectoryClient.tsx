@@ -16,6 +16,7 @@ import { useAnalyticsImpression } from "@/components/storefront/analytics/useAna
 import { CustomerFavoriteButton } from "@/components/features/customer-auth/customer-favorite-button";
 import { recordAnonymousEntityView } from "@/lib/customer/anonymous-profile";
 import { trackSearchPerformed } from "@/lib/analytics/client";
+import { recordAnonymousSearchQuery } from "@/lib/customer/anonymous-profile";
 
 type Filters = { openNow: boolean; nearMe: boolean; delivery: boolean; pickup: boolean; dineIn: boolean };
 type Sort = RestaurantDiscoveryInput["sort"];
@@ -134,6 +135,7 @@ export function RestaurantDirectoryClient({ citySlug, cityName, initialData, ini
     if (loading || normalized.length < 2 || lastSearchTracked.current === normalized) return;
     lastSearchTracked.current = normalized;
     trackSearchPerformed(citySlug, normalized, data.restaurants.length);
+    recordAnonymousSearchQuery(normalized, citySlug);
   }, [citySlug, data.restaurants.length, loading, search]);
 
   useEffect(() => {

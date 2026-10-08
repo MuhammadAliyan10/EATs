@@ -29,9 +29,9 @@ export function RestaurantReviewForm({ orderId, restaurantId, restaurantName }: 
   }
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button type="button" variant="outline" size="sm">Review restaurant</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" variant="outline" size="sm">Rate dine-in experience</Button></DialogTrigger>
     <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-xl">
-      <DialogHeader><DialogTitle>Review {restaurantName}</DialogTitle></DialogHeader>
+      <DialogHeader><DialogTitle>Rate your dine-in at {restaurantName}</DialogTitle></DialogHeader>
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium">Your rating</legend>
         <div className="flex gap-1" role="group" aria-label="Choose a rating from one to five stars">

@@ -5,12 +5,14 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/database/db";
-import { activityLog, billingAuditLog, billingInvoices, billingPayments, billingPlans, billingSubscriptionStatusEnum, cities, platformAdmins, restaurantSubscriptions, restaurants } from "@/database/schema";
+import { activityLog, billingAuditLog, billingInvoices, billingPayments, billingPlans, billingSubscriptionStatusEnum, cities, legalAcceptances, platformAdmins, restaurantSubscriptions, restaurants } from "@/database/schema";
 import { getSession } from "@/lib/auth/session";
 import { consumeAdminAttempt } from "@/lib/auth/rate-limit";
 import { calculateBillingBalance, calculateCollectionRate, calculateInvoiceTotal, calculateMrr, displayInvoiceStatus, validateBillingPaymentDate } from "@/lib/super-admin/billing";
 import { signedSubscriptionPayment, subscriptionPaymentDateFilter } from "@/lib/super-admin/metrics";
 import { resolveFinancePeriod, safeFinanceInteger } from "@/lib/super-admin/finance";
+import { getPublishedAcceptanceKeys, legalDocumentHash } from "@/lib/legal/acceptance";
+import { legalDocumentByKey } from "@/lib/legal/documents";
 
 const BILLING_PATH = "/super-admin/finance/billing";
 function revalidateSubscriptionRevenueSurfaces() {
@@ -228,6 +230,19 @@ export async function updateRestaurantSubscription(input: { restaurantId: string
   if (!restaurant) throw new Error("Restaurant not found.");
   await db.transaction(async (tx) => {
     const [before] = await tx.select().from(restaurantSubscriptions).where(eq(restaurantSubscriptions.restaurantId, parsed.restaurantId)).limit(1);
+    const enteringCommercialService = (parsed.status === "active" || parsed.status === "trial") && before?.status !== "active" && before?.status !== "trial";
+    const partnerTerms = legalDocumentByKey["restaurant-terms"];
+    if (enteringCommercialService && partnerTerms && getPublishedAcceptanceKeys("restaurant_admin").includes("restaurant-terms")) {
+      const [acceptance] = await tx.select({ id: legalAcceptances.id }).from(legalAcceptances).where(and(
+        eq(legalAcceptances.restaurantId, parsed.restaurantId),
+        eq(legalAcceptances.documentKey, "restaurant-terms"),
+        eq(legalAcceptances.documentVersion, partnerTerms.version),
+        eq(legalAcceptances.contentHash, legalDocumentHash(partnerTerms)),
+        eq(legalAcceptances.context, "restaurant_admin"),
+        eq(legalAcceptances.action, "accepted"),
+      )).limit(1);
+      if (!acceptance) throw new Error("The restaurant administrator must accept the current Restaurant Partner Terms before subscription activation.");
+    }
     const values = { planSlug: parsed.planSlug, status: parsed.status, monthlyPriceOverride: parsed.monthlyPriceOverride ?? null, setupFeeOverride: parsed.setupFeeOverride ?? null, trialStartsAt: trialStart, trialEndsAt: trialEnd, startedAt: asDate(parsed.startedAt), nextBillingAt: asDate(parsed.nextBillingAt), firstMonthFree: parsed.firstMonthFree, foundingPrice: parsed.foundingPrice, updatedAt: now };
     await tx.insert(restaurantSubscriptions).values({ restaurantId: parsed.restaurantId, ...values }).onConflictDoUpdate({ target: restaurantSubscriptions.restaurantId, set: values });
     await tx.insert(activityLog).values({ action: "platform.billing.subscription_updated", targetType: "restaurant_subscription", targetId: parsed.restaurantId, metadata: { actorPlatformAdminId: actor.id, before: before ?? null, after: values } });

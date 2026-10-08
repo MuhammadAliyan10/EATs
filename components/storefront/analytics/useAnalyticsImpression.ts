@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
+import { recordAnonymousItemImpression } from "@/lib/customer/anonymous-profile";
 
 type Impression =
   | { type: "restaurant_impression"; citySlug: string; restaurantId: string }
@@ -20,7 +21,9 @@ export function useAnalyticsImpression<T extends HTMLElement>(event: Impression)
     const observer = new IntersectionObserver((entries) => {
       if (recorded || !entries.some((entry) => entry.isIntersecting && entry.intersectionRatio >= 0.35)) return;
       recorded = true;
-      trackAnalyticsEvent(eventRef.current);
+      const current = eventRef.current;
+      trackAnalyticsEvent(current);
+      if (current.type === "item_impression") recordAnonymousItemImpression(current.itemId, current.citySlug);
       observer.disconnect();
     }, { threshold: [0.35] });
     observer.observe(element);

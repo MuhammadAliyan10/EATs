@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getImageProps } from "next/image";
 import { ArrowRight, ImageOff } from "lucide-react";
 import { StorefrontProductCard } from "@/components/storefront/StorefrontProductCard";
-import { HomeRestaurantCard } from "@/components/storefront/home/HomeDiscoveryRails";
+import { HomeRestaurantCard } from "@/components/storefront/home/HomeRestaurantCard";
 import { HomeDealsRail } from "@/components/storefront/home/HomeDealsRail";
 import type { MarketplaceHomeEntity, MarketplaceHomeSection } from "@/lib/storefront/marketplace-content";
 import { CampaignAnalyticsBoundary } from "@/components/storefront/analytics/CampaignAnalyticsBoundary";

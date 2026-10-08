@@ -1,16 +1,33 @@
 "use server";
 
-import { and, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { revalidatePath, updateTag } from "next/cache";
 import { z } from "zod";
 import { db } from "@/database/db";
-import { menuItems, orderItems, orders, restaurantReviews, restaurants, reviews } from "@/database/schema";
+import { menuItems, orderItems, orders, restaurantReviews, restaurantTableSessions, restaurants, reviews, users } from "@/database/schema";
 import { getCustomerSession } from "@/lib/auth/customer-session";
 import { normalizePakistaniPhone } from "@/lib/phone";
-import { consumePublicAttempt } from "@/lib/auth/rate-limit";
+import { consumeReviewAttempt } from "@/lib/auth/rate-limit";
 
-const itemReviewSchema = z.object({ orderItemId: z.string().uuid(), rating: z.number().int().min(1).max(5), comment: z.string().trim().min(5).max(2000) }).strict();
+const itemReviewSchema = z.object({ orderItemId: z.string().uuid(), rating: z.number().int().min(1).max(5), comment: z.string().trim().max(2000).optional().transform((value) => value || undefined) }).strict();
 const restaurantReviewSchema = z.object({ orderId: z.string().trim().min(1).max(12), restaurantId: z.string().uuid(), rating: z.number().int().min(1).max(5), comment: z.string().trim().max(2000).optional() }).strict();
+
+const completedOrderForItem = sql`(
+  ${orders.status} = 'delivered'
+  AND (${orders.orderType} <> 'dine_in' OR EXISTS (
+    SELECT 1 FROM ${restaurantTableSessions} completed_session
+    WHERE completed_session.id = ${orders.tableSessionId} AND completed_session.is_open = false
+  ))
+)`;
+
+function notRestaurantStaff(phone: string) {
+  return sql`NOT EXISTS (
+    SELECT 1 FROM ${users} restaurant_staff
+    WHERE restaurant_staff.restaurant_id = ${orders.restaurantId}
+      AND restaurant_staff.role <> 'customer'
+      AND regexp_replace(restaurant_staff.phone, '[^0-9]', '', 'g') = ${phone}
+  )`;
+}
 
 async function authenticatedReviewAccount() {
   const session = await getCustomerSession();
@@ -23,12 +40,25 @@ export async function getEligibleItemReviewOrders(rawMenuItemId: unknown) {
   const parsed = z.string().uuid().safeParse(rawMenuItemId);
   if (!parsed.success) return { success: false as const, reason: "invalid_item" as const, error: "This menu item is unavailable for review.", orders: [] };
   if (!customer) return { success: false as const, reason: "unauthenticated" as const, error: "Sign in to review an item you ordered.", orders: [] };
-  const rows = await db.select({ orderItemId: orderItems.id, orderId: orders.id, restaurantName: restaurants.name, createdAt: orders.createdAt })
+  const [rows, personalReviews] = await Promise.all([
+    db.select({ orderItemId: orderItems.id, orderId: orders.id, restaurantName: restaurants.name, createdAt: orders.createdAt })
     .from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))
     .innerJoin(restaurants, eq(restaurants.id, orders.restaurantId))
-    .where(and(eq(orderItems.menuItemId, parsed.data), or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)), or(eq(orders.status, "delivered"), and(eq(orders.orderType, "dine_in"), eq(orderItems.status, "served"))), ne(orders.status, "cancelled"), ne(orders.status, "rejected"), isNull(sql`(select ${reviews.id} from ${reviews} where ${reviews.orderItemId} = ${orderItems.id} limit 1)`)))
-    .orderBy(desc(orders.createdAt)).limit(20);
-  return { success: true as const, orders: rows };
+    .where(and(
+      eq(orderItems.menuItemId, parsed.data),
+      or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)),
+      completedOrderForItem,
+      notRestaurantStaff(customer.normalizedPhone),
+      or(
+        isNull(sql`(select ${reviews.id} from ${reviews} where ${reviews.orderItemId} = ${orderItems.id} limit 1)`),
+        sql`EXISTS (SELECT 1 FROM ${reviews} own_review WHERE own_review.menu_item_id = ${parsed.data} AND own_review.customer_account_id = ${customer.id} AND own_review.verified_purchase = true)`,
+      ),
+    ))
+    .orderBy(desc(orders.createdAt)).limit(20),
+    db.select({ rating: reviews.rating, comment: reviews.comment }).from(reviews)
+      .where(and(eq(reviews.menuItemId, parsed.data), eq(reviews.customerAccountId, customer.id), eq(reviews.verifiedPurchase, true))).limit(1),
+  ]);
+  return { success: true as const, orders: rows, personalReview: personalReviews[0] ?? null };
 }
 
 export async function submitReview(menuItemId: unknown, rawData: unknown) {
@@ -38,19 +68,24 @@ export async function submitReview(menuItemId: unknown, rawData: unknown) {
   if (!customer) return { success: false, error: "Sign in to write a review." };
   if (!parsedId.success || !parsed.success) return { success: false, error: "Choose a completed order and check the review details." };
   try {
-    if (!(await consumePublicAttempt("review"))) return { success: false, error: "Too many review attempts. Please try again later." };
-    const [purchased] = await db.select({ orderItemId: orderItems.id, orderId: orders.id, restaurantId: menuItems.restaurantId, orderType: orders.orderType, orderStatus: orders.status, itemStatus: orderItems.status })
-      .from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId)).innerJoin(menuItems, eq(menuItems.id, orderItems.menuItemId))
-      .where(and(eq(orderItems.id, parsed.data.orderItemId), eq(orderItems.menuItemId, parsedId.data), or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)), or(eq(orders.status, "delivered"), and(eq(orders.orderType, "dine_in"), eq(orderItems.status, "served"))), ne(orders.status, "cancelled"), ne(orders.status, "rejected"))).limit(1);
-    if (!purchased) return { success: false, error: "Reviews are available after this order is completed." };
-    const [prior] = await db.select({ id: reviews.id }).from(reviews).where(and(eq(reviews.customerAccountId, customer.id), eq(reviews.menuItemId, parsedId.data), eq(reviews.verifiedPurchase, true))).limit(1);
-    if (prior) return { success: false, error: "You have already reviewed this item." };
-    await db.insert(reviews).values({ menuItemId: parsedId.data, customerName: customer.fullName, customerAccountId: customer.id, orderItemId: purchased.orderItemId, verifiedPurchase: true, rating: parsed.data.rating, comment: parsed.data.comment });
+    if (!(await consumeReviewAttempt(customer.id))) return { success: false, error: "Too many review attempts. Please try again later." };
+    await db.transaction(async (tx) => {
+      const [item] = await tx.select({ id: menuItems.id }).from(menuItems).where(eq(menuItems.id, parsedId.data)).for("update");
+      if (!item) throw new Error("REVIEW_NOT_ELIGIBLE");
+      const [purchased] = await tx.select({ orderItemId: orderItems.id, restaurantId: menuItems.restaurantId })
+        .from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId)).innerJoin(menuItems, eq(menuItems.id, orderItems.menuItemId))
+        .where(and(eq(orderItems.id, parsed.data.orderItemId), eq(orderItems.menuItemId, parsedId.data), or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)), completedOrderForItem, notRestaurantStaff(customer.normalizedPhone))).limit(1);
+      if (!purchased) throw new Error("REVIEW_NOT_ELIGIBLE");
+      const [prior] = await tx.select({ id: reviews.id }).from(reviews).where(and(eq(reviews.customerAccountId, customer.id), eq(reviews.menuItemId, parsedId.data), eq(reviews.verifiedPurchase, true))).limit(1);
+      const values = { customerName: customer.fullName, orderItemId: purchased.orderItemId, verifiedPurchase: true, rating: parsed.data.rating, comment: parsed.data.comment ?? null };
+      if (prior) await tx.update(reviews).set(values).where(eq(reviews.id, prior.id));
+      else await tx.insert(reviews).values({ ...values, menuItemId: parsedId.data, customerAccountId: customer.id });
+    });
     revalidatePath(`/product/${parsedId.data}`); revalidatePath("/account/reviews"); updateTag("restaurants");
     return { success: true };
   } catch {
     console.error("[customer-review] Verified item review submission failed.");
-    return { success: false, error: "Could not submit this review. It may already have been reviewed." };
+    return { success: false, error: "This completed order cannot be used for that review. Check that you have not already reviewed this item." };
   }
 }
 
@@ -60,20 +95,23 @@ export async function submitRestaurantReview(rawData: unknown) {
   if (!customer) return { success: false, error: "Sign in to write a review." };
   if (!parsed.success) return { success: false, error: "Check the review details and try again." };
   try {
-    if (!(await consumePublicAttempt("review"))) return { success: false, error: "Too many review attempts. Please try again later." };
-    const [order] = await db.select({ id: orders.id }).from(orders).where(and(
-      eq(orders.id, parsed.data.orderId), eq(orders.restaurantId, parsed.data.restaurantId),
-      or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)),
-      or(eq(orders.status, "delivered"), and(eq(orders.orderType, "dine_in"), sql`exists (select 1 from ${orderItems} served where served.order_id = ${orders.id} and served.status = 'served')`)),
-      ne(orders.status, "cancelled"), ne(orders.status, "rejected"),
-    )).limit(1);
-    if (!order) return { success: false, error: "Only completed orders can be reviewed." };
-    await db.insert(restaurantReviews).values({ restaurantId: parsed.data.restaurantId, customerAccountId: customer.id, orderId: order.id, rating: parsed.data.rating, comment: parsed.data.comment || null });
+    if (!(await consumeReviewAttempt(customer.id))) return { success: false, error: "Too many review attempts. Please try again later." };
+    await db.transaction(async (tx) => {
+      const [order] = await tx.select({ id: orders.id }).from(orders).where(and(
+        eq(orders.id, parsed.data.orderId), eq(orders.restaurantId, parsed.data.restaurantId), eq(orders.orderType, "dine_in"), eq(orders.status, "delivered"),
+        or(eq(orders.customerAccountId, customer.id), eq(sql<string>`regexp_replace(${orders.customerPhone}, '[^0-9]', '', 'g')`, customer.normalizedPhone)),
+        sql`EXISTS (SELECT 1 FROM ${restaurantTableSessions} completed_session WHERE completed_session.id = ${orders.tableSessionId} AND completed_session.is_open = false)`,
+        sql`NOT EXISTS (SELECT 1 FROM ${users} restaurant_staff WHERE restaurant_staff.restaurant_id = ${orders.restaurantId} AND restaurant_staff.role <> 'customer' AND regexp_replace(restaurant_staff.phone, '[^0-9]', '', 'g') = ${customer.normalizedPhone})`,
+      )).for("update").limit(1);
+      if (!order) throw new Error("REVIEW_NOT_ELIGIBLE");
+      await tx.insert(restaurantReviews).values({ restaurantId: parsed.data.restaurantId, customerAccountId: customer.id, orderId: order.id, rating: parsed.data.rating, comment: parsed.data.comment || null })
+        .onConflictDoUpdate({ target: [restaurantReviews.customerAccountId, restaurantReviews.restaurantId], set: { orderId: order.id, rating: parsed.data.rating, comment: parsed.data.comment || null, updatedAt: new Date() } });
+    });
     revalidatePath("/account/reviews");
     updateTag("restaurants");
     return { success: true };
   } catch {
     console.error("[customer-review] Verified restaurant review submission failed.");
-    return { success: false, error: "This order may already have a restaurant review." };
+    return { success: false, error: "Restaurant experience reviews are available after a completed dine-in session." };
   }
 }

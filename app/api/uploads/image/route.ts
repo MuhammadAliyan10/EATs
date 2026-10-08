@@ -23,6 +23,38 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 const STAFF_UPLOAD_ROLES = ["admin", "manager", "kitchen", "waiter", "rider"] as const;
 type UploadPurpose = "menu" | "deal" | "restaurant" | "profile" | "super-admin-restaurant" | "marketplace";
 
+class ImageTooLargeError extends Error {}
+
+async function readImageBody(request: Request, maxBytes: number): Promise<Uint8Array> {
+  if (!request.body) return new Uint8Array();
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new ImageTooLargeError();
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const image = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    image.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return image;
+}
+
 function jsonError(error: string, status: number, headers?: HeadersInit) {
   return NextResponse.json({ error }, { status, headers });
 }
@@ -97,7 +129,7 @@ export async function POST(request: Request) {
       return jsonError(`Image must be ${maxBytes / ONE_MIB} MB or smaller after compression.`, 413);
     }
 
-    const image = new Uint8Array(await request.arrayBuffer());
+    const image = await readImageBody(request, maxBytes);
     if (!image.byteLength) return jsonError("Choose an image to upload.", 400);
     if (image.byteLength > maxBytes) {
       return jsonError(`Image must be ${maxBytes / ONE_MIB} MB or smaller after compression.`, 413);
@@ -114,10 +146,14 @@ export async function POST(request: Request) {
       Body: image,
       ContentType: contentType,
       ContentLength: image.byteLength,
+      CacheControl: "public, max-age=31536000, immutable",
     }));
 
     return NextResponse.json({ publicUrl: `${publicUrlBase}/${key}` });
   } catch (error) {
+    if (error instanceof ImageTooLargeError) {
+      return jsonError("Image is larger than the allowed upload size.", 413);
+    }
     if (error instanceof RateLimitUnavailableError) {
       return jsonError("Image uploads are temporarily unavailable. Please try again shortly.", 503, {
         "Retry-After": "30",

@@ -22,6 +22,7 @@ import {
   restaurantTables,
   restaurantTableSessions,
   tenantSettings,
+  whatsappMarketingPreferences,
 } from "@/database/schema";
 import { calculateDistanceKm } from "@/lib/utils/delivery-math";
 import { normalizePakistaniPhone } from "@/lib/phone";
@@ -38,6 +39,7 @@ import { publicCheckoutRequestSchema, type PublicCheckoutRequest } from "@/lib/v
 import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 import type { DealSelection } from "@/lib/store/cart-store";
 import { recordAuthoritativeOrderAnalytics } from "@/server/analytics/order-completed";
+import { getPublishedAcceptanceKeys, recordPublishedLegalAcceptances } from "@/lib/legal/acceptance";
 
 type CheckoutErrorCode =
   | "INVALID_REQUEST"
@@ -209,6 +211,8 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
     const parsed = publicCheckoutRequestSchema.safeParse(rawInput);
     if (!parsed.success) return fail("INVALID_REQUEST", "Check your order details and try again.");
     const request = parsed.data;
+    const checkoutLegalKeys = getPublishedAcceptanceKeys("checkout");
+    if (checkoutLegalKeys.length && !request.legalAccepted) return fail("INVALID_REQUEST", "Review and accept the current order terms before placing your order.");
     if (!(await consumePublicAttempt("checkout"))) {
       return fail("RATE_LIMITED", "Too many order attempts. Please wait a little and try again.");
     }
@@ -764,6 +768,15 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
         idempotencyKey: tenantIdempotencyKey,
         createdAt,
       });
+      if (customer.marketingOptIn) {
+        const consentAt = new Date();
+        await tx.insert(whatsappMarketingPreferences).values({ restaurantId: verifiedRestaurantId, phone: normalizedPhone, optedIn: true, optedInAt: consentAt, optedOutAt: null, updatedAt: consentAt })
+          .onConflictDoUpdate({ target: [whatsappMarketingPreferences.restaurantId, whatsappMarketingPreferences.phone], set: { optedIn: true, optedInAt: consentAt, optedOutAt: null, updatedAt: consentAt } });
+      }
+      if (request.legalAccepted && checkoutLegalKeys.length) {
+        await recordPublishedLegalAcceptances(tx, { keys: checkoutLegalKeys.filter((key) => key !== "privacy"), context: "checkout", action: "accepted", subjectId: `order:${orderId}`, orderId, customerAccountId });
+        await recordPublishedLegalAcceptances(tx, { keys: checkoutLegalKeys.filter((key) => key === "privacy"), context: "checkout", action: "acknowledged", subjectId: `order:${orderId}`, orderId, customerAccountId });
+      }
       await tx.insert(orderItems).values(orderLines.map((line) => ({ ...line, orderId })));
       await tx.insert(orderStatusHistory).values({ orderId, fromStatus: null, toStatus: "pending", source, changedBy: null });
     });

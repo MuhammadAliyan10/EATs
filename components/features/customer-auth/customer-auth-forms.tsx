@@ -13,6 +13,8 @@ import { customerLoginSchema, customerPhoneSchema, customerSignupSchema, custome
 import { completeCustomerSignup, loginCustomer, resetCustomerPassword, startCustomerPasswordReset, startCustomerSignup, verifyCustomerSignup } from "@/server/actions/customer-auth";
 import { mergeAnonymousDiscovery } from "@/server/actions/customer-discovery";
 import { clearAnonymousTransferState, readAnonymousDiscoveryProfile } from "@/lib/customer/anonymous-profile";
+import { areLegalDocumentsEffective } from "@/lib/legal/documents";
+import Link from "next/link";
 
 async function mergeAnonymousStateAfterAuth() {
   try {
@@ -137,6 +139,8 @@ export function CustomerSignupForm() {
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [legalAccepted, setLegalAccepted] = useState(false);
+  const signupTermsAreEffective = areLegalDocumentsEffective(["consumer-terms", "privacy"]);
   const form = useForm<CustomerSignupInput>({ resolver: zodResolver(customerSignupSchema), mode: "onTouched", defaultValues: { fullName: "", phone: "" } });
   const passwordForm = useForm<CustomerSignupPasswordInput>({ resolver: zodResolver(customerSignupPasswordFormSchema), mode: "onTouched", defaultValues: { password: "", confirmPassword: "" } });
   const password = useWatch({ control: passwordForm.control, name: "password" });
@@ -162,7 +166,7 @@ export function CustomerSignupForm() {
 
   async function createAccount(values: CustomerSignupPasswordInput) {
     setServerError(null);
-    const result = await completeCustomerSignup({ password: values.password });
+    const result = await completeCustomerSignup({ password: values.password, legalAccepted });
     if (!result.success) { setServerError(result.error ?? "Couldn’t finish creating your account."); return; }
     await mergeAnonymousStateAfterAuth();
     router.replace("/account");
@@ -194,10 +198,11 @@ export function CustomerSignupForm() {
       <div className="rounded-md border border-emerald-600/20 bg-emerald-600/5 px-3 py-2 text-sm text-emerald-800">Mobile number verified: {form.getValues("phone")}</div>
       <PasswordField id="customer-signup-password" label="Create password" error={passwordForm.formState.errors.password?.message} value={password} onChange={(value) => passwordForm.setValue("password", value, { shouldDirty: true, shouldValidate: passwordForm.formState.isSubmitted })} autoComplete="new-password" minLength={10} />
       <PasswordField id="customer-signup-confirm-password" label="Retype password" error={passwordForm.formState.errors.confirmPassword?.message} value={confirmPassword} onChange={(value) => passwordForm.setValue("confirmPassword", value, { shouldDirty: true, shouldValidate: passwordForm.formState.isSubmitted })} autoComplete="new-password" minLength={10} />
+      {signupTermsAreEffective ? <label className="flex items-start gap-2 text-sm leading-5"><input type="checkbox" className="mt-1 size-4 accent-primary" checked={legalAccepted} onChange={(event) => setLegalAccepted(event.target.checked)} required /><span>I agree to the <Link href="/legal/terms" className="text-primary underline">Terms of Service</Link> and acknowledge the <Link href="/legal/privacy" className="text-primary underline">Privacy Policy</Link>.</span></label> : null}
     </> : null}
     {notice ? <p className="text-sm text-muted-foreground" role="status">{notice}</p> : null}
     {serverError ? <p role="alert" className="text-sm text-destructive">{serverError}</p> : null}
-    <Button type="submit" disabled={form.formState.isSubmitting || passwordForm.formState.isSubmitting} className="h-11 w-full bg-primary font-semibold text-[15px] text-primary-foreground hover:bg-primary/90">
+    <Button type="submit" disabled={form.formState.isSubmitting || passwordForm.formState.isSubmitting || (step === "password" && signupTermsAreEffective && !legalAccepted)} className="h-11 w-full bg-primary font-semibold text-[15px] text-primary-foreground hover:bg-primary/90">
       {form.formState.isSubmitting || passwordForm.formState.isSubmitting ? <><LoaderCircle className="mr-2 size-4 animate-spin" />{step === "details" ? "Sending code…" : step === "otp" ? "Verifying…" : "Creating account…"}</> : step === "details" ? "Send WhatsApp code" : step === "otp" ? "Verify number" : "Create account"}
     </Button>
   </form>;

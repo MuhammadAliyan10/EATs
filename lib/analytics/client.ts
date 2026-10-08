@@ -18,7 +18,9 @@ const MAX_BATCH_SIZE = 20;
 const FLUSH_AFTER_MS = 8_000;
 const isDevelopmentBuild = process.env.NODE_ENV !== "production";
 const analyticsEnabled = !isDevelopmentBuild && process.env.NEXT_PUBLIC_ANALYTICS_ENABLED !== "false";
-const consentRequired = process.env.NEXT_PUBLIC_ANALYTICS_REQUIRE_CONSENT === "true";
+// Analytics is non-essential. Require an affirmative visitor choice by default;
+// the deployment may disable analytics entirely, but must not silently opt visitors in.
+const consentRequired = true;
 
 let queue: AnalyticsClientEvent[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -33,6 +35,7 @@ let engagementTimer: ReturnType<typeof setInterval> | null = null;
 let fallbackIdentity: { visitorId: string; sessionId: string; lastActivity: number; source: AnalyticsClientEvent["source"] } | null = null;
 let consentOverride: boolean | null = null;
 const seenImpressions = new Set<string>();
+const seenMarketplaceViews = new Set<string>();
 
 function customerCacheId(): string | undefined {
   const value = document.cookie.split(";").map((cookie) => cookie.trim())
@@ -112,7 +115,9 @@ function getIdentity() {
     localStorage.setItem(VISITOR_KEY, visitorId);
     localStorage.setItem(VISITOR_CREATED_KEY, String(Date.now()));
     sessionStorage.removeItem("eats.analytics.impressions.v1");
+    sessionStorage.removeItem("eats.analytics.marketplace-views.v1");
     seenImpressions.clear();
+    seenMarketplaceViews.clear();
   }
   const now = Date.now();
   const stored = sessionStorage.getItem(SESSION_KEY);
@@ -158,7 +163,7 @@ export function getAnalyticsContext() {
 }
 
 export function setCampaignAttribution(campaignId: string) {
-  if (typeof window === "undefined" || !/^[\da-f-]{36}$/i.test(campaignId)) return;
+  if (typeof window === "undefined" || !analyticsEnabled || !hasConsent() || !/^[\da-f-]{36}$/i.test(campaignId)) return;
   const identity = getIdentity();
   try {
     sessionStorage.setItem(CAMPAIGN_KEY, JSON.stringify({ campaignId, sessionId: identity.sessionId }));
@@ -168,6 +173,7 @@ export function setCampaignAttribution(campaignId: string) {
 }
 
 export function trackSearchPerformed(citySlug: string, query: string, resultCount: number) {
+  if (typeof window === "undefined" || !analyticsEnabled || !hasConsent()) return;
   getIdentity();
   if (sessionState) {
     sessionState.source = "search";
@@ -188,6 +194,16 @@ function scheduleFlush() {
 export function trackAnalyticsEvent(input: TrackInput) {
   if (typeof window === "undefined" || !analyticsEnabled || !hasConsent()) return;
   const identity = getIdentity();
+  if (input.type === "marketplace_view") {
+    const dedupeKey = `${identity.sessionId}:${input.citySlug}`;
+    if (seenMarketplaceViews.has(dedupeKey)) return;
+    try {
+      const persisted = JSON.parse(sessionStorage.getItem("eats.analytics.marketplace-views.v1") ?? "[]") as string[];
+      if (persisted.includes(dedupeKey)) return;
+      sessionStorage.setItem("eats.analytics.marketplace-views.v1", JSON.stringify([...persisted.slice(-199), dedupeKey]));
+    } catch { /* In-memory de-duplication remains available if sessionStorage is blocked. */ }
+    seenMarketplaceViews.add(dedupeKey);
+  }
   if (input.type.endsWith("impression")) {
     const dimensions = ["restaurantId" in input ? input.restaurantId : "", "itemId" in input ? input.itemId : "", "campaignId" in input ? input.campaignId : ""].join(":");
     const dedupeKey = `${identity.sessionId}:${input.type}:${input.citySlug}:${dimensions}`;

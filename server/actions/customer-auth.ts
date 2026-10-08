@@ -11,6 +11,7 @@ import { createCustomerSession, deleteCustomerSession, getCustomerSession } from
 import { consumeCustomerAuthAttempt } from "@/lib/auth/rate-limit";
 import { pakistaniPhoneForWhatsApp } from "@/lib/phone";
 import { customerLoginSchema, customerPasswordResetSchema, customerPhoneSchema, customerSignupPasswordSchema, customerSignupSchema, customerSignupVerificationSchema } from "@/lib/customer/validation";
+import { getPublishedAcceptanceKeys, recordPublishedLegalAcceptances } from "@/lib/legal/acceptance";
 
 const OTP_LIFETIME_MS = 5 * 60_000;
 const OTP_RESEND_MS = 60_000;
@@ -226,7 +227,7 @@ export async function verifyCustomerSignup(rawInput: unknown) {
 
 /** Complete signup only after OTP verification has created a short-lived HttpOnly proof cookie. */
 export async function completeCustomerSignup(rawPassword: unknown) {
-  const parsed = customerSignupPasswordSchema.safeParse(rawPassword);
+  const parsed = z.object({ password: customerSignupPasswordSchema.shape.password, legalAccepted: z.boolean().default(false) }).strict().safeParse(rawPassword);
   if (!parsed.success) return { success: false, error: "Choose a password with at least 10 characters." };
   try {
     const verification = await readSignupVerificationCookie();
@@ -234,6 +235,8 @@ export async function completeCustomerSignup(rawPassword: unknown) {
     if (!(await consumeCustomerAuthAttempt("signup", verification.phone, { account: 5, address: 20 }))) {
       return { success: false, error: "Too many attempts. Wait a few minutes and try again." };
     }
+    const signupLegalKeys = getPublishedAcceptanceKeys("customer_signup");
+    if (signupLegalKeys.length && !parsed.data.legalAccepted) return { success: false, error: "Review and accept the current Terms of Service before creating your account." };
     const passwordHash = await hashPassword(parsed.data.password);
     const created = await db.transaction(async (tx) => {
       const [existing] = await tx.select({ id: customerAccounts.id }).from(customerAccounts).where(eq(customerAccounts.phone, verification.phone)).limit(1);
@@ -244,6 +247,10 @@ export async function completeCustomerSignup(rawPassword: unknown) {
         passwordHash,
         phoneVerifiedAt: new Date(),
       }).returning({ id: customerAccounts.id, fullName: customerAccounts.fullName, phone: customerAccounts.phone, sessionVersion: customerAccounts.sessionVersion });
+      if (account && parsed.data.legalAccepted && signupLegalKeys.length) {
+        await recordPublishedLegalAcceptances(tx, { keys: signupLegalKeys.filter((key) => key === "consumer-terms"), context: "customer_signup", action: "accepted", subjectId: `customer:${account.id}`, customerAccountId: account.id });
+        await recordPublishedLegalAcceptances(tx, { keys: signupLegalKeys.filter((key) => key === "privacy"), context: "customer_signup", action: "acknowledged", subjectId: `customer:${account.id}`, customerAccountId: account.id });
+      }
       return account ?? null;
     });
     if (!created) {

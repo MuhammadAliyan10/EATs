@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MessageSquareText, Star, Send, ChevronLeft, ChevronRight } from "lucide-react";
-import { getRestaurantReviews, respondToReview, type RestaurantReview } from "@/server/actions/reviews";
+import { MessageSquareText, Star, Send, ChevronLeft, ChevronRight, Flag } from "lucide-react";
+import { getRestaurantReviews, reportReview, respondToReview, type RestaurantReview } from "@/server/actions/reviews";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +13,8 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { useTenant } from "@/components/providers/tenant-provider";
 import { adminQueryKeys } from "@/lib/admin-query-keys";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 
 export function ReviewInbox() {
   const [page, setPage] = useState(1);
@@ -63,6 +65,9 @@ export function ReviewInbox() {
 function ReviewCard({ review, onSaved }: { review: RestaurantReview; onSaved: () => Promise<void> }) {
   const [response, setResponse] = useState(review.adminResponse ?? "");
   const [pending, setPending] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportReason, setReportReason] = useState("irrelevant");
+  const [reportDetails, setReportDetails] = useState("");
   const submit = async () => {
     setPending(true);
     try {
@@ -74,6 +79,18 @@ function ReviewCard({ review, onSaved }: { review: RestaurantReview; onSaved: ()
       toast.error(error instanceof Error ? error.message : "Could not save response.");
     } finally { setPending(false); }
   };
+  const submitReport = async () => {
+    setPending(true);
+    try {
+      const result = await reportReview({ reviewId: review.id, reason: reportReason, details: reportDetails });
+      if (!result.success) { toast.error(result.error); return; }
+      toast.success("Review reported for moderation.");
+      setReportOpen(false);
+      setReportDetails("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not report this review.");
+    } finally { setPending(false); }
+  };
 
   return (
     <Card>
@@ -82,6 +99,10 @@ function ReviewCard({ review, onSaved }: { review: RestaurantReview; onSaved: ()
           <div>
             <CardTitle className="text-base">{review.menuItemName}</CardTitle>
             <p className="mt-1 text-sm text-muted-foreground">{review.customerName}{review.createdAt ? ` · ${format(new Date(review.createdAt), "MMM d, yyyy")}` : ""}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Badge variant="outline">{review.verifiedRating.toFixed(1)} ★ · {review.verifiedRatingCount} verified ratings</Badge>
+              {review.qualityWarning ? <Badge variant="destructive">Consistently low verified feedback</Badge> : null}
+            </div>
           </div>
           <div className="flex items-center gap-1" aria-label={`${review.rating} out of 5 stars`}>
             {Array.from({ length: 5 }, (_, index) => <Star key={index} className={`h-4 w-4 ${index < review.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"}`} />)}
@@ -90,12 +111,21 @@ function ReviewCard({ review, onSaved }: { review: RestaurantReview; onSaved: ()
       </CardHeader>
       <CardContent className="space-y-3">
         {review.comment && <p className="whitespace-pre-wrap text-sm">{review.comment}</p>}
+        <div><Button type="button" variant="ghost" size="sm" onClick={() => setReportOpen(true)}><Flag className="mr-2 h-4 w-4" />Report review</Button></div>
         <Textarea value={response} maxLength={2000} onChange={(event) => setResponse(event.target.value)} placeholder="Write a public response…" aria-label="Response to customer review" />
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-muted-foreground">{response.length}/2000 characters</span>
           <Button onClick={submit} disabled={pending || !response.trim()} size="sm"><Send className="mr-2 h-4 w-4" />{pending ? "Saving…" : review.adminResponse ? "Update response" : "Reply publicly"}</Button>
         </div>
       </CardContent>
+      <Dialog open={reportOpen} onOpenChange={setReportOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Report this review</DialogTitle><DialogDescription>Use this for privacy concerns, harassment, irrelevant content, or suspected fraud. Reports are reviewed by Eats staff; reporting does not hide a review.</DialogDescription></DialogHeader>
+          <div className="space-y-2"><Label htmlFor={`review-report-reason-${review.id}`}>Reason</Label><select id={`review-report-reason-${review.id}`} value={reportReason} onChange={(event) => setReportReason(event.target.value)} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"><option value="privacy">Privacy concern</option><option value="harassment">Harassment or abuse</option><option value="irrelevant">Not about the item or experience</option><option value="suspected_fraud">Suspected fraud</option><option value="other">Other concern</option></select></div>
+          <div className="space-y-2"><Label htmlFor={`review-report-details-${review.id}`}>Details (optional)</Label><Textarea id={`review-report-details-${review.id}`} value={reportDetails} maxLength={1000} onChange={(event) => setReportDetails(event.target.value)} placeholder="Add context for the moderation team." /></div>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setReportOpen(false)}>Cancel</Button><Button type="button" onClick={submitReport} disabled={pending}><Flag className="mr-2 h-4 w-4" />{pending ? "Sending…" : "Send report"}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

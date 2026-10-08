@@ -14,7 +14,6 @@ Date: 2026-10-03. Static discovery was rerun after removing four unreferenced le
 |---|---|---|
 | `POST /api/analytics/events` | Public abuse-prone | Analytics ingestion; streamed 24 KiB cap; 600 requests/15 min/address; bodyless success and empty denial/error statuses |
 | `POST /api/jobs/analytics-retention` | Internal QStash | Signature wrapper; retention job |
-| `POST /api/jobs/keep-alive` | Internal QStash | Signature wrapper; database ping |
 | `POST /api/jobs/process-outbox` | Internal QStash | Signature wrapper; bounded batch of 4; retries/dispatch |
 | `POST /api/jobs/process-whatsapp` | Internal QStash | Signature wrapper; WhatsApp message processor |
 | `POST /api/jobs/sweep-webhooks` | Internal QStash | Signature wrapper; retries up to 50 pending messages |

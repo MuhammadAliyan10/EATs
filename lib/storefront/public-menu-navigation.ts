@@ -7,6 +7,7 @@ import { db } from "@/database/db";
 import { itemVariants, reviews } from "@/database/schema";
 import type { ResolvedPublicRestaurantTenant } from "@/lib/storefront/resolve-public-restaurant-tenant";
 import type { StorefrontMenuNavigationCategory } from "@/lib/storefront/menu-navigation-types";
+import { isPubliclyVisibleReview } from "@/lib/reviews/visibility";
 
 function getCachedPublicMenuNavigation(restaurantId: string) {
   return unstable_cache(
@@ -75,6 +76,7 @@ function getCachedPublicMenuNavigation(restaurantId: string) {
               .where(and(
                 inArray(reviews.menuItemId, itemIds),
                 eq(reviews.verifiedPurchase, true),
+                await isPubliclyVisibleReview(reviews.id),
                 gte(reviews.rating, 1),
                 lte(reviews.rating, 5),
               ))
