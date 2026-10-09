@@ -3,7 +3,7 @@
 import Image from "next/image";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { ArrowRight, Check, Sparkles, Utensils } from "lucide-react";
+import { ArrowRight, Check, Dices, Utensils } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
@@ -191,7 +191,7 @@ function CantDecide({ feed }: { feed: PublicHomeFeed }) {
   }
 
   return <>
-    <Button type="button" variant="outline" className="min-h-10 gap-2 rounded-full" disabled={!allCandidates.length} onClick={() => { setPicks([]); setExcludedIds(new Set()); setOpen(true); }}><Sparkles className="size-4" aria-hidden="true" />Can’t decide?</Button>
+    <Button type="button" variant="outline" className="min-h-10 gap-2 rounded-full" disabled={!allCandidates.length} onClick={() => { setPicks([]); setExcludedIds(new Set()); setOpen(true); }}><Dices className="size-4" aria-hidden="true" />Can’t decide?</Button>
     <Drawer open={open} onOpenChange={setOpen} shouldScaleBackground={false}>
       <DrawerContent className="max-h-[88dvh] rounded-t-2xl">
         <DrawerHeader className="px-4 pb-2 text-left"><DrawerTitle className="text-lg font-bold">What should I eat?</DrawerTitle><DrawerDescription>Choose a craving and budget, or let Eats surprise you with relevant local picks.</DrawerDescription></DrawerHeader>
@@ -201,7 +201,7 @@ function CantDecide({ feed }: { feed: PublicHomeFeed }) {
             <div className="relative size-[76px] shrink-0 overflow-hidden rounded-lg bg-muted">
               {product.item.imageUrl ? <Image src={product.item.imageUrl} alt="" fill sizes="76px" className="object-cover" /> : <Utensils className="absolute inset-0 m-auto size-6 text-muted-foreground" aria-hidden="true" />}
             </div>
-            <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{product.item.name}</p><p className="truncate text-xs text-muted-foreground">{product.restaurant.restaurantName}</p>{product.reason ? <p className="mt-1 truncate text-xs text-muted-foreground">{product.reason}</p> : null}<p className="mt-1 text-xs text-muted-foreground">{product.item.rating !== null && product.item.reviewCount > 0 ? `${product.item.rating.toFixed(1)} ★ · ${product.item.reviewCount} verified ratings` : "No verified ratings yet"}</p><div className="mt-2 flex items-center justify-between gap-2"><span className="text-sm font-bold">{formatCurrency(product.item.displayPrice ?? product.item.basePrice)}</span><div className="flex items-center gap-1"><span className="relative inline-flex size-9"><CustomerFavoriteButton kind="item" id={product.item.id} label={product.item.name} /></span><Button type="button" size="sm" className="min-h-9" onClick={() => openProduct(product)}>View</Button></div></div></div>
+            <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{product.item.name}</p><p className="truncate text-xs text-muted-foreground">{product.restaurant.restaurantName}</p>{product.reason ? <p className="mt-1 truncate text-xs text-muted-foreground">{product.reason}</p> : null}<p className="mt-1 text-xs text-muted-foreground">{product.item.rating !== null && product.item.reviewCount > 0 ? `${product.item.rating.toFixed(1)} ★ · ${product.item.reviewCount} verified ratings` : "No verified ratings yet"}</p><div className="mt-2 flex items-center justify-between gap-2"><span className="text-sm font-bold">{formatCurrency(product.item.displayPrice ?? product.item.basePrice)}</span><div className="flex shrink-0 items-center gap-2"><CustomerFavoriteButton kind="item" id={product.item.id} label={product.item.name} inline /><Button type="button" size="sm" className="min-h-9" onClick={() => openProduct(product)}>View</Button></div></div></div>
           </article>)}
           {!selectDecisionPicks(allCandidates.map((product) => ({ id: product.item.id, restaurantId: product.restaurant.restaurantId, price: product.item.displayPrice ?? product.item.basePrice, features: product.features, available: product.canOrder && product.item.isAvailable && product.item.displayPrice !== null })), { excludedIds: new Set([...excludedIds, ...picks.map(({ item }) => item.id)]), budget }).length ? <p role="status" className="text-xs text-muted-foreground">You’ve seen the available picks for these choices.</p> : null}
         </div> : <div className="space-y-4 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
@@ -301,7 +301,7 @@ export function PersonalizedHomeFeed({ citySlug, initialFeed }: { citySlug: stri
 
   return <div className="contents">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      {tastePromptVisible ? <div className="min-w-0 flex-1"><div className="rounded-xl border bg-card px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="text-sm font-semibold">Make Eats better for you</p><p className="text-xs text-muted-foreground">Pick up to 3 tastes. Or skip and explore.</p></div><div className="flex shrink-0 gap-2"><Button type="button" variant="ghost" size="sm" className="min-h-10" onClick={markTasteSetupDismissed}>Skip</Button><Button type="button" size="sm" className="min-h-10" onClick={() => void openTasteEditor()}>Choose tastes</Button></div></div></div></div> : <Button type="button" variant="ghost" size="sm" className="min-h-10 text-muted-foreground" onClick={() => void openTasteEditor()}>Tune your feed</Button>}
+      {tastePromptVisible ? <div className="min-w-0 flex-1"><div className="rounded-xl border bg-card px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="text-sm font-semibold">Make Eats better for you</p><p className="text-xs text-muted-foreground">Pick up to 3 tastes. Or skip and explore.</p></div><div className="flex shrink-0 gap-2"><Button type="button" variant="ghost" size="sm" className="min-h-10" onClick={markTasteSetupDismissed}>Skip</Button><Button type="button" size="sm" className="min-h-10 text-white hover:text-white" onClick={() => void openTasteEditor()}>Choose tastes</Button></div></div></div></div> : <Button type="button" variant="ghost" size="sm" className="min-h-10 text-muted-foreground" onClick={() => void openTasteEditor()}>Tune your feed</Button>}
       <CantDecide feed={feed} />
     </div>
     <TasteDialog open={tasteDialogOpen} onOpenChange={setTasteDialogOpen} selected={tasteSelected} setSelected={setTasteSelected} loading={tasteLoading} saving={tasteSaving} onSave={() => void saveTasteChoices()} title={tastePromptVisible ? "Pick up to 3 tastes" : "Tune your feed"} maxSelections={tastePromptVisible ? 3 : MAX_CUSTOMER_EXPLICIT_INTERESTS} />

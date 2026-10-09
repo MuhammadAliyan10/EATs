@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useDebounce } from "use-debounce";
-import { ArrowRight, BadgePercent, LoaderCircle, Search, Sparkles, Store, Utensils, X } from "lucide-react";
+import { ArrowRight, BadgePercent, Dices, LoaderCircle, Search, Store, Utensils, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -69,7 +69,7 @@ export function HomeWelcomeHeader({ citySlug, luckyProducts }: { citySlug: strin
           <p className="mt-0.5 text-sm text-muted-foreground">What are you craving today?</p>
         </div>
         <Button type="button" variant="outline" size="sm" disabled={!luckyProducts.some(({ canOrder, item }) => canOrder && item.isAvailable && item.displayPrice !== null)} onClick={() => { try { sessionStorage.setItem(OPEN_DECISION_KEY, "1"); } catch { /* The feed control also listens for the immediate event. */ } window.dispatchEvent(new Event("eats:open-decision-drawer")); }} className="mt-0.5 min-h-10 shrink-0 gap-1.5 rounded-full border-primary/40 px-3 text-primary hover:bg-primary/10 hover:text-primary">
-          <Sparkles className="size-4" aria-hidden="true" />
+          <Dices className="size-4" aria-hidden="true" />
           <span>Can’t decide?</span>
         </Button>
       </div>

@@ -1014,7 +1014,7 @@ export const reviews = pgTable("reviews", {
   customerAccountId: uuid("customer_account_id").references(() => customerAccounts.id, { onDelete: "set null" }),
   orderItemId: uuid("order_item_id").references(() => orderItems.id, { onDelete: "set null" }),
   verifiedPurchase: boolean("verified_purchase").default(false).notNull(),
-  rating:       integer("rating").notNull(),
+  rating:       numeric("rating", { precision: 2, scale: 1, mode: "number" }).notNull(),
   comment:      text("comment"),
   adminResponse: text("admin_response"),
   respondedAt:   timestamp("responded_at"),

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MessageSquareText, Star, Send, ChevronLeft, ChevronRight, Flag } from "lucide-react";
+import { MessageSquareText, Send, ChevronLeft, ChevronRight, Flag } from "lucide-react";
 import { getRestaurantReviews, reportReview, respondToReview, type RestaurantReview } from "@/server/actions/reviews";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { useTenant } from "@/components/providers/tenant-provider";
 import { adminQueryKeys } from "@/lib/admin-query-keys";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { RatingStars } from "@/components/shared/RatingStars";
 
 export function ReviewInbox() {
   const [page, setPage] = useState(1);
@@ -104,9 +105,7 @@ function ReviewCard({ review, onSaved }: { review: RestaurantReview; onSaved: ()
               {review.qualityWarning ? <Badge variant="destructive">Consistently low verified feedback</Badge> : null}
             </div>
           </div>
-          <div className="flex items-center gap-1" aria-label={`${review.rating} out of 5 stars`}>
-            {Array.from({ length: 5 }, (_, index) => <Star key={index} className={`h-4 w-4 ${index < review.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"}`} />)}
-          </div>
+          <RatingStars rating={review.rating} className="size-4" />
         </div>
       </CardHeader>
       <CardContent className="space-y-3">

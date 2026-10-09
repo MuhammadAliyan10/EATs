@@ -9,7 +9,7 @@ import { getCustomerSession } from "@/lib/auth/customer-session";
 import { normalizePakistaniPhone } from "@/lib/phone";
 import { consumeReviewAttempt } from "@/lib/auth/rate-limit";
 
-const itemReviewSchema = z.object({ orderItemId: z.string().uuid(), rating: z.number().int().min(1).max(5), comment: z.string().trim().max(2000).optional().transform((value) => value || undefined) }).strict();
+const itemReviewSchema = z.object({ orderItemId: z.string().uuid(), rating: z.number().min(1).max(5).refine((value) => Math.abs(value * 10 - Math.round(value * 10)) < 1e-7, "Rating can have one decimal place."), comment: z.string().trim().max(2000).optional().transform((value) => value || undefined) }).strict();
 const restaurantReviewSchema = z.object({ orderId: z.string().trim().min(1).max(12), restaurantId: z.string().uuid(), rating: z.number().int().min(1).max(5), comment: z.string().trim().max(2000).optional() }).strict();
 
 const completedOrderForItem = sql`(

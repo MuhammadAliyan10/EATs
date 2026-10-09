@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronDown, ChevronRight, MapPin, Minus, Plus, Star, Utensils } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, MapPin, Minus, Plus, Star, Utensils, X } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -16,6 +16,8 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { StarRatingInput } from "@/components/shared/StarRatingInput";
 import { reportCartAddResult } from "@/components/storefront/cart/cart-add-feedback";
 import { getCityMenuCustomization, getCityMenuReviews } from "@/server/actions/city-menu";
 import { getEligibleItemReviewOrders, submitReview } from "@/server/actions/product";
@@ -25,6 +27,25 @@ import { formatCurrency } from "@/lib/utils";
 import { trackAnalyticsEvent } from "@/lib/analytics/client";
 import { recordAnonymousCartItem } from "@/lib/customer/anonymous-profile";
 import { drinkAddonKey, MAX_DRINK_ADDON_QUANTITY, MAX_DRINK_PRODUCTS_PER_ITEM, MAX_DRINK_VARIANT_LINES_PER_ITEM, MAX_TOTAL_DRINK_ADDON_QUANTITY } from "@/lib/store/drink-addons";
+
+function formatReviewAge(value: string) {
+  const createdAt = new Date(value).getTime();
+  if (!Number.isFinite(createdAt)) return "";
+  const elapsedSeconds = Math.max(0, (Date.now() - createdAt) / 1000);
+  if (elapsedSeconds < 60) return "just now";
+
+  const units = [
+    { size: 60, unit: "minute" as const },
+    { size: 60 * 60, unit: "hour" as const },
+    { size: 24 * 60 * 60, unit: "day" as const },
+    { size: 7 * 24 * 60 * 60, unit: "week" as const },
+    { size: 30 * 24 * 60 * 60, unit: "month" as const },
+    { size: 365 * 24 * 60 * 60, unit: "year" as const },
+  ];
+  const selected = units.findLast((entry) => elapsedSeconds >= entry.size) ?? units[0];
+  const amount = Math.floor(elapsedSeconds / selected.size);
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "always" }).format(-amount, selected.unit);
+}
 
 export interface CustomizationProduct {
   id: string;
@@ -186,29 +207,34 @@ function ReviewSection({ product, details }: { product: CustomizationProduct; de
   return <section className="space-y-3" aria-labelledby="product-reviews-heading">
     <div className="flex flex-wrap items-baseline justify-between gap-3"><div><h2 id="product-reviews-heading" className="text-base font-bold">Reviews</h2>{details.rating !== null && details.reviewCount > 0 ? <p className="mt-0.5 text-sm text-muted-foreground">{details.rating.toFixed(1)} ★ · {details.reviewCount} verified {details.reviewCount === 1 ? "rating" : "ratings"}</p> : null}</div><Button type="button" variant="outline" size="sm" onClick={() => void openReviewForm()}>{hasExistingReview ? "Your rating · Edit" : "Rate this item"}</Button></div>
     {details.reviewCount === 0 ? <p className="text-sm text-muted-foreground">No reviews yet.</p> : reviewRows.length === 0 ? <p className="text-sm text-muted-foreground">Reviews are temporarily unavailable.</p> : <ul className="divide-y">
-      {reviewRows.map((review) => <li key={review.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-sm font-semibold">{review.customerName}</span>
-          <span className="flex items-center gap-1 text-xs font-medium"><Star className="size-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />{review.rating}/5</span>
+      {reviewRows.map((review) => <li key={review.id} className="space-y-1.5 py-4 first:pt-0 last:pb-0">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold">{review.customerName}</span>
+            <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700" role="img" aria-label="Verified purchase"><Check className="size-3.5" aria-hidden="true" /></span>
+          </div>
+          <span className="shrink-0 text-sm font-semibold tabular-nums" aria-label={`${review.rating.toFixed(1)} out of 5 stars`}>{review.rating.toFixed(1)} / 5</span>
         </div>
-        <p className="text-xs font-medium text-emerald-700">Verified order</p>
-        {review.comment ? <p className="whitespace-pre-wrap text-sm leading-5 text-muted-foreground">{review.comment}</p> : null}
-        {review.createdAt ? <time className="block text-xs text-muted-foreground" dateTime={review.createdAt}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(review.createdAt))}</time> : null}
+        {review.comment ? <p className="whitespace-pre-wrap break-words text-sm leading-5 text-muted-foreground">{review.comment}</p> : null}
+        {review.createdAt ? <time className="block text-right text-xs text-muted-foreground" dateTime={review.createdAt}>{formatReviewAge(review.createdAt)}</time> : null}
       </li>)}
     </ul>}
     {reviewsQuery.hasNextPage ? <Button type="button" variant="link" className="h-auto px-0" disabled={reviewsQuery.isFetchingNextPage} onClick={() => void reviewsQuery.fetchNextPage()}>{reviewsQuery.isFetchingNextPage ? "Loading reviews…" : reviewsQuery.data.pages.length === 1 ? "View all reviews" : "View more reviews"}</Button> : null}
     {reviewsQuery.isFetchNextPageError ? <Button type="button" variant="outline" size="sm" onClick={() => void reviewsQuery.fetchNextPage()}>Retry reviews</Button> : null}
     <Dialog open={reviewOpen} onOpenChange={setReviewOpen}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-h-[min(90dvh,48rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl p-5">
         <DialogHeader><DialogTitle>{hasExistingReview ? `Edit your rating for ${product.name}` : `Rate ${product.name}`}</DialogTitle><DialogDescription>Your rating is marked verified because it is linked to a completed Eats order. Your written feedback is optional.</DialogDescription></DialogHeader>
-        <label className="space-y-2 text-sm font-medium">Completed order
-          <select className="h-10 w-full rounded-md border bg-background px-3 font-normal" value={selectedOrderItemId} onChange={(event) => setSelectedOrderItemId(event.target.value)}>
-            {eligibleOrders.map((order) => <option key={order.orderItemId} value={order.orderItemId}>{order.restaurantName} · {order.createdAt ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(order.createdAt) : "Completed order"}</option>)}
-          </select>
-        </label>
-        <div className="space-y-2"><p className="text-sm font-medium">Your rating</p><div className="flex gap-1" role="radiogroup" aria-label="Rating">
-          {[1, 2, 3, 4, 5].map((value) => <button key={value} type="button" role="radio" aria-checked={rating === value} aria-label={`${value} ${value === 1 ? "star" : "stars"}`} onClick={() => setRating(value)} className="rounded p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Star className={`size-7 ${rating >= value ? "fill-amber-400 text-amber-500" : "text-muted-foreground"}`} /></button>)}
-        </div></div>
+        <div className="space-y-2"><label htmlFor="review-order-select" className="text-sm font-medium">Completed order</label>
+          <Select value={selectedOrderItemId} onValueChange={setSelectedOrderItemId}>
+            <SelectTrigger id="review-order-select" className="h-11 w-full"><SelectValue placeholder="Choose a completed order" /></SelectTrigger>
+            <SelectContent>{eligibleOrders.map((order) => <SelectItem key={order.orderItemId} value={order.orderItemId}>{order.restaurantName} · {order.createdAt ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(order.createdAt) : "Completed order"}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-2"><p className="text-sm font-medium">Your rating</p>
+          <StarRatingInput rating={rating} onChange={setRating} />
+          <span className="text-sm font-semibold tabular-nums text-foreground">{rating.toFixed(1)} / 5</span>
+          <p className="text-xs text-muted-foreground">Tap across a star to choose a rating in tenths.</p>
+        </div>
         <label className="space-y-2 text-sm font-medium">Feedback <span className="font-normal text-muted-foreground">(optional)</span><Textarea value={comment} onChange={(event) => setComment(event.target.value.slice(0, 2000))} maxLength={2000} rows={4} placeholder="What did you think?" /></label>
         <DialogFooter><Button type="button" variant="outline" onClick={() => setReviewOpen(false)}>Cancel</Button><Button type="button" onClick={() => void saveReview()} disabled={isSubmittingReview || !selectedOrderItemId}>{isSubmittingReview ? "Saving…" : hasExistingReview ? "Update rating" : "Save rating"}</Button></DialogFooter>
       </DialogContent>
@@ -353,8 +379,8 @@ function ProductExperienceContent({
 
   return <>
     <header className="relative z-20 flex min-h-12 shrink-0 items-center justify-between border-b bg-background px-3 sm:px-5">
-      <Button type="button" variant="ghost" size="icon" className="size-9 rounded-full text-foreground hover:bg-muted" onClick={onClose} aria-label="Close product details"><ArrowLeft className="size-5" /></Button>
-      <span className="max-w-[65%] truncate text-sm font-medium text-foreground">{product.restaurantName}</span>
+      <Link href={`/${product.citySlug}/${product.restaurantSlug}`} className="min-w-0 max-w-[75%] truncate text-sm font-medium text-foreground underline decoration-muted-foreground/40 underline-offset-4 hover:text-primary">{product.restaurantName}</Link>
+      <Button type="button" variant="ghost" size="icon" className="size-9 shrink-0 rounded-full text-foreground hover:bg-muted" onClick={onClose} aria-label="Close product details"><X className="size-5" /></Button>
       <DrawerTitle className="sr-only">{pageTitle}</DrawerTitle>
       <DrawerDescription className="sr-only">View product details, choose options, and add this item to your bucket.</DrawerDescription>
     </header>
@@ -368,9 +394,8 @@ function ProductExperienceContent({
         <section className="space-y-2" aria-label="Product information">
           <div className="flex items-start justify-between gap-3">
             <h1 className="min-w-0 text-2xl font-bold leading-tight tracking-tight sm:text-3xl">{details.name}</h1>
-            {details.rating !== null && details.reviewCount > 0 ? <a href="#product-reviews-heading" className="flex shrink-0 flex-col items-end gap-0.5 pt-1" aria-label={`${details.rating.toFixed(1)} out of 5, ${details.reviewCount} verified ${details.reviewCount === 1 ? "review" : "reviews"}`}>
-              <span className="inline-flex items-center gap-1 text-sm font-semibold"><Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{details.rating.toFixed(1)}</span>
-              <span className="text-xs text-muted-foreground">{details.reviewCount} {details.reviewCount === 1 ? "review" : "reviews"}</span>
+            {details.rating !== null && details.reviewCount > 0 ? <a href="#product-reviews-heading" className="inline-flex shrink-0 items-center gap-1 pt-0.5 text-sm font-semibold" aria-label={`${details.rating.toFixed(1)} out of 5, ${details.reviewCount} verified ${details.reviewCount === 1 ? "review" : "reviews"}`}>
+              <Star className="size-4 fill-amber-400 text-amber-500" aria-hidden="true" />{details.rating.toFixed(1)} <span className="text-xs font-normal text-muted-foreground">({details.reviewCount})</span>
             </a> : <span className="shrink-0 pt-1 text-xs text-muted-foreground">No reviews yet</span>}
           </div>
           <Link href={`/${details.citySlug}/${details.restaurantSlug}`} className="inline-block text-sm font-medium text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 hover:text-primary">{details.restaurantName}</Link>
@@ -475,7 +500,7 @@ export function ItemCustomizationDrawer({ product, trigger, dineInOnly = false, 
     {trigger ? <DrawerTrigger asChild>{trigger}</DrawerTrigger> : null}
     {isOpen ? <DrawerContent
       style={{ top: "10dvh", right: 0, bottom: 0, left: 0, height: "90dvh", maxHeight: "90dvh", minHeight: "90dvh", marginTop: 0 }}
-      className="w-full max-w-none overflow-hidden rounded-t-2xl border-x border-t p-0 text-sm focus:outline-none [&>div:first-child]:hidden"
+      className="w-full max-w-none overflow-hidden rounded-t-2xl border-x border-t p-0 text-sm focus:outline-none"
     >
       <ProductExperienceContent
         key={`${activeProduct.id}-${session}-${editingCartItem?.cartItemId ?? "new"}`}

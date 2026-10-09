@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { readAnonymousDiscoveryProfile, readAnonymousFavoriteSnapshot, toggleAnonymousFavorite, writeAnonymousDiscoveryProfile } from "@/lib/customer/anonymous-profile";
 import { setCustomerFavorite } from "@/server/actions/customer-discovery";
 
-export function CustomerFavoriteButton({ kind, id, label }: { kind: "restaurant" | "item"; id: string; label: string }) {
+export function CustomerFavoriteButton({ kind, id, label, inline = false }: { kind: "restaurant" | "item"; id: string; label: string; inline?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [accountFavoriteOverride, setAccountFavoriteOverride] = useState<boolean | null>(null);
   const subscribe = useCallback((notify: () => void) => {
@@ -43,5 +43,5 @@ export function CustomerFavoriteButton({ kind, id, label }: { kind: "restaurant"
       setBusy(false);
     }
   }
-  return <Button type="button" size="icon" variant="secondary" aria-label={`${favorited ? "Remove" : "Save"} ${label} ${favorited ? "from" : "to"} favorites`} aria-pressed={favorited} disabled={busy} onClick={(event) => { event.preventDefault(); event.stopPropagation(); void changeFavorite(); }} className="absolute right-2 top-2 z-10 size-9 rounded-full bg-background/95 shadow-sm hover:bg-background"><Heart className={`size-4 ${favorited ? "fill-primary text-primary" : "text-foreground"}`} aria-hidden="true" /></Button>;
+  return <Button type="button" size="icon" variant="secondary" aria-label={`${favorited ? "Remove" : "Save"} ${label} ${favorited ? "from" : "to"} favorites`} aria-pressed={favorited} disabled={busy} onClick={(event) => { event.preventDefault(); event.stopPropagation(); void changeFavorite(); }} className={inline ? "relative z-10 size-9 shrink-0 rounded-full bg-background shadow-sm hover:bg-muted" : "absolute right-2 top-2 z-10 size-9 rounded-full bg-background/95 shadow-sm hover:bg-background"}><Heart className={`size-4 ${favorited ? "fill-primary text-primary" : "text-foreground"}`} aria-hidden="true" /></Button>;
 }

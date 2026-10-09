@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Star, MessageSquare } from "lucide-react";
+import { MessageSquare } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -32,10 +32,12 @@ import {
 } from "@/components/ui/dialog";
 import { getEligibleItemReviewOrders, submitReview } from "@/server/actions/product";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { RatingStars } from "@/components/shared/RatingStars";
+import { StarRatingInput } from "@/components/shared/StarRatingInput";
 
 const reviewSchema = z.object({
   orderItemId: z.string().uuid("Choose a completed order."),
-  rating: z.number().min(1).max(5),
+  rating: z.number().min(1).max(5).refine((value) => Math.abs(value * 10 - Math.round(value * 10)) < 1e-7, "Rating can have one decimal place."),
   comment: z.string().trim().max(2000).optional(),
 });
 
@@ -93,7 +95,7 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
         </Button>
       </DialogTrigger>
       
-      <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto w-[90vw]" onOpenAutoFocus={() => {
+      <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl p-5" onOpenAutoFocus={() => {
         if (ordersLoading || eligibleOrders.length || ordersError) return;
         setOrdersLoading(true);
         void getEligibleItemReviewOrders(menuItemId).then((result) => {
@@ -127,22 +129,7 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
                       <FormItem>
                         <FormLabel className="text-xs font-semibold">Rating</FormLabel>
                         <FormControl>
-                          <div className="flex gap-1">
-                            {[1, 2, 3, 4, 5].map((star) => (
-                              <button
-                                key={star}
-                                type="button"
-                                onClick={() => field.onChange(star)}
-                                className="focus:outline-none transition-transform hover:scale-110"
-                              >
-                                <Star
-                                  className={`w-6 h-6 transition-colors ${
-                                    star <= field.value ? "fill-amber-500 text-amber-500" : "fill-muted text-muted"
-                                  }`}
-                                />
-                              </button>
-                            ))}
-                          </div>
+                          <div className="space-y-1"><StarRatingInput rating={Number(field.value)} onChange={field.onChange} /><span className="text-sm font-semibold tabular-nums">{Number(field.value).toFixed(1)} / 5</span></div>
                         </FormControl>
                         <FormMessage className="text-xs" />
                       </FormItem>
@@ -198,14 +185,7 @@ export function ProductReviews({ menuItemId, reviews, reviewCount }: ProductRevi
               <div className="flex items-center justify-between gap-2 mb-2">
                 <h4 className="font-bold text-sm text-foreground">{review.customerName}</h4>
                 <div className="flex flex-col items-end">
-                  <div className="flex items-center gap-0.5 text-amber-500">
-                    {[...Array(5)].map((_, i) => (
-                      <Star
-                        key={i}
-                        className={`w-3 h-3 ${i < review.rating ? "fill-current" : "fill-muted text-muted/30"}`}
-                      />
-                    ))}
-                  </div>
+                  <RatingStars rating={review.rating} className="size-3" />
                   <span className="text-[10px] text-muted-foreground font-medium mt-0.5">
                     {review.createdAt ? new Date(review.createdAt).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : "Date unavailable"}
                   </span>
