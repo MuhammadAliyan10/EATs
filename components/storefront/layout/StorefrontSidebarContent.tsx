@@ -26,8 +26,8 @@ export function StorefrontSidebarContent({ citySlug, cityName }: StorefrontSideb
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="border-b border-border/70 bg-muted/30 px-5 pb-5 pt-7">
-        <SheetTitle className="flex items-center gap-2 text-left">
-          <EatsBrand markSize={32} />
+        <SheetTitle className="flex items-center gap-1 text-left">
+          <EatsBrand variant="secondary" width={88} height={34} />
           <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{cityName}</span>
         </SheetTitle>
         <p className="mt-2 text-sm text-muted-foreground">Find food and manage your orders.</p>

@@ -98,7 +98,7 @@ export function Footer() {
         {/* Brand headline + tagline */}
         <div className="mb-7">
           <h2 className="mb-1.5 flex items-center tracking-tight">
-            <EatsBrand markSize={30} wordmarkClassName="text-white" />
+            <EatsBrand variant="secondary" width={140} height={40} alignVisibleStart />
           </h2>
           <p className="text-zinc-400 text-sm leading-relaxed max-w-xs">
             Pakistan ka sab se tasty aur fast delivery wala restaurant platform. Fresh banao, hot milao.

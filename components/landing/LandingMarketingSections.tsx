@@ -150,7 +150,7 @@ export function LandingFooter() {
         <div className="grid gap-9 py-9 sm:grid-cols-2 sm:py-11 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr] lg:gap-10">
           <div className="max-w-sm">
             <Link href="/" aria-label="Eats home" className="inline-flex rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-              <EatsBrand markSize={34} wordmarkClassName="text-white" />
+              <EatsBrand variant="secondary" width={128} height={38} alignVisibleStart />
             </Link>
             <p className="mt-4 text-sm leading-6 text-white/60">Discover independent restaurants and what’s cooking in your city.</p>
           </div>

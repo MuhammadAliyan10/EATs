@@ -194,7 +194,12 @@ export function SuperAdminSidebar({ session }: { session: SessionPayload | null 
         <SidebarMenu>
           <SidebarMenuItem>
             <Link href="/super-admin" className="flex items-center justify-center gap-0.5 transition-opacity hover:opacity-90">
-              <EatsBrand compact={state === "collapsed"} priority markSize={state === "collapsed" ? 32 : 28} />
+              <EatsBrand
+                variant={state === "collapsed" ? "submark" : "secondary"}
+                priority
+                width={state === "collapsed" ? 40 : 88}
+                height={state === "collapsed" ? 40 : 34}
+              />
             </Link>
           </SidebarMenuItem>
         </SidebarMenu>

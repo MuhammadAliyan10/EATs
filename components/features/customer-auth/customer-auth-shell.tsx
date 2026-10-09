@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EatsBrand } from "@/components/branding/EatsBrand";
 
 export function CustomerAuthShell({ title, description, children, footer }: {
   title: string;
@@ -31,8 +32,7 @@ export function CustomerAuthShell({ title, description, children, footer }: {
       >
         <CardHeader className="space-y-6 px-6 pb-0 sm:p-8 sm:pb-0">
           <div className="flex items-center gap-x-2">
-            <Image src="/Eats/Logo.png" alt="" width={40} height={40} className="block size-10 shrink-0 object-contain" priority />
-            <span className="text-[21px] font-bold leading-none tracking-tight">Eats</span>
+            <EatsBrand variant="secondary" width={144} height={42} priority alignVisibleStart />
           </div>
           <div className="pb-2">
             <CardTitle id="customer-auth-title" className="pb-0 text-xl font-bold tracking-tight">{title}</CardTitle>

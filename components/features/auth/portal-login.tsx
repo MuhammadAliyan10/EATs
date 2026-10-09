@@ -14,6 +14,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormField, FormItem, FormMessage } from "@/components/ui/form";
+import { EatsBrand } from "@/components/branding/EatsBrand";
 
 type PortalKind = "restaurant" | "platform";
 type LoginAction = (input: LoginInput) => Promise<LoginResponse>;
@@ -133,8 +134,7 @@ export function PortalLogin({ kind, checkEmail, login }: { kind: PortalKind; che
         >
           <CardHeader className="space-y-6 px-6 pb-0 sm:p-8 sm:pb-0">
             <div className="flex items-center gap-x-2">
-              <Image src="/Eats/Logo.png" alt="" width={40} height={40} className="block size-10 shrink-0 object-contain" priority />
-              <span className="text-[21px] font-bold leading-none tracking-tight">Eats</span>
+              <EatsBrand variant="secondary" width={144} height={42} priority alignVisibleStart />
             </div>
             <div className="pb-2">
               <CardTitle id="login-title" className="text-xl pb-0 font-bold tracking-tight">{content.title}</CardTitle>

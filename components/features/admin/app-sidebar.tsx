@@ -109,9 +109,10 @@ export function AppSidebar({ session }: { session: SessionPayload | null }) {
           <SidebarMenuItem>
             <Link href="/admin/dashboard" className="flex items-center justify-center gap-0.5 transition-opacity hover:opacity-90">
               <EatsBrand
-                compact={state === "collapsed"}
+                variant={state === "collapsed" ? "submark" : "secondary"}
                 priority
-                markSize={state === "collapsed" ? 32 : 28}
+                width={state === "collapsed" ? 40 : 88}
+                height={state === "collapsed" ? 40 : 34}
                 className={state === "collapsed" ? "justify-center" : ""}
               />
             </Link>

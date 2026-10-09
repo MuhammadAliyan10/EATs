@@ -92,12 +92,9 @@ export const metadata: Metadata = {
     images: ["/og-image.jpg"],
   },
   icons: {
-    icon: [
-      { url: "/favicon/favicon.ico", sizes: "any" },
-      { url: "/favicon/icon0.svg", type: "image/svg+xml", sizes: "any" },
-      { url: "/favicon/icon1.png", type: "image/png", sizes: "96x96" },
-    ],
-    apple: "/favicon/apple-icon.png",
+    icon: [{ url: "/Logos/Favicon.png?v=2", type: "image/png", sizes: "1254x1254" }],
+    shortcut: [{ url: "/Logos/Favicon.png?v=2", type: "image/png", sizes: "1254x1254" }],
+    apple: [{ url: "/Logos/Favicon.png?v=2", type: "image/png", sizes: "1254x1254" }],
   },
   manifest: "/site.webmanifest",
   category: "food",
@@ -137,7 +134,7 @@ export default function RootLayout({ children }: LayoutProps) {
                 url: "https://eatspk.com",
                 logo: {
                   "@type": "ImageObject",
-                  url: "https://eatspk.com/Eats/Logo.png",
+                  url: "https://eatspk.com/Logos/PrimaryLogo.png",
                 },
               },
               {

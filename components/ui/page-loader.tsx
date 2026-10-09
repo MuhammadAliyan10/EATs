@@ -39,28 +39,9 @@ export function PageLoader({ isNavigating }: { isNavigating?: boolean }) {
               }}
               className="relative z-10 flex shrink-0"
             >
-              <Image src="/Eats/Logo.png" alt="Loading" width={30} height={30} className="object-contain" priority />
+              <Image src="/Logos/Submark.png" alt="Eats" width={40} height={40} className="object-contain" priority />
             </motion.div>
             
-            {/* The text sliding out to the right (Loops continuously) */}
-            <motion.div 
-              className="flex items-center relative z-10 overflow-hidden"
-              animate={{ 
-                maxWidth: [0, 0, 60, 60, 0, 0], 
-                opacity: [0, 0, 1, 1, 0, 0],
-                marginLeft: [0, 0, -3, -3, 0, 0]
-              }}
-              transition={{ 
-                duration: 2.5,
-                repeat: Infinity,
-                times: [0, 0.2, 0.35, 0.7, 0.8, 1],
-                ease: ["linear", "easeOut", "linear", "easeIn", "linear"]
-              }}
-            >
-              <span className="font-sans text-[26px] font-extrabold tracking-tight leading-none text-foreground whitespace-nowrap pl-0.5">
-                ats<span className="text-primary">.</span>
-              </span>
-            </motion.div>
           </motion.div>
         </motion.div>
       )}

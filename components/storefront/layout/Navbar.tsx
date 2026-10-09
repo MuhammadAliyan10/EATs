@@ -1,12 +1,12 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CustomerNavMenu } from "@/components/storefront/layout/CustomerNavMenu";
+import { EatsBrand } from "@/components/branding/EatsBrand";
 
 const navItems = [
   { name: "Cities", href: "/#find-food" },
@@ -38,15 +38,7 @@ export function Navbar({ customer }: { customer: { fullName: string } | null }) 
           className="flex shrink-0 items-center gap-2 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={closeMobileMenu}
         >
-          <Image
-            src="/Eats/Logo.png"
-            alt=""
-            width={36}
-            height={36}
-            className="size-9 shrink-0 object-contain"
-            preload
-          />
-          <span className="text-xl font-bold tracking-tight text-foreground">Eats</span>
+          <EatsBrand variant="secondary" width={120} height={34} alignVisibleStart priority />
         </Link>
 
         <nav aria-label="Main navigation" className="hidden items-center gap-1 lg:flex">
