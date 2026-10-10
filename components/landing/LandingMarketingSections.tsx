@@ -34,7 +34,7 @@ export function LandingMarketingSections({ cities, latestData }: { cities: Suppo
 
   return (
     <>
-      <section aria-labelledby="browse-by-city-title" className="bg-background py-12 sm:py-16 md:py-20">
+      <section aria-labelledby="browse-by-city-title" data-eats-guide="cities" className="bg-background py-12 sm:py-16 md:py-20">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <header className="mb-8 text-center sm:mb-10">
             <p className="mb-2 text-xs font-bold uppercase tracking-[.18em] text-primary">Find your neighborhood favorites</p>
@@ -77,7 +77,7 @@ export function LandingMarketingSections({ cities, latestData }: { cities: Suppo
       <LandingLatestSearch initialData={latestData} cities={cities} />
       <LandingCoverageSection cities={cities} />
 
-      <section aria-labelledby="landing-faq-title" className="border-t border-border/60 bg-background py-14 sm:py-20">
+      <section aria-labelledby="landing-faq-title" data-eats-guide="faq" className="border-t border-border/60 bg-background py-14 sm:py-20">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <h2 id="landing-faq-title" className="mb-9 text-center text-3xl font-extrabold tracking-[-.04em] text-foreground sm:mb-12 sm:text-4xl">Frequently asked questions</h2>
           <div className="grid gap-6 md:grid-cols-[minmax(0,1.8fr)_minmax(18rem,1fr)] md:gap-10">
@@ -102,7 +102,7 @@ export function LandingMarketingSections({ cities, latestData }: { cities: Suppo
         </div>
       </section>
 
-      <section aria-labelledby="final-landing-cta" className="relative isolate overflow-hidden bg-primary text-primary-foreground">
+      <section aria-labelledby="final-landing-cta" data-eats-guide="cta" className="relative isolate overflow-hidden bg-primary text-primary-foreground">
         <div aria-hidden="true" className="pointer-events-none absolute -left-32 -top-44 size-[30rem] rounded-full border-[4rem] border-black/[0.06] sm:size-[38rem]" />
         <div aria-hidden="true" className="pointer-events-none absolute -bottom-48 -right-24 size-[32rem] rounded-full bg-white/[0.12] blur-3xl" />
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.1]" style={{ backgroundImage: "radial-gradient(circle, var(--primary-foreground) 1px, transparent 1.6px)", backgroundSize: "22px 22px", maskImage: "linear-gradient(110deg, transparent 15%, black 100%)" }} />
@@ -132,7 +132,7 @@ export function LandingMarketingSections({ cities, latestData }: { cities: Suppo
 
 export function LandingFooter() {
   return (
-    <footer className="relative isolate mt-8 overflow-hidden bg-[#171310] text-white sm:mt-12">
+    <footer data-eats-guide="footer" className="relative isolate mt-8 overflow-hidden bg-[#171310] text-white sm:mt-12">
       <div aria-hidden="true" className="pointer-events-none absolute -right-28 -top-48 size-[34rem] rounded-full bg-primary/20 blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-[0.07]" style={{ backgroundImage: "radial-gradient(circle, white 1px, transparent 1.5px)", backgroundSize: "22px 22px", maskImage: "linear-gradient(120deg, transparent 30%, black 100%)" }} />
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

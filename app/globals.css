@@ -963,3 +963,17 @@ input[type=number] {
   50% { transform: translateY(-20px) rotate(calc(var(--tw-rotate) + 5deg)); }
   100% { transform: translateY(0px) rotate(var(--tw-rotate)); }
 }
+@keyframes eats-bot-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+.eats-bot-float {
+  animation: eats-bot-float 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eats-bot-float {
+    animation: none;
+  }
+}

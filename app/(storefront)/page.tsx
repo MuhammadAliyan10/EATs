@@ -7,6 +7,7 @@ import { LandingCitySelector } from "@/components/landing/LandingCitySelector";
 import { getLandingDiscoveryData } from "@/lib/storefront/landing-discovery-data";
 import { LandingFooter, LandingMarketingSections } from "@/components/landing/LandingMarketingSections";
 import { getSupportedCities } from "@/lib/storefront/supported-cities";
+import { LandingScrollGuide } from "@/components/landing/LandingScrollGuide";
 
 export const metadata: Metadata = {
   title: { absolute: "Eats | Discover Local Restaurants, Food & Deals" },
@@ -38,6 +39,7 @@ export default async function GlobalLandingPage() {
       <main>
         <section
           aria-labelledby="landing-hero-title"
+          data-eats-guide="welcome"
           className="relative isolate flex w-full items-stretch overflow-hidden bg-primary text-primary-foreground lg:min-h-[calc(100svh-4rem)]"
         >
           {/* Spray texture and hand-painted marks stay inside the full-bleed canvas. */}
@@ -140,6 +142,7 @@ export default async function GlobalLandingPage() {
         <LandingMarketingSections cities={cities} latestData={latestData} />
       </main>
       <LandingFooter />
+      <LandingScrollGuide />
     </div>
   );
 }

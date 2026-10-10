@@ -34,7 +34,7 @@ export function LandingCoverageSection({ cities }: { cities: CoverageCity[] }) {
   }, [shouldLoadMap]);
 
   return (
-    <section ref={sectionRef} aria-labelledby="supported-cities-title" className="min-h-[100svh] border-y border-border/60 bg-muted/30 py-8 sm:py-10">
+    <section ref={sectionRef} aria-labelledby="supported-cities-title" data-eats-guide="coverage" className="min-h-[100svh] border-y border-border/60 bg-muted/30 py-8 sm:py-10">
       <div className="mx-auto max-w-[90rem] px-4 sm:px-6 lg:px-8">
         <header className="mx-auto mb-4 max-w-2xl text-center sm:mb-6">
           <p className="mb-2 text-xs font-semibold uppercase tracking-[0.15em] text-primary">Availability</p>

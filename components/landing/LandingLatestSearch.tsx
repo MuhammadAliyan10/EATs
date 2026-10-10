@@ -163,7 +163,7 @@ export function LandingLatestSearch({
     : "Popular restaurants, dishes, offers, and cities to get you started.";
 
   return (
-    <section aria-labelledby="landing-latest-search-title" className="overflow-hidden bg-background py-14 sm:py-20 lg:py-24">
+    <section aria-labelledby="landing-latest-search-title" data-eats-guide="discovery" className="overflow-hidden bg-background py-14 sm:py-20 lg:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <header className="mb-7 flex items-end justify-between gap-4 sm:mb-9">
           <div className="min-w-0">

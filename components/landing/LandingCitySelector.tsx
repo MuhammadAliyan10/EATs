@@ -163,7 +163,7 @@ export function LandingCitySelector({ cities }: { cities: SupportedCity[] }) {
   );
 
   return (
-    <div id="find-food" className="w-full scroll-mt-24">
+    <div id="find-food" data-eats-guide="city" className="w-full scroll-mt-24">
 
       <Button
         type="button"
