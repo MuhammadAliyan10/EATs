@@ -61,14 +61,14 @@ export function Navbar() {
               
               {/* Mobile Brand */}
               <Link href="/" className="flex items-center ml-1 pb-0.5">
-                <Image src="/logo.png" alt="Eats" width={24} height={24} className="object-contain" />
+                <Image src="/Logos/Submark.png" alt="Eats" width={24} height={24} className="object-contain" />
                 <span className="font-serif text-[22px] font-bold tracking-tight">ats</span>
               </Link>
 
               <AppDrawer open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}>
                 <div className="flex flex-col h-full bg-background pb-8">
                   <div className="px-4 py-4 border-b border-border flex items-center gap-1">
-                    <Image src="/logo.png" alt="Eats" width={28} height={28} className="rounded-none object-contain" />
+                    <Image src="/Logos/Submark.png" alt="Eats" width={28} height={28} className="rounded-none object-contain" />
                     <h2 className="font-serif text-2xl tracking-tighter text-left font-bold">
                       ats
                     </h2>

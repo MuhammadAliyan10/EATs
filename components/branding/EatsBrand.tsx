@@ -21,7 +21,7 @@ const logoAssets = {
   submark: { src: "/Logos/Submark.png", width: 1254, height: 1254 },
 } as const;
 
-/** Renders an official Eats logo asset. The legacy variant is retained for protected customer navigation. */
+/** Renders official Eats logo assets from public/Logos. */
 export function EatsBrand({
   variant = "legacy",
   compact = false,
@@ -37,7 +37,7 @@ export function EatsBrand({
     return (
       <span className={cn("inline-flex min-w-0 items-center gap-2", className)}>
         <Image
-          src="/Eats/Logo.png"
+          src="/Logos/Submark.png"
           alt=""
           aria-hidden="true"
           width={markSize}
