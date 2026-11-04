@@ -1,6 +1,6 @@
 "use server";
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, exists, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
@@ -40,6 +40,7 @@ import { consumePublicAttempt } from "@/lib/auth/rate-limit";
 import type { DealSelection } from "@/lib/store/cart-store";
 import { recordAuthoritativeOrderAnalytics } from "@/server/analytics/order-completed";
 import { getPublishedAcceptanceKeys, recordPublishedLegalAcceptances } from "@/lib/legal/acceptance";
+import { generateOrderNumber } from "@/lib/orders/order-number";
 
 type CheckoutErrorCode =
   | "INVALID_REQUEST"
@@ -546,7 +547,7 @@ export async function submitOrder(rawInput: unknown): Promise<CheckoutResult> {
 
     const totalAmount = subtotal + deliveryFee - discountAmount;
     if (!isSafeAmount(totalAmount)) return fail("INVALID_SELECTION", "The order total could not be calculated.");
-    const orderId = `CC-${Date.now().toString().slice(-4)}${randomBytes(2).toString("hex").toUpperCase()}`;
+    const orderId = generateOrderNumber();
     const trackingToken = randomUUID();
     const createdAt = new Date();
     const source = customer.orderType === "dine_in" ? "qr" as const : "website" as const;
